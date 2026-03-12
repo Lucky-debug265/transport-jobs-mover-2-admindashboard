@@ -26,6 +26,9 @@ export default function RootLayout() {
         <Stack.Screen name="(user)" />
         <Stack.Screen name="(driver)" />
         <Stack.Screen name="(admin)" />
+        <Stack.Screen name="terms" />
+        <Stack.Screen name="privacy" />
+        <Stack.Screen name="refund-policy" />
       </Stack>
     </SafeAreaProvider>
   );

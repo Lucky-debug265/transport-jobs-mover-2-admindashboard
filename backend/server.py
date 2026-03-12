@@ -18,6 +18,10 @@ import hashlib
 import base64
 from bson import ObjectId
 import json
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
+import asyncio
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -33,6 +37,13 @@ JWT_ALGORITHM = "HS256"
 PAYSTACK_SECRET_KEY = "sk_test_179baf14acfec610ad6957e561fcb7f04d872e52"
 PAYSTACK_PUBLIC_KEY = "pk_test_ca7925c4329ffdecdb59ad6d60e3540e7b5be015"
 APP_COMMISSION_RATE = 0.08  # 8%
+
+# SMTP configuration
+SMTP_SERVER = "smtp.gmail.com"
+SMTP_PORT = 587
+SMTP_USERNAME = "moverinfo1@gmail.com"
+SMTP_PASSWORD = "QA96LYnQizfV@NY"
+SMTP_FROM_NAME = "Mover"
 
 # Create the main app
 app = FastAPI(title="Mover API")
@@ -79,6 +90,46 @@ def serialize_doc(doc):
         doc['id'] = str(doc['_id'])
         del doc['_id']
     return doc
+
+async def send_email(to_email: str, subject: str, html_body: str):
+    """Send email notification via SMTP (non-blocking)."""
+    try:
+        def _send():
+            msg = MIMEMultipart('alternative')
+            msg['Subject'] = subject
+            msg['From'] = f"{SMTP_FROM_NAME} <{SMTP_USERNAME}>"
+            msg['To'] = to_email
+            html_part = MIMEText(html_body, 'html')
+            msg.attach(html_part)
+            with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
+                server.starttls()
+                server.login(SMTP_USERNAME, SMTP_PASSWORD)
+                server.sendmail(SMTP_USERNAME, to_email, msg.as_string())
+        await asyncio.get_event_loop().run_in_executor(None, _send)
+        logger.info(f"Email sent to {to_email}: {subject}")
+    except Exception as e:
+        logger.error(f"Failed to send email to {to_email}: {e}")
+
+def email_template(title: str, body: str, cta_text: str = "", cta_url: str = "") -> str:
+    """Generate HTML email template with Mover branding."""
+    cta_html = ""
+    if cta_text and cta_url:
+        cta_html = f'<a href="{cta_url}" style="display:inline-block;padding:12px 24px;background:#047857;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;margin-top:16px;">{cta_text}</a>'
+    return f"""
+    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f9fafb;padding:0;">
+        <div style="background:#047857;padding:24px;text-align:center;">
+            <h1 style="color:#fff;margin:0;font-size:28px;">Mover</h1>
+        </div>
+        <div style="padding:32px 24px;background:#fff;">
+            <h2 style="color:#111827;margin-top:0;">{title}</h2>
+            <div style="color:#374151;font-size:15px;line-height:1.6;">{body}</div>
+            <div style="text-align:center;margin-top:24px;">{cta_html}</div>
+        </div>
+        <div style="padding:16px 24px;text-align:center;color:#6b7280;font-size:12px;">
+            <p>&copy; 2025 Mover. All rights reserved.</p>
+        </div>
+    </div>
+    """
 
 # ============== COUNTRIES AND CURRENCIES DATA ==============
 COUNTRIES_DATA = {
@@ -261,6 +312,20 @@ async def register(data: UserRegister):
     user_doc['id'] = str(result.inserted_id)
     
     token = create_access_token({"user_id": str(result.inserted_id), "user_type": data.user_type})
+    
+    # Send welcome email (non-blocking)
+    welcome_body = f"""
+        <p>Hi {data.full_name},</p>
+        <p>Welcome to Mover! Your account has been created successfully.</p>
+        <p><strong>Account Type:</strong> {'Moving Customer' if data.user_type == 'user' else 'Driver'}</p>
+        <p><strong>Location:</strong> {data.province}, {data.country}</p>
+        {'<p>As a driver, please complete your verification to start receiving jobs.</p>' if data.user_type == 'driver' else '<p>You can now start posting jobs and get quotes from nearby drivers!</p>'}
+    """
+    asyncio.create_task(send_email(
+        data.email,
+        "Welcome to Mover!",
+        email_template("Welcome to Mover!", welcome_body)
+    ))
     
     return {
         "message": "Registration successful",
@@ -983,6 +1048,21 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
         {"$push": {"notifications": notification}}
     )
     
+    # Send email notification for new quote
+    if user:
+        quote_email_body = f"""
+            <p>Hi {user.get('full_name', '')},</p>
+            <p>Great news! You've received a new quote for your job.</p>
+            <p><strong>Quote Amount:</strong> {job.get('currency_symbol', '$')}{data.amount:.2f}</p>
+            <p><strong>Driver:</strong> {driver['full_name']} {driver['surname']}</p>
+            <p>Log in to review the quote and accept it to get moving!</p>
+        """
+        asyncio.create_task(send_email(
+            user['email'],
+            f"New Quote Received - {job.get('currency_symbol', '$')}{data.amount:.2f}",
+            email_template("New Quote Received!", quote_email_body)
+        ))
+    
     quote_doc["id"] = str(result.inserted_id)
     quote_doc["commission_notice"] = f"Note: 8% app commission ({job.get('currency_symbol', '$')}{commission:.2f}) will be deducted from your earnings"
     
@@ -1483,6 +1563,21 @@ async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_
         {"$push": {"notifications": notification}}
     )
     
+    # Send email to approved driver
+    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    if driver:
+        approval_body = f"""
+            <p>Hi {driver.get('full_name', '')},</p>
+            <p>Congratulations! Your driver account has been verified and approved.</p>
+            <p>You can now browse available jobs in your area and start submitting quotes.</p>
+            <p>Start earning today!</p>
+        """
+        asyncio.create_task(send_email(
+            driver['email'],
+            "Your Driver Account is Approved!",
+            email_template("Account Verified!", approval_body)
+        ))
+    
     return {"message": "Driver approved successfully"}
 
 @api_router.post("/admin/drivers/{driver_id}/decline")
@@ -1494,6 +1589,21 @@ async def admin_decline_driver(driver_id: str, current_user: dict = Depends(get_
         {"_id": ObjectId(driver_id)},
         {"$set": {"verification_status": "declined"}}
     )
+    
+    # Send email to declined driver
+    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    if driver:
+        decline_body = f"""
+            <p>Hi {driver.get('full_name', '')},</p>
+            <p>Unfortunately, your driver verification has not been approved at this time.</p>
+            <p>Please review your submitted documents and ensure they are clear and valid, then resubmit for review.</p>
+            <p>If you have questions, please contact our support team.</p>
+        """
+        asyncio.create_task(send_email(
+            driver['email'],
+            "Driver Verification Update",
+            email_template("Verification Not Approved", decline_body)
+        ))
     
     return {"message": "Driver declined"}
 
