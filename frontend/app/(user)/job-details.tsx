@@ -1,0 +1,744 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  Image,
+  TextInput,
+  Linking,
+  RefreshControl,
+} from 'react-native';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from '../../src/constants/theme';
+import { Header } from '../../src/components/Header';
+import { Button } from '../../src/components/Button';
+import { QuoteCard } from '../../src/components/QuoteCard';
+import { jobAPI, quoteAPI, paymentAPI, chatAPI } from '../../src/services/api';
+import { useAuthStore } from '../../src/store/authStore';
+
+export default function JobDetailsScreen() {
+  const router = useRouter();
+  const { id } = useLocalSearchParams();
+  const insets = useSafeAreaInsets();
+  const { user } = useAuthStore();
+  
+  const [job, setJob] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [chatMessage, setChatMessage] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [showRating, setShowRating] = useState(false);
+  const [rating, setRating] = useState(5);
+  const [ratingComment, setRatingComment] = useState('');
+
+  const loadJob = async () => {
+    try {
+      const response = await jobAPI.getOne(id as string);
+      setJob(response.data);
+    } catch (error) {
+      console.error('Error loading job:', error);
+      Alert.alert('Error', 'Failed to load job details');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    if (id) loadJob();
+  }, [id]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadJob();
+  }, [id]);
+
+  const handleAcceptQuote = async (quoteId: string) => {
+    Alert.alert(
+      'Accept Quote',
+      'Are you sure you want to accept this quote? You will need to make payment.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Accept',
+          onPress: async () => {
+            try {
+              await quoteAPI.accept(quoteId);
+              loadJob();
+              Alert.alert('Success', 'Quote accepted! Please proceed to payment.');
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to accept quote');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handlePayment = async () => {
+    try {
+      const response = await paymentAPI.initialize(id as string);
+      if (response.data.authorization_url) {
+        await Linking.openURL(response.data.authorization_url);
+        // Navigate to payment callback after returning
+        router.push(`/(user)/payment-callback?reference=${response.data.reference}`);
+      }
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to initialize payment');
+    }
+  };
+
+  const handleMarkComplete = async () => {
+    Alert.alert(
+      'Mark Complete',
+      'Are you sure the job is completed? This will release payment to the driver.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Complete',
+          onPress: async () => {
+            try {
+              await jobAPI.complete(id as string);
+              setShowRating(true);
+              loadJob();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to mark complete');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleReportLate = async () => {
+    Alert.alert(
+      'Report Late Driver',
+      'Are you sure you want to report the driver as late? Credits will be issued to your wallet.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Report',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await jobAPI.reportLate(id as string);
+              Alert.alert('Reported', 'Credits have been issued to your wallet.');
+              loadJob();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to report');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleSendMessage = async () => {
+    if (!chatMessage.trim()) return;
+    
+    setSendingMessage(true);
+    try {
+      await chatAPI.send(id as string, chatMessage);
+      setChatMessage('');
+      loadJob();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to send message');
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
+  const handleSubmitRating = async () => {
+    try {
+      await jobAPI.rate(id as string, { rating, comment: ratingComment });
+      setShowRating(false);
+      Alert.alert('Thank You!', 'Your rating has been submitted.');
+      loadJob();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit rating');
+    }
+  };
+
+  const handleDeleteJob = async () => {
+    Alert.alert(
+      'Delete Job',
+      'Are you sure you want to delete this job?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await jobAPI.delete(id as string);
+              router.back();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to delete job');
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  if (loading || !job) {
+    return (
+      <View style={styles.container}>
+        <Header title="Job Details" showBack />
+        <View style={styles.loadingContainer}>
+          <Text>Loading...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  const itemType = ITEM_TYPES.find(i => i.id === job.item_type);
+  const statusColor = JOB_STATUS_COLORS[job.status] || COLORS.gray;
+  const statusLabel = JOB_STATUS_LABELS[job.status] || job.status;
+  const acceptedQuote = job.quotes?.find((q: any) => q.status === 'accepted' || q.status === 'paid' || q.status === 'completed');
+
+  return (
+    <View style={styles.container}>
+      <Header title="Job Details" showBack />
+      
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+      >
+        {/* Status Badge */}
+        <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
+          <Text style={styles.statusText}>{statusLabel}</Text>
+        </View>
+
+        {/* Job Info Card */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <View style={styles.itemTypeIcon}>
+              <Feather name={itemType?.icon as any || 'package'} size={24} color={COLORS.primary} />
+            </View>
+            <View style={styles.itemTypeInfo}>
+              <Text style={styles.itemTypeLabel}>{itemType?.label || job.item_type}</Text>
+              <Text style={styles.jobId}>Job #{job.id?.slice(0, 8)}</Text>
+            </View>
+          </View>
+
+          <View style={styles.divider} />
+
+          {/* Locations */}
+          <View style={styles.locationSection}>
+            <View style={styles.locationRow}>
+              <Feather name="map-pin" size={18} color={COLORS.primary} />
+              <View style={styles.locationInfo}>
+                <Text style={styles.locationLabel}>Pickup</Text>
+                <Text style={styles.locationText}>{job.pickup_location}</Text>
+              </View>
+            </View>
+            <View style={styles.locationLine} />
+            <View style={styles.locationRow}>
+              <Feather name="flag" size={18} color={COLORS.danger} />
+              <View style={styles.locationInfo}>
+                <Text style={styles.locationLabel}>Drop-off</Text>
+                <Text style={styles.locationText}>{job.dropoff_location}</Text>
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.divider} />
+
+          {/* Details */}
+          <View style={styles.detailsGrid}>
+            <View style={styles.detailItem}>
+              <Feather name="calendar" size={16} color={COLORS.gray} />
+              <Text style={styles.detailText}>{job.pickup_date}</Text>
+            </View>
+            <View style={styles.detailItem}>
+              <Feather name="clock" size={16} color={COLORS.gray} />
+              <Text style={styles.detailText}>{job.pickup_time}</Text>
+            </View>
+            <View style={styles.detailItem}>
+              <Feather name="truck" size={16} color={COLORS.gray} />
+              <Text style={styles.detailText}>{job.vehicle_type}</Text>
+            </View>
+            {job.is_fragile && (
+              <View style={[styles.detailItem, styles.fragileItem]}>
+                <Feather name="alert-triangle" size={16} color={COLORS.warning} />
+                <Text style={[styles.detailText, { color: COLORS.warning }]}>Fragile</Text>
+              </View>
+            )}
+          </View>
+
+          {job.additional_info && (
+            <View style={styles.additionalInfo}>
+              <Text style={styles.additionalLabel}>Additional Info:</Text>
+              <Text style={styles.additionalText}>{job.additional_info}</Text>
+            </View>
+          )}
+        </View>
+
+        {/* Photos */}
+        {job.photos?.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Photos</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              {job.photos.map((photo: string, index: number) => (
+                <Image key={index} source={{ uri: photo }} style={styles.photo} />
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Quotes Section */}
+        {job.quotes?.length > 0 && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>
+              Quotes ({job.quotes.length})
+            </Text>
+            {job.quotes.map((quote: any) => (
+              <QuoteCard
+                key={quote.id}
+                quote={quote}
+                currencySymbol={job.currency_symbol || '$'}
+                isAccepted={quote.status === 'accepted' || quote.status === 'paid' || quote.status === 'completed'}
+                showAcceptButton={job.status === 'has_quote' && quote.status === 'pending'}
+                onAccept={() => handleAcceptQuote(quote.id)}
+              />
+            ))}
+          </View>
+        )}
+
+        {/* Driver Details (after payment) */}
+        {job.payment_status === 'paid' && acceptedQuote?.driver && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Assigned Driver</Text>
+            <View style={styles.driverInfo}>
+              {acceptedQuote.driver.profile_photo ? (
+                <Image source={{ uri: acceptedQuote.driver.profile_photo }} style={styles.driverPhoto} />
+              ) : (
+                <View style={styles.driverPhotoPlaceholder}>
+                  <Feather name="user" size={32} color={COLORS.gray} />
+                </View>
+              )}
+              <View style={styles.driverDetails}>
+                <Text style={styles.driverName}>
+                  {acceptedQuote.driver.full_name} {acceptedQuote.driver.surname}
+                </Text>
+                {acceptedQuote.driver.phone && (
+                  <TouchableOpacity
+                    style={styles.contactRow}
+                    onPress={() => Linking.openURL(`tel:${acceptedQuote.driver.phone}`)}
+                  >
+                    <Feather name="phone" size={14} color={COLORS.primary} />
+                    <Text style={styles.contactText}>{acceptedQuote.driver.phone}</Text>
+                  </TouchableOpacity>
+                )}
+                {acceptedQuote.driver.vehicle_registration && (
+                  <View style={styles.contactRow}>
+                    <Feather name="truck" size={14} color={COLORS.gray} />
+                    <Text style={styles.contactText}>{acceptedQuote.driver.vehicle_registration}</Text>
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        )}
+
+        {/* Chat Section (after payment) */}
+        {job.payment_status === 'paid' && job.status !== 'completed' && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Chat</Text>
+            <View style={styles.chatContainer}>
+              {job.messages?.map((msg: any, index: number) => (
+                <View
+                  key={index}
+                  style={[
+                    styles.messageBubble,
+                    msg.sender_id === user?.id ? styles.myMessage : styles.theirMessage,
+                  ]}
+                >
+                  <Text style={styles.messageSender}>{msg.sender_name}</Text>
+                  <Text style={styles.messageText}>{msg.message}</Text>
+                </View>
+              ))}
+            </View>
+            <View style={styles.chatInput}>
+              <TextInput
+                style={styles.chatTextInput}
+                placeholder="Type a message..."
+                value={chatMessage}
+                onChangeText={setChatMessage}
+              />
+              <TouchableOpacity
+                style={styles.sendButton}
+                onPress={handleSendMessage}
+                disabled={sendingMessage}
+              >
+                <Feather name="send" size={20} color={COLORS.white} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        )}
+
+        {/* Payment Success Message */}
+        {job.payment_status === 'paid' && job.status !== 'completed' && (
+          <View style={styles.paymentMessage}>
+            <Feather name="check-circle" size={20} color={COLORS.primary} />
+            <Text style={styles.paymentMessageText}>
+              Payment is successful and is kept in the app until the job is marked as completed
+            </Text>
+          </View>
+        )}
+
+        {/* Rating Modal */}
+        {showRating && (
+          <View style={styles.ratingCard}>
+            <Text style={styles.ratingTitle}>Rate your driver</Text>
+            <View style={styles.starsContainer}>
+              {[1, 2, 3, 4, 5].map((star) => (
+                <TouchableOpacity key={star} onPress={() => setRating(star)}>
+                  <Feather
+                    name="star"
+                    size={32}
+                    color={star <= rating ? COLORS.warning : COLORS.lightGray}
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+            <TextInput
+              style={styles.ratingInput}
+              placeholder="Leave a comment (optional)"
+              value={ratingComment}
+              onChangeText={setRatingComment}
+              multiline
+            />
+            <Button title="Submit Rating" onPress={handleSubmitRating} />
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Footer Actions */}
+      <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
+        {job.status === 'pending' && (
+          <View style={styles.footerButtons}>
+            <Button
+              title="Edit"
+              variant="outline"
+              onPress={() => router.push(`/(user)/create-job?edit=${job.id}`)}
+              style={styles.footerButton}
+            />
+            <Button
+              title="Delete"
+              variant="danger"
+              onPress={handleDeleteJob}
+              style={styles.footerButton}
+            />
+          </View>
+        )}
+        {job.status === 'driver_assigned' && (
+          <Button
+            title={`Pay ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`}
+            onPress={handlePayment}
+            icon={<Feather name="credit-card" size={20} color={COLORS.white} />}
+          />
+        )}
+        {job.status === 'paid' && (
+          <View style={styles.footerButtons}>
+            <Button
+              title="Mark Complete"
+              onPress={handleMarkComplete}
+              style={styles.footerButton}
+              icon={<Feather name="check" size={20} color={COLORS.white} />}
+            />
+            <Button
+              title="Report Late"
+              variant="danger"
+              onPress={handleReportLate}
+              style={styles.footerButton}
+            />
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  content: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+  },
+  statusBadge: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginBottom: 16,
+  },
+  statusText: {
+    color: COLORS.white,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  card: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radiusLg,
+    padding: 16,
+    marginBottom: 16,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  itemTypeIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: COLORS.primaryLight + '30',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemTypeInfo: {
+    marginLeft: 12,
+  },
+  itemTypeLabel: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  jobId: {
+    fontSize: 13,
+    color: COLORS.gray,
+    marginTop: 2,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: COLORS.lightGray,
+    marginVertical: 16,
+  },
+  locationSection: {
+    gap: 8,
+  },
+  locationRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  locationLine: {
+    width: 2,
+    height: 20,
+    backgroundColor: COLORS.lightGray,
+    marginLeft: 8,
+  },
+  locationInfo: {
+    flex: 1,
+  },
+  locationLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 2,
+  },
+  locationText: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+  },
+  detailsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+  },
+  detailItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  detailText: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+    textTransform: 'capitalize',
+  },
+  fragileItem: {
+    backgroundColor: COLORS.warning + '15',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  additionalInfo: {
+    marginTop: 16,
+    padding: 12,
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+  },
+  additionalLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 4,
+  },
+  additionalText: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+  },
+  cardTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 12,
+  },
+  photo: {
+    width: 150,
+    height: 150,
+    borderRadius: SIZES.radius,
+    marginRight: 12,
+  },
+  driverInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  driverPhoto: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  driverPhotoPlaceholder: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.lightGray,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driverDetails: {
+    marginLeft: 16,
+    flex: 1,
+  },
+  driverName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 4,
+  },
+  contactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  contactText: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+  },
+  chatContainer: {
+    maxHeight: 200,
+    marginBottom: 12,
+  },
+  messageBubble: {
+    maxWidth: '80%',
+    padding: 12,
+    borderRadius: SIZES.radius,
+    marginBottom: 8,
+  },
+  myMessage: {
+    alignSelf: 'flex-end',
+    backgroundColor: COLORS.primary,
+  },
+  theirMessage: {
+    alignSelf: 'flex-start',
+    backgroundColor: COLORS.lightGray,
+  },
+  messageSender: {
+    fontSize: 11,
+    color: COLORS.gray,
+    marginBottom: 4,
+  },
+  messageText: {
+    fontSize: 14,
+    color: COLORS.black,
+  },
+  chatInput: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  chatTextInput: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 14,
+  },
+  sendButton: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  paymentMessage: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 16,
+    backgroundColor: COLORS.primaryLight + '20',
+    borderRadius: SIZES.radius,
+  },
+  paymentMessageText: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.primary,
+  },
+  ratingCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radiusLg,
+    padding: 20,
+    alignItems: 'center',
+  },
+  ratingTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 16,
+  },
+  starsContainer: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 16,
+  },
+  ratingInput: {
+    width: '100%',
+    height: 80,
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginBottom: 16,
+    textAlignVertical: 'top',
+  },
+  footer: {
+    padding: 16,
+    backgroundColor: COLORS.white,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.lightGray,
+  },
+  footerButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  footerButton: {
+    flex: 1,
+  },
+});

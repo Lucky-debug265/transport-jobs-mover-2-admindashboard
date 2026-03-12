@@ -1,0 +1,134 @@
+import axios from 'axios';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+
+const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+
+export const api = axios.create({
+  baseURL: `${API_URL}/api`,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+});
+
+api.interceptors.request.use(async (config) => {
+  const token = await AsyncStorage.getItem('token');
+  const adminToken = await AsyncStorage.getItem('adminToken');
+  if (adminToken && config.url?.includes('/admin')) {
+    config.headers.Authorization = `Bearer ${adminToken}`;
+  } else if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    console.error('API Error:', error.response?.data || error.message);
+    throw error;
+  }
+);
+
+// Auth APIs
+export const authAPI = {
+  login: (email: string, password: string) => api.post('/auth/login', { email, password }),
+  register: (data: any) => api.post('/auth/register', data),
+  adminLogin: (email: string, password: string) => api.post('/auth/admin/login', { email, password }),
+};
+
+// User APIs
+export const userAPI = {
+  getProfile: () => api.get('/user/profile'),
+  updateProfile: (data: any) => api.put('/user/profile', null, { params: data }),
+  getWallet: () => api.get('/user/wallet'),
+  getNotifications: () => api.get('/user/notifications'),
+  markNotificationsRead: (ids: string[]) => api.post('/user/notifications/mark-read', ids),
+};
+
+// Driver APIs
+export const driverAPI = {
+  submitVerification: (data: any) => api.post('/driver/verify', data),
+  registerFleet: (data: any) => api.post('/driver/fleet', data),
+  updateBankDetails: (data: any) => api.put('/driver/bank-details', data),
+  getAvailableJobs: () => api.get('/driver/available-jobs'),
+  getMyJobs: () => api.get('/driver/my-jobs'),
+  getHistory: () => api.get('/driver/history'),
+  requestWithdrawal: (amount: number) => api.post('/driver/withdrawal', { amount }),
+  getTransactions: () => api.get('/driver/transactions'),
+};
+
+// Job APIs
+export const jobAPI = {
+  create: (data: any) => api.post('/jobs', data),
+  getAll: (status?: string) => api.get('/jobs', { params: { status } }),
+  getOne: (id: string) => api.get(`/jobs/${id}`),
+  update: (id: string, data: any) => api.put(`/jobs/${id}`, data),
+  delete: (id: string) => api.delete(`/jobs/${id}`),
+  complete: (id: string) => api.post(`/jobs/${id}/complete`),
+  reportLate: (id: string) => api.post(`/jobs/${id}/report-late`),
+  rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
+  getHistory: () => api.get('/jobs/history/user'),
+};
+
+// Quote APIs
+export const quoteAPI = {
+  create: (data: any) => api.post('/quotes', data),
+  update: (id: string, data: any) => api.put(`/quotes/${id}`, data),
+  accept: (id: string) => api.post(`/quotes/${id}/accept`),
+};
+
+// Payment APIs
+export const paymentAPI = {
+  initialize: (jobId: string) => api.post('/payment/initialize', null, { params: { job_id: jobId } }),
+  verify: (reference: string) => api.get(`/payment/verify/${reference}`),
+};
+
+// Chat APIs
+export const chatAPI = {
+  send: (jobId: string, message: string) => api.post('/chat/send', { job_id: jobId, message }),
+  getMessages: (jobId: string) => api.get(`/chat/${jobId}`),
+};
+
+// Refund APIs
+export const refundAPI = {
+  request: (jobId: string, reason: string) => api.post('/refunds/request', { job_id: jobId, reason }),
+  getAll: () => api.get('/refunds'),
+};
+
+// Suggestion APIs
+export const suggestionAPI = {
+  create: (message: string, type: string) => api.post('/suggestions', { message, suggestion_type: type }),
+};
+
+// Data APIs
+export const dataAPI = {
+  getCountries: () => api.get('/countries'),
+  getProvinces: (country: string) => api.get(`/countries/${country}/provinces`),
+  getCurrency: (country: string) => api.get(`/countries/${country}/currency`),
+};
+
+// Admin APIs
+export const adminAPI = {
+  getDashboard: () => api.get('/admin/dashboard'),
+  getUsers: () => api.get('/admin/users'),
+  getVerifiedDrivers: (params?: any) => api.get('/admin/drivers/verified', { params }),
+  getPendingDrivers: () => api.get('/admin/drivers/pending'),
+  getBlockedDrivers: () => api.get('/admin/drivers/blocked'),
+  approveDriver: (id: string) => api.post(`/admin/drivers/${id}/approve`),
+  declineDriver: (id: string) => api.post(`/admin/drivers/${id}/decline`),
+  blockDriver: (id: string) => api.post(`/admin/drivers/${id}/block`),
+  unblockDriver: (id: string) => api.post(`/admin/drivers/${id}/unblock`),
+  removeDriver: (id: string) => api.delete(`/admin/drivers/${id}`),
+  getWithdrawals: () => api.get('/admin/withdrawals'),
+  approveWithdrawal: (id: string) => api.post(`/admin/withdrawals/${id}/approve`),
+  getRefunds: () => api.get('/admin/refunds'),
+  processRefund: (id: string) => api.post(`/admin/refunds/${id}/process`),
+  getAcceptedQuotes: () => api.get('/admin/accepted-quotes'),
+  getLateReports: () => api.get('/admin/late-reports'),
+  getSuggestions: () => api.get('/admin/suggestions'),
+  respondSuggestion: (id: string, response: string) => api.post(`/admin/suggestions/${id}/respond`, null, { params: { response } }),
+  getAdmins: () => api.get('/admin/admins'),
+  createAdmin: (data: any) => api.post('/admin/admins', data),
+  updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),
+  deleteAdmin: (id: string) => api.delete(`/admin/admins/${id}`),
+};

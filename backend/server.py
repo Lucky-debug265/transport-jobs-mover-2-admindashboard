@@ -1,0 +1,1751 @@
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from dotenv import load_dotenv
+from starlette.middleware.cors import CORSMiddleware
+from motor.motor_asyncio import AsyncIOMotorClient
+import os
+import logging
+from pathlib import Path
+from pydantic import BaseModel, Field, EmailStr
+from typing import List, Optional, Dict, Any
+import uuid
+from datetime import datetime, timedelta
+import jwt
+import bcrypt
+import httpx
+import hmac
+import hashlib
+import base64
+from bson import ObjectId
+import json
+
+ROOT_DIR = Path(__file__).parent
+load_dotenv(ROOT_DIR / '.env')
+
+# MongoDB connection
+mongo_url = os.environ['MONGO_URL']
+client = AsyncIOMotorClient(mongo_url)
+db = client[os.environ.get('DB_NAME', 'mover_db')]
+
+# App configuration
+JWT_SECRET = "mover_secret_key_2025_very_secure"
+JWT_ALGORITHM = "HS256"
+PAYSTACK_SECRET_KEY = "sk_test_179baf14acfec610ad6957e561fcb7f04d872e52"
+PAYSTACK_PUBLIC_KEY = "pk_test_ca7925c4329ffdecdb59ad6d60e3540e7b5be015"
+APP_COMMISSION_RATE = 0.08  # 8%
+
+# Create the main app
+app = FastAPI(title="Mover API")
+api_router = APIRouter(prefix="/api")
+security = HTTPBearer(auto_error=False)
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
+# ============== HELPER FUNCTIONS ==============
+def get_password_hash(password: str) -> str:
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+
+def create_access_token(data: dict, expires_delta: timedelta = timedelta(days=7)):
+    to_encode = data.copy()
+    expire = datetime.utcnow() + expires_delta
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
+    if not credentials:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    try:
+        payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        user_id = payload.get("user_id")
+        user_type = payload.get("user_type")
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Invalid token")
+        return {"user_id": user_id, "user_type": user_type}
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+def serialize_doc(doc):
+    if doc is None:
+        return None
+    doc = dict(doc)
+    if '_id' in doc:
+        doc['id'] = str(doc['_id'])
+        del doc['_id']
+    return doc
+
+# ============== COUNTRIES AND CURRENCIES DATA ==============
+COUNTRIES_DATA = {
+    "South Africa": {"currency": "ZAR", "symbol": "R", "provinces": ["Eastern Cape", "Free State", "Gauteng", "KwaZulu-Natal", "Limpopo", "Mpumalanga", "North West", "Northern Cape", "Western Cape"]},
+    "United States": {"currency": "USD", "symbol": "$", "provinces": ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming"]},
+    "United Kingdom": {"currency": "GBP", "symbol": "£", "provinces": ["England", "Scotland", "Wales", "Northern Ireland"]},
+    "Nigeria": {"currency": "NGN", "symbol": "₦", "provinces": ["Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto", "Taraba", "Yobe", "Zamfara"]},
+    "Kenya": {"currency": "KES", "symbol": "KSh", "provinces": ["Nairobi", "Central", "Coast", "Eastern", "North Eastern", "Nyanza", "Rift Valley", "Western"]},
+    "Ghana": {"currency": "GHS", "symbol": "GH₵", "provinces": ["Ashanti", "Brong-Ahafo", "Central", "Eastern", "Greater Accra", "Northern", "Upper East", "Upper West", "Volta", "Western"]},
+    "Canada": {"currency": "CAD", "symbol": "C$", "provinces": ["Alberta", "British Columbia", "Manitoba", "New Brunswick", "Newfoundland and Labrador", "Nova Scotia", "Ontario", "Prince Edward Island", "Quebec", "Saskatchewan"]},
+    "Australia": {"currency": "AUD", "symbol": "A$", "provinces": ["New South Wales", "Victoria", "Queensland", "Western Australia", "South Australia", "Tasmania", "Northern Territory", "Australian Capital Territory"]},
+    "Germany": {"currency": "EUR", "symbol": "€", "provinces": ["Baden-Württemberg", "Bavaria", "Berlin", "Brandenburg", "Bremen", "Hamburg", "Hesse", "Lower Saxony", "Mecklenburg-Vorpommern", "North Rhine-Westphalia", "Rhineland-Palatinate", "Saarland", "Saxony", "Saxony-Anhalt", "Schleswig-Holstein", "Thuringia"]},
+    "France": {"currency": "EUR", "symbol": "€", "provinces": ["Île-de-France", "Auvergne-Rhône-Alpes", "Hauts-de-France", "Nouvelle-Aquitaine", "Occitanie", "Grand Est", "Provence-Alpes-Côte d'Azur", "Pays de la Loire", "Bretagne", "Normandie", "Bourgogne-Franche-Comté", "Centre-Val de Loire", "Corse"]},
+    "India": {"currency": "INR", "symbol": "₹", "provinces": ["Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi"]},
+    "Brazil": {"currency": "BRL", "symbol": "R$", "provinces": ["Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal", "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul", "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro", "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina", "São Paulo", "Sergipe", "Tocantins"]},
+    "Mexico": {"currency": "MXN", "symbol": "$", "provinces": ["Aguascalientes", "Baja California", "Baja California Sur", "Campeche", "Chiapas", "Chihuahua", "Coahuila", "Colima", "Durango", "Guanajuato", "Guerrero", "Hidalgo", "Jalisco", "México", "Mexico City", "Michoacán", "Morelos", "Nayarit", "Nuevo León", "Oaxaca", "Puebla", "Querétaro", "Quintana Roo", "San Luis Potosí", "Sinaloa", "Sonora", "Tabasco", "Tamaulipas", "Tlaxcala", "Veracruz", "Yucatán", "Zacatecas"]},
+    "Japan": {"currency": "JPY", "symbol": "¥", "provinces": ["Hokkaido", "Aomori", "Iwate", "Miyagi", "Akita", "Yamagata", "Fukushima", "Ibaraki", "Tochigi", "Gunma", "Saitama", "Chiba", "Tokyo", "Kanagawa", "Niigata", "Toyama", "Ishikawa", "Fukui", "Yamanashi", "Nagano", "Gifu", "Shizuoka", "Aichi", "Mie", "Shiga", "Kyoto", "Osaka", "Hyogo", "Nara", "Wakayama", "Tottori", "Shimane", "Okayama", "Hiroshima", "Yamaguchi", "Tokushima", "Kagawa", "Ehime", "Kochi", "Fukuoka", "Saga", "Nagasaki", "Kumamoto", "Oita", "Miyazaki", "Kagoshima", "Okinawa"]},
+    "China": {"currency": "CNY", "symbol": "¥", "provinces": ["Beijing", "Shanghai", "Tianjin", "Chongqing", "Hebei", "Shanxi", "Liaoning", "Jilin", "Heilongjiang", "Jiangsu", "Zhejiang", "Anhui", "Fujian", "Jiangxi", "Shandong", "Henan", "Hubei", "Hunan", "Guangdong", "Hainan", "Sichuan", "Guizhou", "Yunnan", "Shaanxi", "Gansu", "Qinghai"]},
+    "United Arab Emirates": {"currency": "AED", "symbol": "د.إ", "provinces": ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"]},
+    "Saudi Arabia": {"currency": "SAR", "symbol": "﷼", "provinces": ["Riyadh", "Makkah", "Madinah", "Eastern Province", "Asir", "Tabuk", "Hail", "Northern Borders", "Jazan", "Najran", "Al-Bahah", "Al-Jawf", "Qassim"]},
+    "Egypt": {"currency": "EGP", "symbol": "E£", "provinces": ["Cairo", "Alexandria", "Giza", "Shubra El Kheima", "Port Said", "Suez", "Luxor", "Aswan"]},
+    "Zimbabwe": {"currency": "ZWL", "symbol": "Z$", "provinces": ["Bulawayo", "Harare", "Manicaland", "Mashonaland Central", "Mashonaland East", "Mashonaland West", "Masvingo", "Matabeleland North", "Matabeleland South", "Midlands"]},
+    "Botswana": {"currency": "BWP", "symbol": "P", "provinces": ["Central", "Ghanzi", "Kgalagadi", "Kgatleng", "Kweneng", "North-East", "North-West", "South-East", "Southern"]},
+    "Namibia": {"currency": "NAD", "symbol": "N$", "provinces": ["Erongo", "Hardap", "Karas", "Kavango East", "Kavango West", "Khomas", "Kunene", "Ohangwena", "Omaheke", "Omusati", "Oshana", "Oshikoto", "Otjozondjupa", "Zambezi"]},
+    "Mozambique": {"currency": "MZN", "symbol": "MT", "provinces": ["Cabo Delgado", "Gaza", "Inhambane", "Manica", "Maputo", "Maputo City", "Nampula", "Niassa", "Sofala", "Tete", "Zambezia"]},
+}
+
+# ============== PYDANTIC MODELS ==============
+class UserRegister(BaseModel):
+    full_name: str
+    surname: str
+    email: EmailStr
+    physical_address: str
+    country: str
+    province: str
+    password: str
+    user_type: str  # 'user' or 'driver'
+    terms_accepted: bool
+
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class DriverVerification(BaseModel):
+    vehicle_type: str
+    bus_seats: Optional[str] = None
+    license_doc: str  # base64
+    roadworthy_doc: str  # base64
+    police_clearance_doc: str  # base64
+    id_doc: str  # base64
+    profile_photo: str  # base64
+
+class FleetRegistration(BaseModel):
+    company_name: str
+    cipc: str
+    vehicles_count: int
+    vehicle_types: List[str]
+
+class JobCreate(BaseModel):
+    item_type: str  # rubble_removal, furniture_moving, long_distance, boxes, construction_materials, office_equipment, people, other
+    pickup_location: str
+    pickup_lat: Optional[float] = None
+    pickup_lng: Optional[float] = None
+    dropoff_location: str
+    dropoff_lat: Optional[float] = None
+    dropoff_lng: Optional[float] = None
+    pickup_date: str
+    pickup_time: str
+    vehicle_type: str  # van, truck, bus, small_vehicle
+    bus_seats: Optional[str] = None
+    additional_info: Optional[str] = None
+    is_fragile: bool = False
+    photos: List[str] = []  # base64 encoded
+
+class JobUpdate(BaseModel):
+    item_type: Optional[str] = None
+    pickup_location: Optional[str] = None
+    pickup_lat: Optional[float] = None
+    pickup_lng: Optional[float] = None
+    dropoff_location: Optional[str] = None
+    dropoff_lat: Optional[float] = None
+    dropoff_lng: Optional[float] = None
+    pickup_date: Optional[str] = None
+    pickup_time: Optional[str] = None
+    vehicle_type: Optional[str] = None
+    bus_seats: Optional[str] = None
+    additional_info: Optional[str] = None
+    is_fragile: Optional[bool] = None
+    photos: Optional[List[str]] = None
+
+class QuoteCreate(BaseModel):
+    job_id: str
+    amount: float
+    message: Optional[str] = None
+
+class QuoteUpdate(BaseModel):
+    amount: float
+    message: Optional[str] = None
+
+class ChatMessage(BaseModel):
+    job_id: str
+    message: str
+
+class WithdrawalRequest(BaseModel):
+    amount: float
+
+class RefundRequest(BaseModel):
+    job_id: str
+    reason: str
+
+class BankDetails(BaseModel):
+    bank_name: str
+    account_number: str
+    account_holder: str
+    branch_code: Optional[str] = None
+
+class AdminCreate(BaseModel):
+    email: EmailStr
+    password: str
+    role: str  # support, finance, full_access
+
+class SuggestionCreate(BaseModel):
+    message: str
+    suggestion_type: str  # suggestion or complaint
+
+class DriverRating(BaseModel):
+    rating: int  # 1-5
+    comment: Optional[str] = None
+
+# ============== AUTH ENDPOINTS ==============
+@api_router.post("/auth/register")
+async def register(data: UserRegister):
+    if not data.terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the terms and conditions")
+    
+    existing = await db.users.find_one({"email": data.email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    
+    country_data = COUNTRIES_DATA.get(data.country, {"currency": "USD", "symbol": "$"})
+    
+    user_doc = {
+        "full_name": data.full_name,
+        "surname": data.surname,
+        "email": data.email,
+        "physical_address": data.physical_address,
+        "country": data.country,
+        "province": data.province,
+        "password": get_password_hash(data.password),
+        "user_type": data.user_type,
+        "terms_accepted": data.terms_accepted,
+        "currency": country_data["currency"],
+        "currency_symbol": country_data["symbol"],
+        "created_at": datetime.utcnow(),
+        "is_verified": data.user_type == "user",  # Users are auto-verified, drivers need verification
+        "verification_status": "approved" if data.user_type == "user" else "pending",
+        "profile_photo": None,
+        "wallet_balance": 0.0,
+        "credits": 0.0,
+        "is_blocked": False,
+        "blocked_until": None,
+        "rating": 0.0,
+        "total_ratings": 0,
+        "notifications": []
+    }
+    
+    if data.user_type == "driver":
+        user_doc.update({
+            "vehicle_type": None,
+            "bus_seats": None,
+            "verification_docs": None,
+            "available_balance": 0.0,
+            "pending_balance": 0.0,
+            "total_revenue": 0.0,
+            "bank_details": None,
+            "fleet_info": None
+        })
+    
+    result = await db.users.insert_one(user_doc)
+    user_doc['id'] = str(result.inserted_id)
+    
+    token = create_access_token({"user_id": str(result.inserted_id), "user_type": data.user_type})
+    
+    return {
+        "message": "Registration successful",
+        "token": token,
+        "user": {
+            "id": str(result.inserted_id),
+            "email": data.email,
+            "full_name": data.full_name,
+            "user_type": data.user_type,
+            "is_verified": user_doc["is_verified"],
+            "verification_status": user_doc["verification_status"],
+            "currency": user_doc["currency"],
+            "currency_symbol": user_doc["currency_symbol"]
+        }
+    }
+
+@api_router.post("/auth/login")
+async def login(data: UserLogin):
+    user = await db.users.find_one({"email": data.email})
+    if not user or not verify_password(data.password, user['password']):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    if user.get("is_blocked"):
+        blocked_until = user.get("blocked_until")
+        if blocked_until and datetime.utcnow() < blocked_until:
+            raise HTTPException(status_code=403, detail=f"Account blocked until {blocked_until}")
+        elif blocked_until and datetime.utcnow() >= blocked_until:
+            await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
+    
+    token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+    
+    return {
+        "token": token,
+        "user": {
+            "id": str(user['_id']),
+            "email": user['email'],
+            "full_name": user['full_name'],
+            "surname": user['surname'],
+            "user_type": user['user_type'],
+            "is_verified": user.get('is_verified', False),
+            "verification_status": user.get('verification_status', 'pending'),
+            "country": user['country'],
+            "province": user['province'],
+            "currency": user.get('currency', 'USD'),
+            "currency_symbol": user.get('currency_symbol', '$'),
+            "profile_photo": user.get('profile_photo'),
+            "rating": user.get('rating', 0),
+            "vehicle_type": user.get('vehicle_type'),
+            "bus_seats": user.get('bus_seats')
+        }
+    }
+
+@api_router.post("/auth/admin/login")
+async def admin_login(data: UserLogin):
+    admin = await db.admins.find_one({"email": data.email})
+    if not admin or not verify_password(data.password, admin['password']):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    
+    token = create_access_token({"user_id": str(admin['_id']), "user_type": "admin", "role": admin['role']})
+    
+    return {
+        "token": token,
+        "admin": {
+            "id": str(admin['_id']),
+            "email": admin['email'],
+            "role": admin['role']
+        }
+    }
+
+# ============== USER ENDPOINTS ==============
+@api_router.get("/user/profile")
+async def get_profile(current_user: dict = Depends(get_current_user)):
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return serialize_doc(user)
+
+@api_router.put("/user/profile")
+async def update_profile(
+    full_name: Optional[str] = None,
+    surname: Optional[str] = None,
+    physical_address: Optional[str] = None,
+    profile_photo: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    update_data = {}
+    if full_name:
+        update_data["full_name"] = full_name
+    if surname:
+        update_data["surname"] = surname
+    if physical_address:
+        update_data["physical_address"] = physical_address
+    if profile_photo:
+        update_data["profile_photo"] = profile_photo
+    
+    if update_data:
+        await db.users.update_one(
+            {"_id": ObjectId(current_user["user_id"])},
+            {"$set": update_data}
+        )
+    
+    return {"message": "Profile updated successfully"}
+
+@api_router.get("/user/wallet")
+async def get_wallet(current_user: dict = Depends(get_current_user)):
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    if user["user_type"] == "driver":
+        return {
+            "available_balance": user.get("available_balance", 0),
+            "pending_balance": user.get("pending_balance", 0),
+            "total_revenue": user.get("total_revenue", 0),
+            "currency": user.get("currency", "USD"),
+            "currency_symbol": user.get("currency_symbol", "$")
+        }
+    else:
+        return {
+            "credits": user.get("credits", 0),
+            "currency": user.get("currency", "USD"),
+            "currency_symbol": user.get("currency_symbol", "$")
+        }
+
+@api_router.get("/user/notifications")
+async def get_notifications(current_user: dict = Depends(get_current_user)):
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"notifications": user.get("notifications", [])}
+
+@api_router.post("/user/notifications/mark-read")
+async def mark_notifications_read(notification_ids: List[str] = [], current_user: dict = Depends(get_current_user)):
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    notifications = user.get("notifications", [])
+    for notif in notifications:
+        if str(notif.get("id")) in notification_ids or not notification_ids:
+            notif["read"] = True
+    
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {"notifications": notifications}}
+    )
+    return {"message": "Notifications marked as read"}
+
+# ============== DRIVER ENDPOINTS ==============
+@api_router.post("/driver/verify")
+async def submit_verification(data: DriverVerification, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can submit verification")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {
+            "vehicle_type": data.vehicle_type,
+            "bus_seats": data.bus_seats,
+            "verification_docs": {
+                "license": data.license_doc,
+                "roadworthy": data.roadworthy_doc,
+                "police_clearance": data.police_clearance_doc,
+                "id_doc": data.id_doc,
+                "profile_photo": data.profile_photo
+            },
+            "profile_photo": data.profile_photo,
+            "verification_status": "pending",
+            "verification_submitted_at": datetime.utcnow()
+        }}
+    )
+    
+    return {"message": "Documents submitted. We will verify in the next 24 to 48 hours."}
+
+@api_router.post("/driver/fleet")
+async def register_fleet(data: FleetRegistration, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can register fleet")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {
+            "fleet_info": {
+                "company_name": data.company_name,
+                "cipc": data.cipc,
+                "vehicles_count": data.vehicles_count,
+                "vehicle_types": data.vehicle_types
+            }
+        }}
+    )
+    
+    return {"message": "Fleet registered successfully"}
+
+@api_router.put("/driver/bank-details")
+async def update_bank_details(data: BankDetails, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can update bank details")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {
+            "bank_details": {
+                "bank_name": data.bank_name,
+                "account_number": data.account_number,
+                "account_holder": data.account_holder,
+                "branch_code": data.branch_code
+            }
+        }}
+    )
+    
+    return {"message": "Bank details updated successfully"}
+
+@api_router.get("/driver/available-jobs")
+async def get_available_jobs(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can view available jobs")
+    
+    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not driver.get("is_verified"):
+        raise HTTPException(status_code=403, detail="Only verified drivers can view jobs")
+    
+    # Get jobs that don't have an accepted quote, matching driver's location and vehicle type
+    jobs = await db.jobs.find({
+        "status": {"$in": ["pending", "has_quote"]},
+        "country": driver["country"],
+        "province": driver["province"],
+        "accepted_quote_id": None
+    }).to_list(100)
+    
+    return [serialize_doc(job) for job in jobs]
+
+@api_router.get("/driver/my-jobs")
+async def get_driver_jobs(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can view their jobs")
+    
+    quotes = await db.quotes.find({"driver_id": current_user["user_id"]}).to_list(100)
+    job_ids = [ObjectId(q["job_id"]) for q in quotes]
+    
+    jobs = await db.jobs.find({"_id": {"$in": job_ids}}).to_list(100)
+    
+    result = []
+    for job in jobs:
+        job_data = serialize_doc(job)
+        quote = next((q for q in quotes if q["job_id"] == str(job["_id"])), None)
+        if quote:
+            job_data["my_quote"] = serialize_doc(quote)
+        result.append(job_data)
+    
+    return result
+
+@api_router.get("/driver/history")
+async def get_driver_history(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can view history")
+    
+    quotes = await db.quotes.find({
+        "driver_id": current_user["user_id"],
+        "status": "completed"
+    }).to_list(100)
+    
+    job_ids = [ObjectId(q["job_id"]) for q in quotes]
+    jobs = await db.jobs.find({"_id": {"$in": job_ids}}).to_list(100)
+    
+    return [serialize_doc(job) for job in jobs]
+
+@api_router.post("/driver/withdrawal")
+async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can request withdrawals")
+    
+    # Check if it's Monday, Tuesday, or Thursday between 8am-5pm
+    now = datetime.utcnow()
+    if now.weekday() not in [0, 1, 3]:  # Monday=0, Tuesday=1, Thursday=3
+        raise HTTPException(status_code=400, detail="Withdrawals only allowed on Mondays, Tuesdays, and Thursdays")
+    
+    if now.hour < 8 or now.hour >= 17:
+        raise HTTPException(status_code=400, detail="Withdrawals only allowed between 8am and 5pm")
+    
+    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if driver.get("available_balance", 0) < data.amount:
+        raise HTTPException(status_code=400, detail="Insufficient balance")
+    
+    if not driver.get("bank_details"):
+        raise HTTPException(status_code=400, detail="Please add bank details first")
+    
+    withdrawal = {
+        "driver_id": current_user["user_id"],
+        "driver_name": f"{driver['full_name']} {driver['surname']}",
+        "amount": data.amount,
+        "currency": driver.get("currency", "USD"),
+        "bank_details": driver["bank_details"],
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.withdrawals.insert_one(withdrawal)
+    
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$inc": {"available_balance": -data.amount}}
+    )
+    
+    return {"message": "Withdrawal request submitted"}
+
+@api_router.get("/driver/transactions")
+async def get_driver_transactions(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can view transactions")
+    
+    transactions = await db.transactions.find({
+        "driver_id": current_user["user_id"]
+    }).sort("created_at", -1).to_list(100)
+    
+    return [serialize_doc(t) for t in transactions]
+
+# ============== JOB ENDPOINTS ==============
+@api_router.post("/jobs")
+async def create_job(data: JobCreate, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "user":
+        raise HTTPException(status_code=403, detail="Only users can create jobs")
+    
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    job_doc = {
+        "user_id": current_user["user_id"],
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "item_type": data.item_type,
+        "pickup_location": data.pickup_location,
+        "pickup_lat": data.pickup_lat,
+        "pickup_lng": data.pickup_lng,
+        "dropoff_location": data.dropoff_location,
+        "dropoff_lat": data.dropoff_lat,
+        "dropoff_lng": data.dropoff_lng,
+        "pickup_date": data.pickup_date,
+        "pickup_time": data.pickup_time,
+        "vehicle_type": data.vehicle_type,
+        "bus_seats": data.bus_seats,
+        "additional_info": data.additional_info,
+        "is_fragile": data.is_fragile,
+        "photos": data.photos,
+        "status": "pending",
+        "country": user["country"],
+        "province": user["province"],
+        "currency": user.get("currency", "USD"),
+        "currency_symbol": user.get("currency_symbol", "$"),
+        "created_at": datetime.utcnow(),
+        "accepted_quote_id": None,
+        "assigned_driver_id": None,
+        "payment_status": None,
+        "payment_reference": None
+    }
+    
+    result = await db.jobs.insert_one(job_doc)
+    job_id = str(result.inserted_id)
+    
+    # Notify nearby drivers
+    drivers = await db.users.find({
+        "user_type": "driver",
+        "is_verified": True,
+        "country": user["country"],
+        "province": user["province"],
+        "is_blocked": False
+    }).to_list(100)
+    
+    for driver in drivers:
+        notification = {
+            "id": str(uuid.uuid4()),
+            "type": "new_job",
+            "message": f"New {data.item_type.replace('_', ' ')} job available in {user['province']}",
+            "job_id": job_id,
+            "created_at": datetime.utcnow().isoformat(),
+            "read": False
+        }
+        await db.users.update_one(
+            {"_id": driver["_id"]},
+            {"$push": {"notifications": notification}}
+        )
+    
+    job_doc["id"] = job_id
+    return serialize_doc(job_doc)
+
+@api_router.get("/jobs")
+async def get_user_jobs(
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    if current_user["user_type"] != "user":
+        raise HTTPException(status_code=403, detail="Only users can view their jobs")
+    
+    query = {"user_id": current_user["user_id"]}
+    if status:
+        query["status"] = status
+    
+    jobs = await db.jobs.find(query).sort("created_at", -1).to_list(100)
+    return [serialize_doc(job) for job in jobs]
+
+@api_router.get("/jobs/{job_id}")
+async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    job_data = serialize_doc(job)
+    
+    # Get quotes for this job
+    quotes = await db.quotes.find({"job_id": job_id}).to_list(50)
+    quotes_data = []
+    
+    for quote in quotes:
+        quote_data = serialize_doc(quote)
+        driver = await db.users.find_one({"_id": ObjectId(quote["driver_id"])})
+        if driver:
+            quote_data["driver"] = {
+                "id": str(driver["_id"]),
+                "full_name": driver["full_name"],
+                "surname": driver["surname"],
+                "profile_photo": driver.get("profile_photo"),
+                "rating": driver.get("rating", 0),
+                "vehicle_type": driver.get("vehicle_type"),
+                "bus_seats": driver.get("bus_seats")
+            }
+            # Only show contact info if quote is accepted and paid
+            if job.get("payment_status") == "paid" and quote.get("status") == "accepted":
+                quote_data["driver"]["phone"] = driver.get("phone")
+                quote_data["driver"]["vehicle_registration"] = driver.get("vehicle_registration")
+        quotes_data.append(quote_data)
+    
+    job_data["quotes"] = quotes_data
+    
+    # Get chat messages if payment is made
+    if job.get("payment_status") == "paid":
+        messages = await db.messages.find({"job_id": job_id}).sort("created_at", 1).to_list(100)
+        job_data["messages"] = [serialize_doc(msg) for msg in messages]
+    
+    return job_data
+
+@api_router.put("/jobs/{job_id}")
+async def update_job(job_id: str, data: JobUpdate, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Can only edit pending jobs")
+    
+    update_data = {k: v for k, v in data.dict().items() if v is not None}
+    if update_data:
+        await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_data})
+    
+    return {"message": "Job updated successfully"}
+
+@api_router.delete("/jobs/{job_id}")
+async def delete_job(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Can only delete pending jobs")
+    
+    await db.jobs.delete_one({"_id": ObjectId(job_id)})
+    await db.quotes.delete_many({"job_id": job_id})
+    
+    return {"message": "Job deleted successfully"}
+
+@api_router.post("/jobs/{job_id}/complete")
+async def mark_job_complete(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job["status"] != "paid":
+        raise HTTPException(status_code=400, detail="Job must be paid first")
+    
+    # Update job status
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {"status": "completed", "completed_at": datetime.utcnow()}}
+    )
+    
+    # Move pending balance to available for driver
+    quote = await db.quotes.find_one({"job_id": job_id, "status": "accepted"})
+    if quote:
+        commission = quote["amount"] * APP_COMMISSION_RATE
+        driver_amount = quote["amount"] - commission
+        
+        await db.users.update_one(
+            {"_id": ObjectId(quote["driver_id"])},
+            {
+                "$inc": {
+                    "pending_balance": -driver_amount,
+                    "available_balance": driver_amount,
+                    "total_revenue": driver_amount
+                }
+            }
+        )
+        
+        await db.quotes.update_one(
+            {"_id": quote["_id"]},
+            {"$set": {"status": "completed"}}
+        )
+        
+        # Notify driver
+        notification = {
+            "id": str(uuid.uuid4()),
+            "type": "job_completed",
+            "message": "Job has been marked complete. Payment released to available balance",
+            "job_id": job_id,
+            "created_at": datetime.utcnow().isoformat(),
+            "read": False
+        }
+        await db.users.update_one(
+            {"_id": ObjectId(quote["driver_id"])},
+            {"$push": {"notifications": notification}}
+        )
+        
+        # Add transaction record
+        await db.transactions.insert_one({
+            "driver_id": quote["driver_id"],
+            "job_id": job_id,
+            "type": "earning",
+            "amount": driver_amount,
+            "description": f"Payment for job #{job_id[:8]}",
+            "created_at": datetime.utcnow()
+        })
+    
+    return {"message": "Job marked as completed"}
+
+@api_router.post("/jobs/{job_id}/report-late")
+async def report_late_driver(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if not job.get("assigned_driver_id"):
+        raise HTTPException(status_code=400, detail="No driver assigned")
+    
+    driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    report = {
+        "job_id": job_id,
+        "driver_id": job["assigned_driver_id"],
+        "driver_name": f"{driver['full_name']} {driver['surname']}" if driver else "Unknown",
+        "user_id": current_user["user_id"],
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "pickup_date": job["pickup_date"],
+        "pickup_time": job["pickup_time"],
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.late_reports.insert_one(report)
+    
+    # Notify driver
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "late_report",
+        "message": "You have been reported late for a job",
+        "job_id": job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(job["assigned_driver_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    # Issue credits to user
+    quote = await db.quotes.find_one({"job_id": job_id, "status": "accepted"})
+    if quote and job.get("payment_status") == "paid":
+        await db.users.update_one(
+            {"_id": ObjectId(current_user["user_id"])},
+            {"$inc": {"credits": quote["amount"]}}
+        )
+        
+        # Notify user about credits
+        credit_notification = {
+            "id": str(uuid.uuid4()),
+            "type": "credit_issued",
+            "message": f"Credits issued: {job.get('currency_symbol', '$')}{quote['amount']} for job #{job_id[:8]}",
+            "job_id": job_id,
+            "created_at": datetime.utcnow().isoformat(),
+            "read": False
+        }
+        await db.users.update_one(
+            {"_id": ObjectId(current_user["user_id"])},
+            {"$push": {"notifications": credit_notification}}
+        )
+    
+    return {"message": "Driver reported. Credits have been issued to your wallet."}
+
+@api_router.post("/jobs/{job_id}/rate")
+async def rate_driver(job_id: str, data: DriverRating, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job["status"] != "completed":
+        raise HTTPException(status_code=400, detail="Job must be completed first")
+    
+    if not job.get("assigned_driver_id"):
+        raise HTTPException(status_code=400, detail="No driver assigned")
+    
+    # Update driver rating
+    driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+    if driver:
+        current_rating = driver.get("rating", 0)
+        total_ratings = driver.get("total_ratings", 0)
+        new_total = total_ratings + 1
+        new_rating = ((current_rating * total_ratings) + data.rating) / new_total
+        
+        await db.users.update_one(
+            {"_id": ObjectId(job["assigned_driver_id"])},
+            {"$set": {"rating": round(new_rating, 1), "total_ratings": new_total}}
+        )
+    
+    # Save rating
+    await db.ratings.insert_one({
+        "job_id": job_id,
+        "driver_id": job["assigned_driver_id"],
+        "user_id": current_user["user_id"],
+        "rating": data.rating,
+        "comment": data.comment,
+        "created_at": datetime.utcnow()
+    })
+    
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {"rated": True}}
+    )
+    
+    return {"message": "Rating submitted successfully"}
+
+@api_router.get("/jobs/history/user")
+async def get_user_history(current_user: dict = Depends(get_current_user)):
+    jobs = await db.jobs.find({
+        "user_id": current_user["user_id"],
+        "status": "completed"
+    }).sort("completed_at", -1).to_list(100)
+    
+    return [serialize_doc(job) for job in jobs]
+
+# ============== QUOTE ENDPOINTS ==============
+@api_router.post("/quotes")
+async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can create quotes")
+    
+    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not driver.get("is_verified"):
+        raise HTTPException(status_code=403, detail="Only verified drivers can create quotes")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(data.job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job.get("accepted_quote_id"):
+        raise HTTPException(status_code=400, detail="This job already has an accepted quote")
+    
+    # Check if driver already submitted a quote
+    existing = await db.quotes.find_one({
+        "job_id": data.job_id,
+        "driver_id": current_user["user_id"]
+    })
+    if existing:
+        raise HTTPException(status_code=400, detail="You already submitted a quote for this job")
+    
+    commission = data.amount * APP_COMMISSION_RATE
+    driver_earnings = data.amount - commission
+    
+    quote_doc = {
+        "job_id": data.job_id,
+        "driver_id": current_user["user_id"],
+        "driver_name": f"{driver['full_name']} {driver['surname']}",
+        "amount": data.amount,
+        "commission": commission,
+        "driver_earnings": driver_earnings,
+        "message": data.message,
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    }
+    
+    result = await db.quotes.insert_one(quote_doc)
+    
+    # Update job status
+    await db.jobs.update_one(
+        {"_id": ObjectId(data.job_id)},
+        {"$set": {"status": "has_quote"}}
+    )
+    
+    # Notify user
+    user = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "quote_received",
+        "message": f"New quote received: {job.get('currency_symbol', '$')}{data.amount} from {driver['full_name']}",
+        "job_id": data.job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(job["user_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    quote_doc["id"] = str(result.inserted_id)
+    quote_doc["commission_notice"] = f"Note: 8% app commission ({job.get('currency_symbol', '$')}{commission:.2f}) will be deducted from your earnings"
+    
+    return serialize_doc(quote_doc)
+
+@api_router.put("/quotes/{quote_id}")
+async def update_quote(quote_id: str, data: QuoteUpdate, current_user: dict = Depends(get_current_user)):
+    quote = await db.quotes.find_one({"_id": ObjectId(quote_id)})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    
+    if quote["driver_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if quote["status"] != "pending":
+        raise HTTPException(status_code=400, detail="Can only modify pending quotes")
+    
+    commission = data.amount * APP_COMMISSION_RATE
+    driver_earnings = data.amount - commission
+    
+    await db.quotes.update_one(
+        {"_id": ObjectId(quote_id)},
+        {"$set": {
+            "amount": data.amount,
+            "commission": commission,
+            "driver_earnings": driver_earnings,
+            "message": data.message,
+            "updated_at": datetime.utcnow()
+        }}
+    )
+    
+    return {"message": "Quote updated successfully"}
+
+@api_router.post("/quotes/{quote_id}/accept")
+async def accept_quote(quote_id: str, current_user: dict = Depends(get_current_user)):
+    quote = await db.quotes.find_one({"_id": ObjectId(quote_id)})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(quote["job_id"])})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job.get("accepted_quote_id"):
+        raise HTTPException(status_code=400, detail="A quote has already been accepted")
+    
+    # Update quote status
+    await db.quotes.update_one(
+        {"_id": ObjectId(quote_id)},
+        {"$set": {"status": "accepted"}}
+    )
+    
+    # Update job
+    await db.jobs.update_one(
+        {"_id": ObjectId(quote["job_id"])},
+        {"$set": {
+            "status": "driver_assigned",
+            "accepted_quote_id": quote_id,
+            "assigned_driver_id": quote["driver_id"]
+        }}
+    )
+    
+    # Notify driver
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "quote_accepted",
+        "message": "Your quote has been accepted! Awaiting payment.",
+        "job_id": quote["job_id"],
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(quote["driver_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Quote accepted. Please proceed to payment."}
+
+# ============== PAYMENT ENDPOINTS ==============
+@api_router.post("/payment/initialize")
+async def initialize_payment(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if not job.get("accepted_quote_id"):
+        raise HTTPException(status_code=400, detail="No quote accepted yet")
+    
+    quote = await db.quotes.find_one({"_id": ObjectId(job["accepted_quote_id"])})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    # Convert to smallest currency unit (kobo for NGN, cents for USD, etc.)
+    amount_smallest = int(quote["amount"] * 100)
+    reference = f"mover_{job_id}_{uuid.uuid4().hex[:8]}"
+    
+    async with httpx.AsyncClient() as client:
+        response = await client.post(
+            "https://api.paystack.co/transaction/initialize",
+            headers={
+                "Authorization": f"Bearer {PAYSTACK_SECRET_KEY}",
+                "Content-Type": "application/json"
+            },
+            json={
+                "email": user["email"],
+                "amount": amount_smallest,
+                "reference": reference,
+                "currency": user.get("currency", "ZAR"),
+                "metadata": {
+                    "job_id": job_id,
+                    "user_id": current_user["user_id"],
+                    "quote_id": str(quote["_id"])
+                }
+            }
+        )
+        result = response.json()
+    
+    if result.get("status"):
+        # Save payment reference
+        await db.jobs.update_one(
+            {"_id": ObjectId(job_id)},
+            {"$set": {"payment_reference": reference}}
+        )
+        
+        return {
+            "authorization_url": result["data"]["authorization_url"],
+            "reference": result["data"]["reference"],
+            "access_code": result["data"]["access_code"]
+        }
+    
+    raise HTTPException(status_code=400, detail=result.get("message", "Payment initialization failed"))
+
+@api_router.get("/payment/verify/{reference}")
+async def verify_payment(reference: str, current_user: dict = Depends(get_current_user)):
+    async with httpx.AsyncClient() as client:
+        response = await client.get(
+            f"https://api.paystack.co/transaction/verify/{reference}",
+            headers={"Authorization": f"Bearer {PAYSTACK_SECRET_KEY}"}
+        )
+        result = response.json()
+    
+    if result.get("status") and result["data"]["status"] == "success":
+        # Get job by reference
+        job = await db.jobs.find_one({"payment_reference": reference})
+        if job:
+            # Update job status
+            await db.jobs.update_one(
+                {"_id": job["_id"]},
+                {"$set": {"status": "paid", "payment_status": "paid", "paid_at": datetime.utcnow()}}
+            )
+            
+            # Update quote status and add to driver pending balance
+            quote = await db.quotes.find_one({"_id": ObjectId(job["accepted_quote_id"])})
+            if quote:
+                commission = quote["amount"] * APP_COMMISSION_RATE
+                driver_amount = quote["amount"] - commission
+                
+                await db.quotes.update_one(
+                    {"_id": quote["_id"]},
+                    {"$set": {"status": "paid", "paid_at": datetime.utcnow()}}
+                )
+                
+                # Add to driver pending balance
+                await db.users.update_one(
+                    {"_id": ObjectId(quote["driver_id"])},
+                    {"$inc": {"pending_balance": driver_amount}}
+                )
+                
+                # Add platform revenue
+                await db.platform_revenue.insert_one({
+                    "job_id": str(job["_id"]),
+                    "quote_id": str(quote["_id"]),
+                    "commission": commission,
+                    "created_at": datetime.utcnow()
+                })
+                
+                # Notify driver
+                notification = {
+                    "id": str(uuid.uuid4()),
+                    "type": "payment_received",
+                    "message": f"Payment confirmed! {job.get('currency_symbol', '$')}{driver_amount:.2f} added to pending balance",
+                    "job_id": str(job["_id"]),
+                    "created_at": datetime.utcnow().isoformat(),
+                    "read": False
+                }
+                await db.users.update_one(
+                    {"_id": ObjectId(quote["driver_id"])},
+                    {"$push": {"notifications": notification}}
+                )
+            
+            # Notify user
+            user_notification = {
+                "id": str(uuid.uuid4()),
+                "type": "payment_success",
+                "message": "Payment is successful and is kept in the app until the job is marked as completed",
+                "job_id": str(job["_id"]),
+                "created_at": datetime.utcnow().isoformat(),
+                "read": False
+            }
+            await db.users.update_one(
+                {"_id": ObjectId(job["user_id"])},
+                {"$push": {"notifications": user_notification}}
+            )
+        
+        return {"status": "success", "message": "Payment verified successfully"}
+    
+    return {"status": "failed", "message": "Payment verification failed"}
+
+@api_router.post("/payment/webhook")
+async def paystack_webhook(request: Request):
+    signature = request.headers.get("x-paystack-signature", "")
+    body = await request.body()
+    
+    computed_signature = hmac.new(
+        PAYSTACK_SECRET_KEY.encode('utf-8'),
+        body,
+        hashlib.sha512
+    ).hexdigest()
+    
+    if not hmac.compare_digest(computed_signature, signature):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    
+    event = await request.json()
+    
+    if event.get("event") == "charge.success":
+        reference = event["data"]["reference"]
+        # Process the same way as verify
+        job = await db.jobs.find_one({"payment_reference": reference})
+        if job and job.get("payment_status") != "paid":
+            await db.jobs.update_one(
+                {"_id": job["_id"]},
+                {"$set": {"status": "paid", "payment_status": "paid", "paid_at": datetime.utcnow()}}
+            )
+    
+    return {"status": "ok"}
+
+# ============== CHAT ENDPOINTS ==============
+@api_router.post("/chat/send")
+async def send_message(data: ChatMessage, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(data.job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job.get("payment_status") != "paid":
+        raise HTTPException(status_code=403, detail="Chat is locked until payment is made")
+    
+    if job.get("status") == "completed":
+        raise HTTPException(status_code=403, detail="Chat is locked for completed jobs")
+    
+    # Verify user is part of this job
+    is_user = job["user_id"] == current_user["user_id"]
+    is_driver = job.get("assigned_driver_id") == current_user["user_id"]
+    
+    if not is_user and not is_driver:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    message_doc = {
+        "job_id": data.job_id,
+        "sender_id": current_user["user_id"],
+        "sender_name": f"{user['full_name']} {user['surname']}",
+        "sender_type": current_user["user_type"],
+        "message": data.message,
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.messages.insert_one(message_doc)
+    
+    # Notify the other party
+    recipient_id = job["assigned_driver_id"] if is_user else job["user_id"]
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "new_message",
+        "message": f"New message from {user['full_name']}",
+        "job_id": data.job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(recipient_id)},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Message sent"}
+
+@api_router.get("/chat/{job_id}")
+async def get_chat_messages(job_id: str, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job.get("payment_status") != "paid":
+        raise HTTPException(status_code=403, detail="Chat is locked until payment is made")
+    
+    messages = await db.messages.find({"job_id": job_id}).sort("created_at", 1).to_list(100)
+    return [serialize_doc(msg) for msg in messages]
+
+# ============== REFUND ENDPOINTS ==============
+@api_router.post("/refunds/request")
+async def request_refund(data: RefundRequest, current_user: dict = Depends(get_current_user)):
+    job = await db.jobs.find_one({"_id": ObjectId(data.job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if job.get("status") == "completed":
+        raise HTTPException(status_code=400, detail="Cannot request refund for completed jobs")
+    
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    quote = await db.quotes.find_one({"job_id": data.job_id, "status": {"$in": ["accepted", "paid"]}})
+    
+    refund_doc = {
+        "job_id": data.job_id,
+        "user_id": current_user["user_id"],
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "user_email": user["email"],
+        "amount": quote["amount"] if quote else 0,
+        "currency": job.get("currency", "USD"),
+        "reason": data.reason,
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.refunds.insert_one(refund_doc)
+    
+    return {"message": "Refund request submitted"}
+
+@api_router.get("/refunds")
+async def get_user_refunds(current_user: dict = Depends(get_current_user)):
+    refunds = await db.refunds.find({"user_id": current_user["user_id"]}).to_list(50)
+    return [serialize_doc(r) for r in refunds]
+
+# ============== SUGGESTION ENDPOINTS ==============
+@api_router.post("/suggestions")
+async def create_suggestion(data: SuggestionCreate, current_user: dict = Depends(get_current_user)):
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    
+    suggestion_doc = {
+        "user_id": current_user["user_id"],
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "user_type": user["user_type"],
+        "message": data.message,
+        "suggestion_type": data.suggestion_type,
+        "status": "pending",
+        "admin_response": None,
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.suggestions.insert_one(suggestion_doc)
+    
+    return {"message": "Suggestion submitted successfully"}
+
+# ============== DATA ENDPOINTS ==============
+@api_router.get("/countries")
+async def get_countries():
+    return {
+        "countries": list(COUNTRIES_DATA.keys()),
+        "data": COUNTRIES_DATA
+    }
+
+@api_router.get("/countries/{country}/provinces")
+async def get_provinces(country: str):
+    if country not in COUNTRIES_DATA:
+        raise HTTPException(status_code=404, detail="Country not found")
+    return {"provinces": COUNTRIES_DATA[country]["provinces"]}
+
+@api_router.get("/countries/{country}/currency")
+async def get_currency(country: str):
+    if country not in COUNTRIES_DATA:
+        raise HTTPException(status_code=404, detail="Country not found")
+    return {
+        "currency": COUNTRIES_DATA[country]["currency"],
+        "symbol": COUNTRIES_DATA[country]["symbol"]
+    }
+
+# ============== ADMIN ENDPOINTS ==============
+@api_router.get("/admin/dashboard")
+async def admin_dashboard(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    # Calculate total platform revenue
+    revenue_docs = await db.platform_revenue.find().to_list(1000)
+    total_revenue = sum(doc.get("commission", 0) for doc in revenue_docs)
+    
+    # Get fleet overview
+    drivers = await db.users.find({"user_type": "driver", "is_verified": True}).to_list(1000)
+    fleet_overview = {
+        "van": 0,
+        "truck": 0,
+        "bus": {"mini_bus": 0, "midi_bus": 0, "coach": 0, "double_decker": 0, "high_capacity": 0},
+        "small_vehicle": 0
+    }
+    
+    for driver in drivers:
+        v_type = driver.get("vehicle_type")
+        if v_type == "bus":
+            bus_type = driver.get("bus_seats", "").replace("-", "_").replace(" ", "_").lower()
+            if "6" in bus_type or "30" in bus_type:
+                fleet_overview["bus"]["mini_bus"] += 1
+            elif "22" in bus_type or "42" in bus_type:
+                fleet_overview["bus"]["midi_bus"] += 1
+            elif "45" in bus_type or "56" in bus_type:
+                fleet_overview["bus"]["coach"] += 1
+            elif "60" in bus_type or "80" in bus_type:
+                fleet_overview["bus"]["double_decker"] += 1
+            elif "70" in bus_type or "77" in bus_type:
+                fleet_overview["bus"]["high_capacity"] += 1
+        elif v_type in fleet_overview:
+            fleet_overview[v_type] += 1
+    
+    total_drivers = await db.users.count_documents({"user_type": "driver"})
+    total_users = await db.users.count_documents({"user_type": "user"})
+    total_jobs = await db.jobs.count_documents({})
+    pending_drivers = await db.users.count_documents({"user_type": "driver", "verification_status": "pending"})
+    
+    return {
+        "total_revenue": total_revenue,
+        "fleet_overview": fleet_overview,
+        "total_drivers": total_drivers,
+        "total_users": total_users,
+        "total_jobs": total_jobs,
+        "pending_drivers": pending_drivers
+    }
+
+@api_router.get("/admin/users")
+async def admin_get_users(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    users = await db.users.find({"user_type": "user"}).to_list(1000)
+    return [serialize_doc(u) for u in users]
+
+@api_router.get("/admin/drivers/verified")
+async def admin_get_verified_drivers(
+    vehicle_type: Optional[str] = None,
+    search: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    query = {"user_type": "driver", "is_verified": True}
+    if vehicle_type:
+        query["vehicle_type"] = vehicle_type
+    
+    drivers = await db.users.find(query).to_list(1000)
+    
+    if search:
+        search_lower = search.lower()
+        drivers = [d for d in drivers if search_lower in d.get("full_name", "").lower() or search_lower in d.get("email", "").lower()]
+    
+    return [serialize_doc(d) for d in drivers]
+
+@api_router.get("/admin/drivers/pending")
+async def admin_get_pending_drivers(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    drivers = await db.users.find({
+        "user_type": "driver",
+        "verification_status": "pending"
+    }).to_list(1000)
+    
+    return [serialize_doc(d) for d in drivers]
+
+@api_router.post("/admin/drivers/{driver_id}/approve")
+async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"is_verified": True, "verification_status": "approved", "verified_at": datetime.utcnow()}}
+    )
+    
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "verification_approved",
+        "message": "Congratulations! Your account has been verified. You can now receive jobs.",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Driver approved successfully"}
+
+@api_router.post("/admin/drivers/{driver_id}/decline")
+async def admin_decline_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"verification_status": "declined"}}
+    )
+    
+    return {"message": "Driver declined"}
+
+@api_router.post("/admin/drivers/{driver_id}/block")
+async def admin_block_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    blocked_until = datetime.utcnow() + timedelta(days=30)
+    
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"is_blocked": True, "blocked_until": blocked_until}}
+    )
+    
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "account_blocked",
+        "message": f"Your account has been blocked until {blocked_until.strftime('%Y-%m-%d')}",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Driver blocked for 30 days"}
+
+@api_router.post("/admin/drivers/{driver_id}/unblock")
+async def admin_unblock_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"is_blocked": False, "blocked_until": None}}
+    )
+    
+    return {"message": "Driver unblocked"}
+
+@api_router.delete("/admin/drivers/{driver_id}")
+async def admin_remove_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.users.delete_one({"_id": ObjectId(driver_id)})
+    return {"message": "Driver removed"}
+
+@api_router.get("/admin/drivers/blocked")
+async def admin_get_blocked_drivers(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    drivers = await db.users.find({
+        "user_type": "driver",
+        "is_blocked": True
+    }).to_list(1000)
+    
+    return [serialize_doc(d) for d in drivers]
+
+@api_router.get("/admin/withdrawals")
+async def admin_get_withdrawals(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    withdrawals = await db.withdrawals.find().sort("created_at", -1).to_list(1000)
+    return [serialize_doc(w) for w in withdrawals]
+
+@api_router.post("/admin/withdrawals/{withdrawal_id}/approve")
+async def admin_approve_withdrawal(withdrawal_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.withdrawals.update_one(
+        {"_id": ObjectId(withdrawal_id)},
+        {"$set": {"status": "approved", "approved_at": datetime.utcnow()}}
+    )
+    
+    return {"message": "Withdrawal approved"}
+
+@api_router.get("/admin/refunds")
+async def admin_get_refunds(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    refunds = await db.refunds.find().sort("created_at", -1).to_list(1000)
+    return [serialize_doc(r) for r in refunds]
+
+@api_router.post("/admin/refunds/{refund_id}/process")
+async def admin_process_refund(refund_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    refund = await db.refunds.find_one({"_id": ObjectId(refund_id)})
+    if not refund:
+        raise HTTPException(status_code=404, detail="Refund not found")
+    
+    await db.refunds.update_one(
+        {"_id": ObjectId(refund_id)},
+        {"$set": {"status": "refunded", "processed_at": datetime.utcnow()}}
+    )
+    
+    # Notify user
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "refund_processed",
+        "message": f"Your refund of {refund['amount']} has been processed",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(refund["user_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Refund processed"}
+
+@api_router.get("/admin/accepted-quotes")
+async def admin_get_accepted_quotes(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    quotes = await db.quotes.find({"status": {"$in": ["accepted", "paid", "completed"]}}).to_list(1000)
+    
+    result = []
+    for quote in quotes:
+        quote_data = serialize_doc(quote)
+        job = await db.jobs.find_one({"_id": ObjectId(quote["job_id"])})
+        if job:
+            quote_data["job"] = serialize_doc(job)
+            quote_data["payment_status"] = job.get("payment_status", "pending")
+        result.append(quote_data)
+    
+    return result
+
+@api_router.get("/admin/late-reports")
+async def admin_get_late_reports(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    reports = await db.late_reports.find().sort("created_at", -1).to_list(1000)
+    return [serialize_doc(r) for r in reports]
+
+@api_router.get("/admin/suggestions")
+async def admin_get_suggestions(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    suggestions = await db.suggestions.find().sort("created_at", -1).to_list(1000)
+    return [serialize_doc(s) for s in suggestions]
+
+@api_router.post("/admin/suggestions/{suggestion_id}/respond")
+async def admin_respond_suggestion(suggestion_id: str, response: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    suggestion = await db.suggestions.find_one({"_id": ObjectId(suggestion_id)})
+    if not suggestion:
+        raise HTTPException(status_code=404, detail="Suggestion not found")
+    
+    await db.suggestions.update_one(
+        {"_id": ObjectId(suggestion_id)},
+        {"$set": {"admin_response": response, "status": "responded", "responded_at": datetime.utcnow()}}
+    )
+    
+    # Notify user
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "suggestion_response",
+        "message": f"Admin responded to your {suggestion['suggestion_type']}: {response[:50]}...",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(suggestion["user_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": "Response sent"}
+
+@api_router.get("/admin/admins")
+async def admin_get_admins(current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    admins = await db.admins.find().to_list(100)
+    return [{"id": str(a["_id"]), "email": a["email"], "role": a["role"]} for a in admins]
+
+@api_router.post("/admin/admins")
+async def admin_create_admin(data: AdminCreate, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    existing = await db.admins.find_one({"email": data.email})
+    if existing:
+        raise HTTPException(status_code=400, detail="Admin already exists")
+    
+    admin_doc = {
+        "email": data.email,
+        "password": get_password_hash(data.password),
+        "role": data.role,
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.admins.insert_one(admin_doc)
+    return {"message": "Admin created successfully"}
+
+@api_router.put("/admin/admins/{admin_id}")
+async def admin_update_admin(admin_id: str, role: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.admins.update_one(
+        {"_id": ObjectId(admin_id)},
+        {"$set": {"role": role}}
+    )
+    return {"message": "Admin updated successfully"}
+
+@api_router.delete("/admin/admins/{admin_id}")
+async def admin_delete_admin(admin_id: str, current_user: dict = Depends(get_current_user)):
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    await db.admins.delete_one({"_id": ObjectId(admin_id)})
+    return {"message": "Admin deleted"}
+
+# ============== INITIALIZE DEFAULT ADMIN ==============
+@app.on_event("startup")
+async def create_default_admin():
+    existing = await db.admins.find_one({"email": "moverinfo1@gmail.com"})
+    if not existing:
+        admin_doc = {
+            "email": "moverinfo1@gmail.com",
+            "password": get_password_hash("QA96LYnQizfV@NY"),
+            "role": "full_access",
+            "created_at": datetime.utcnow()
+        }
+        await db.admins.insert_one(admin_doc)
+        logger.info("Default admin created")
+
+# Include router and middleware
+app.include_router(api_router)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_credentials=True,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+@app.on_event("shutdown")
+async def shutdown_db_client():
+    client.close()

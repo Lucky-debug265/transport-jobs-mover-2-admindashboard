@@ -1,0 +1,290 @@
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, Image, Linking } from 'react-native';
+import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, SIZES } from '../../src/constants/theme';
+import { Header } from '../../src/components/Header';
+import { Button } from '../../src/components/Button';
+import { adminAPI } from '../../src/services/api';
+
+export default function PendingDriversScreen() {
+  const insets = useSafeAreaInsets();
+  const [drivers, setDrivers] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [selectedDriver, setSelectedDriver] = useState<any>(null);
+
+  const loadDrivers = async () => {
+    try {
+      const response = await adminAPI.getPendingDrivers();
+      setDrivers(response.data);
+    } catch (error) {
+      console.error('Error loading drivers:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDrivers();
+  }, []);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    loadDrivers();
+  };
+
+  const handleApprove = async (id: string) => {
+    try {
+      await adminAPI.approveDriver(id);
+      Alert.alert('Success', 'Driver approved successfully');
+      loadDrivers();
+    } catch (error) {
+      Alert.alert('Error', 'Failed to approve driver');
+    }
+  };
+
+  const handleDecline = async (id: string) => {
+    Alert.alert('Decline Driver', 'Are you sure you want to decline this driver?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Decline',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await adminAPI.declineDriver(id);
+            loadDrivers();
+          } catch (error) {
+            Alert.alert('Error', 'Failed to decline driver');
+          }
+        },
+      },
+    ]);
+  };
+
+  return (
+    <View style={styles.container}>
+      <Header title="Pending Drivers" showBack />
+      
+      <ScrollView
+        style={styles.content}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+      >
+        <Text style={styles.countText}>{drivers.length} pending verifications</Text>
+        
+        {drivers.map((driver, index) => (
+          <View key={index} style={styles.driverCard}>
+            <View style={styles.driverHeader}>
+              {driver.verification_docs?.profile_photo ? (
+                <Image source={{ uri: driver.verification_docs.profile_photo }} style={styles.driverPhoto} />
+              ) : (
+                <View style={styles.driverIcon}>
+                  <Feather name="user" size={24} color={COLORS.gray} />
+                </View>
+              )}
+              <View style={styles.driverInfo}>
+                <Text style={styles.driverName}>{driver.full_name} {driver.surname}</Text>
+                <Text style={styles.driverEmail}>{driver.email}</Text>
+                <Text style={styles.driverLocation}>{driver.province}, {driver.country}</Text>
+                <Text style={styles.vehicleType}>{driver.vehicle_type}</Text>
+              </View>
+            </View>
+
+            {/* Documents */}
+            <View style={styles.docsSection}>
+              <Text style={styles.docsTitle}>Verification Documents</Text>
+              <View style={styles.docsGrid}>
+                {driver.verification_docs?.license && (
+                  <TouchableOpacity style={styles.docItem}>
+                    <Feather name="credit-card" size={16} color={COLORS.primary} />
+                    <Text style={styles.docText}>License</Text>
+                    <Feather name="download" size={14} color={COLORS.gray} />
+                  </TouchableOpacity>
+                )}
+                {driver.verification_docs?.roadworthy && (
+                  <TouchableOpacity style={styles.docItem}>
+                    <Feather name="file-text" size={16} color={COLORS.primary} />
+                    <Text style={styles.docText}>Roadworthy</Text>
+                    <Feather name="download" size={14} color={COLORS.gray} />
+                  </TouchableOpacity>
+                )}
+                {driver.verification_docs?.police_clearance && (
+                  <TouchableOpacity style={styles.docItem}>
+                    <Feather name="shield" size={16} color={COLORS.primary} />
+                    <Text style={styles.docText}>Police Clearance</Text>
+                    <Feather name="download" size={14} color={COLORS.gray} />
+                  </TouchableOpacity>
+                )}
+                {driver.verification_docs?.id_doc && (
+                  <TouchableOpacity style={styles.docItem}>
+                    <Feather name="user" size={16} color={COLORS.primary} />
+                    <Text style={styles.docText}>ID/Passport</Text>
+                    <Feather name="download" size={14} color={COLORS.gray} />
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+
+            <View style={styles.actionButtons}>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.approveButton]}
+                onPress={() => handleApprove(driver.id)}
+              >
+                <Feather name="check" size={20} color={COLORS.white} />
+                <Text style={styles.approveButtonText}>Approve</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.declineButton]}
+                onPress={() => handleDecline(driver.id)}
+              >
+                <Feather name="x" size={20} color={COLORS.white} />
+                <Text style={styles.declineButtonText}>Decline</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ))}
+
+        {drivers.length === 0 && !loading && (
+          <View style={styles.emptyState}>
+            <Feather name="check-circle" size={48} color={COLORS.lightGray} />
+            <Text style={styles.emptyText}>No pending verifications</Text>
+          </View>
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  content: {
+    flex: 1,
+  },
+  scrollContent: {
+    padding: 16,
+  },
+  countText: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginBottom: 16,
+  },
+  driverCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radiusLg,
+    padding: 16,
+    marginBottom: 16,
+  },
+  driverHeader: {
+    flexDirection: 'row',
+    marginBottom: 16,
+  },
+  driverPhoto: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  driverIcon: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.lightGray,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driverInfo: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  driverName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  driverEmail: {
+    fontSize: 13,
+    color: COLORS.gray,
+    marginTop: 2,
+  },
+  driverLocation: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginTop: 2,
+  },
+  vehicleType: {
+    fontSize: 12,
+    color: COLORS.primary,
+    textTransform: 'capitalize',
+    marginTop: 4,
+  },
+  docsSection: {
+    marginBottom: 16,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.lightGray,
+  },
+  docsTitle: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: COLORS.darkGray,
+    marginBottom: 12,
+  },
+  docsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  docItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.background,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: SIZES.radius,
+  },
+  docText: {
+    fontSize: 12,
+    color: COLORS.darkGray,
+  },
+  actionButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  actionButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: SIZES.radius,
+  },
+  approveButton: {
+    backgroundColor: COLORS.primary,
+  },
+  approveButtonText: {
+    color: COLORS.white,
+    fontWeight: '600',
+  },
+  declineButton: {
+    backgroundColor: COLORS.danger,
+  },
+  declineButtonText: {
+    color: COLORS.white,
+    fontWeight: '600',
+  },
+  emptyState: {
+    alignItems: 'center',
+    padding: 48,
+  },
+  emptyText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: COLORS.gray,
+  },
+});

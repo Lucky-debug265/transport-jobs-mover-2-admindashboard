@@ -1,0 +1,684 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  RefreshControl,
+  Modal,
+  Dimensions,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Feather } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES } from '../../src/constants/theme';
+import { JobCard } from '../../src/components/JobCard';
+import { useAuthStore } from '../../src/store/authStore';
+import { driverAPI, userAPI } from '../../src/services/api';
+
+const { width } = Dimensions.get('window');
+const AUTO_REFRESH_INTERVAL = 30000; // 30 seconds
+
+export default function DriverDashboard() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { user, logout } = useAuthStore();
+  
+  const [activeTab, setActiveTab] = useState<'available' | 'my_jobs'>('available');
+  const [availableJobs, setAvailableJobs] = useState<any[]>([]);
+  const [myJobs, setMyJobs] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [vehicleFilter, setVehicleFilter] = useState('all');
+
+  const loadData = async () => {
+    try {
+      if (!user?.is_verified) {
+        setLoading(false);
+        return;
+      }
+      const [availableRes, myJobsRes, notifRes] = await Promise.all([
+        driverAPI.getAvailableJobs(),
+        driverAPI.getMyJobs(),
+        userAPI.getNotifications(),
+      ]);
+      setAvailableJobs(availableRes.data);
+      setMyJobs(myJobsRes.data);
+      setNotifications(notifRes.data.notifications || []);
+    } catch (error) {
+      console.error('Error loading data:', error);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+    
+    // Auto refresh every 30 seconds
+    const interval = setInterval(loadData, AUTO_REFRESH_INTERVAL);
+    return () => clearInterval(interval);
+  }, [user?.is_verified]);
+
+  const onRefresh = useCallback(() => {
+    setRefreshing(true);
+    loadData();
+  }, []);
+
+  const filteredJobs = availableJobs.filter(
+    (job) => vehicleFilter === 'all' || job.vehicle_type === vehicleFilter
+  );
+
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const handleLogout = async () => {
+    await logout();
+    router.replace('/');
+  };
+
+  const menuItems = [
+    { icon: 'briefcase', label: 'My Wallet', route: '/(driver)/wallet' },
+    { icon: 'clock', label: 'Job History', route: '/(driver)/history' },
+    { icon: 'user', label: 'My Profile', route: '/(driver)/profile' },
+    { icon: 'bar-chart-2', label: 'Analytics', route: '/(driver)/analytics' },
+    { icon: 'phone', label: 'Contact Support', route: '/(driver)/suggestions' },
+    { icon: 'message-square', label: 'Suggestion Box', route: '/(driver)/suggestions' },
+  ];
+
+  // Show verification required screen
+  if (!user?.is_verified && user?.verification_status !== 'approved') {
+    return (
+      <View style={styles.container}>
+        <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+          <View style={styles.headerCenter}>
+            <Feather name="truck" size={24} color={COLORS.white} />
+            <Text style={styles.headerTitle}>Mover Driver</Text>
+          </View>
+        </View>
+        
+        <View style={styles.verificationRequired}>
+          <View style={styles.verificationIcon}>
+            <Feather name="shield" size={48} color={COLORS.warning} />
+          </View>
+          <Text style={styles.verificationTitle}>
+            {user?.verification_status === 'pending' ? 'Verification Pending' : 'Verification Required'}
+          </Text>
+          <Text style={styles.verificationText}>
+            {user?.verification_status === 'pending'
+              ? 'We will verify your documents in the next 24 to 48 hours.'
+              : 'Please submit your verification documents to start receiving jobs.'}
+          </Text>
+          {user?.verification_status !== 'pending' && (
+            <TouchableOpacity
+              style={styles.verifyButton}
+              onPress={() => router.push('/(driver)/verification')}
+            >
+              <Text style={styles.verifyButtonText}>Submit Documents</Text>
+              <Feather name="arrow-right" size={20} color={COLORS.white} />
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      {/* Header */}
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <TouchableOpacity onPress={() => setShowMenu(true)}>
+          <Feather name="menu" size={24} color={COLORS.white} />
+        </TouchableOpacity>
+        <View style={styles.headerCenter}>
+          <Feather name="truck" size={24} color={COLORS.white} />
+          <Text style={styles.headerTitle}>Mover Driver</Text>
+        </View>
+        <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>
+          <Feather name="bell" size={24} color={COLORS.white} />
+          {unreadCount > 0 && (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>{unreadCount}</Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      </View>
+
+      {/* Welcome Section */}
+      <View style={styles.welcomeSection}>
+        <Text style={styles.welcomeText}>Welcome, {user?.full_name}!</Text>
+        <View style={styles.verifiedBadge}>
+          <Feather name="check-circle" size={14} color={COLORS.white} />
+          <Text style={styles.verifiedText}>Verified Driver</Text>
+        </View>
+      </View>
+
+      {/* Tabs */}
+      <View style={styles.tabsContainer}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'available' && styles.tabActive]}
+          onPress={() => setActiveTab('available')}
+        >
+          <Text style={[styles.tabText, activeTab === 'available' && styles.tabTextActive]}>
+            Available Jobs ({availableJobs.length})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'my_jobs' && styles.tabActive]}
+          onPress={() => setActiveTab('my_jobs')}
+        >
+          <Text style={[styles.tabText, activeTab === 'my_jobs' && styles.tabTextActive]}>
+            My Jobs ({myJobs.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Vehicle Filter (for available jobs) */}
+      {activeTab === 'available' && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
+          <TouchableOpacity
+            style={[styles.filterChip, vehicleFilter === 'all' && styles.filterChipActive]}
+            onPress={() => setVehicleFilter('all')}
+          >
+            <Text style={[styles.filterChipText, vehicleFilter === 'all' && styles.filterChipTextActive]}>
+              All
+            </Text>
+          </TouchableOpacity>
+          {VEHICLE_TYPES.map((type) => (
+            <TouchableOpacity
+              key={type.id}
+              style={[styles.filterChip, vehicleFilter === type.id && styles.filterChipActive]}
+              onPress={() => setVehicleFilter(type.id)}
+            >
+              <Text style={[styles.filterChipText, vehicleFilter === type.id && styles.filterChipTextActive]}>
+                {type.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      )}
+
+      {/* Refresh Button */}
+      {activeTab === 'available' && (
+        <TouchableOpacity style={styles.refreshButton} onPress={onRefresh}>
+          <Feather name="refresh-cw" size={16} color={COLORS.primary} />
+          <Text style={styles.refreshText}>Refresh (auto: 30s)</Text>
+        </TouchableOpacity>
+      )}
+
+      {/* Jobs List */}
+      <ScrollView
+        style={styles.jobsList}
+        contentContainerStyle={styles.jobsContent}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+      >
+        {loading ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyText}>Loading...</Text>
+          </View>
+        ) : activeTab === 'available' ? (
+          filteredJobs.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Feather name="inbox" size={64} color={COLORS.lightGray} />
+              <Text style={styles.emptyTitle}>No available jobs</Text>
+              <Text style={styles.emptyText}>New jobs will appear here</Text>
+            </View>
+          ) : (
+            filteredJobs.map((job) => (
+              <JobCard
+                key={job.id}
+                job={job}
+                showStatus={false}
+                onPress={() => router.push(`/(driver)/job-details?id=${job.id}`)}
+              />
+            ))
+          )
+        ) : myJobs.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Feather name="briefcase" size={64} color={COLORS.lightGray} />
+            <Text style={styles.emptyTitle}>No active jobs</Text>
+            <Text style={styles.emptyText}>Jobs you quote on will appear here</Text>
+          </View>
+        ) : (
+          myJobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              onPress={() => router.push(`/(driver)/job-details?id=${job.id}`)}
+            />
+          ))
+        )}
+      </ScrollView>
+
+      {/* Menu Modal */}
+      <Modal visible={showMenu} animationType="slide" transparent>
+        <View style={styles.menuOverlay}>
+          <View style={[styles.menuContainer, { paddingTop: insets.top + 20 }]}>
+            <View style={styles.menuHeader}>
+              <View style={styles.menuUserInfo}>
+                <View style={styles.menuAvatar}>
+                  <Feather name="truck" size={32} color={COLORS.primary} />
+                </View>
+                <View>
+                  <Text style={styles.menuUserName}>{user?.full_name} {user?.surname}</Text>
+                  <Text style={styles.menuUserEmail}>{user?.vehicle_type}</Text>
+                </View>
+              </View>
+              <TouchableOpacity onPress={() => setShowMenu(false)}>
+                <Feather name="x" size={24} color={COLORS.black} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.menuItems}>
+              {menuItems.map((item, index) => (
+                <TouchableOpacity
+                  key={index}
+                  style={styles.menuItem}
+                  onPress={() => {
+                    setShowMenu(false);
+                    router.push(item.route as any);
+                  }}
+                >
+                  <Feather name={item.icon as any} size={22} color={COLORS.darkGray} />
+                  <Text style={styles.menuItemText}>{item.label}</Text>
+                  <Feather name="chevron-right" size={20} color={COLORS.gray} />
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+              <Feather name="log-out" size={22} color={COLORS.danger} />
+              <Text style={styles.logoutText}>Logout</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Notifications Modal */}
+      <Modal visible={showNotifications} animationType="slide" transparent>
+        <View style={styles.notifOverlay}>
+          <View style={[styles.notifContainer, { paddingTop: insets.top + 20 }]}>
+            <View style={styles.notifHeader}>
+              <Text style={styles.notifTitle}>Notifications</Text>
+              <TouchableOpacity onPress={() => setShowNotifications(false)}>
+                <Feather name="x" size={24} color={COLORS.black} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView style={styles.notifList}>
+              {notifications.length === 0 ? (
+                <View style={styles.emptyNotif}>
+                  <Feather name="bell-off" size={48} color={COLORS.lightGray} />
+                  <Text style={styles.emptyNotifText}>No notifications</Text>
+                </View>
+              ) : (
+                notifications.map((notif, index) => (
+                  <View
+                    key={index}
+                    style={[styles.notifItem, !notif.read && styles.notifUnread]}
+                  >
+                    <View style={styles.notifIcon}>
+                      <Feather
+                        name={getNotifIcon(notif.type)}
+                        size={20}
+                        color={COLORS.primary}
+                      />
+                    </View>
+                    <View style={styles.notifContent}>
+                      <Text style={styles.notifMessage}>{notif.message}</Text>
+                      <Text style={styles.notifTime}>
+                        {new Date(notif.created_at).toLocaleDateString()}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+    </View>
+  );
+}
+
+function getNotifIcon(type: string): string {
+  const icons: Record<string, string> = {
+    new_job: 'briefcase',
+    quote_accepted: 'check-circle',
+    payment_received: 'dollar-sign',
+    job_completed: 'check',
+    late_report: 'alert-triangle',
+    account_blocked: 'slash',
+  };
+  return icons[type] || 'bell';
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  header: {
+    backgroundColor: COLORS.primary,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+  },
+  headerCenter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  headerTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: COLORS.white,
+  },
+  notifButton: {
+    position: 'relative',
+  },
+  badge: {
+    position: 'absolute',
+    top: -5,
+    right: -5,
+    backgroundColor: COLORS.danger,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontWeight: 'bold',
+  },
+  welcomeSection: {
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 16,
+    paddingBottom: 20,
+  },
+  welcomeText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  verifiedBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    alignSelf: 'flex-start',
+    marginTop: 8,
+  },
+  verifiedText: {
+    fontSize: 12,
+    color: COLORS.white,
+  },
+  verificationRequired: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  verificationIcon: {
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: COLORS.warning + '20',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 24,
+  },
+  verificationTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: COLORS.black,
+    marginBottom: 12,
+  },
+  verificationText: {
+    fontSize: 14,
+    color: COLORS.gray,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+  },
+  verifyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: SIZES.radius,
+  },
+  verifyButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  tabsContainer: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.white,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabActive: {
+    borderBottomColor: COLORS.primary,
+  },
+  tabText: {
+    fontSize: 14,
+    color: COLORS.gray,
+  },
+  tabTextActive: {
+    color: COLORS.primary,
+    fontWeight: '600',
+  },
+  filterContainer: {
+    backgroundColor: COLORS.white,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+  },
+  filterChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    marginRight: 8,
+    borderRadius: 20,
+    backgroundColor: COLORS.background,
+  },
+  filterChipActive: {
+    backgroundColor: COLORS.primary,
+  },
+  filterChipText: {
+    fontSize: 13,
+    color: COLORS.gray,
+  },
+  filterChipTextActive: {
+    color: COLORS.white,
+    fontWeight: '600',
+  },
+  refreshButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    backgroundColor: COLORS.primaryLight + '20',
+  },
+  refreshText: {
+    fontSize: 13,
+    color: COLORS.primary,
+  },
+  jobsList: {
+    flex: 1,
+  },
+  jobsContent: {
+    padding: 16,
+  },
+  emptyState: {
+    alignItems: 'center',
+    paddingVertical: 60,
+  },
+  emptyTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.darkGray,
+    marginTop: 16,
+  },
+  emptyText: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginTop: 8,
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  menuContainer: {
+    width: width * 0.8,
+    height: '100%',
+    backgroundColor: COLORS.white,
+  },
+  menuHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  menuUserInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  menuAvatar: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: COLORS.primaryLight + '30',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  menuUserName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  menuUserEmail: {
+    fontSize: 13,
+    color: COLORS.gray,
+    textTransform: 'capitalize',
+  },
+  menuItems: {
+    flex: 1,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+    gap: 16,
+  },
+  menuItemText: {
+    flex: 1,
+    fontSize: 15,
+    color: COLORS.darkGray,
+  },
+  logoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    gap: 16,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.lightGray,
+  },
+  logoutText: {
+    fontSize: 15,
+    color: COLORS.danger,
+    fontWeight: '500',
+  },
+  notifOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  notifContainer: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    maxHeight: '80%',
+  },
+  notifHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  notifTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  notifList: {
+    padding: 16,
+  },
+  emptyNotif: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  emptyNotifText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: COLORS.gray,
+  },
+  notifItem: {
+    flexDirection: 'row',
+    padding: 12,
+    marginBottom: 8,
+    borderRadius: SIZES.radius,
+    backgroundColor: COLORS.background,
+  },
+  notifUnread: {
+    backgroundColor: COLORS.primaryLight + '20',
+  },
+  notifIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.white,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  notifContent: {
+    flex: 1,
+  },
+  notifMessage: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+    marginBottom: 4,
+  },
+  notifTime: {
+    fontSize: 12,
+    color: COLORS.gray,
+  },
+});
