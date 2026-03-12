@@ -55,6 +55,7 @@ export default function LandingPage() {
             title="Get Started"
             onPress={() => router.push('/(auth)/register')}
             style={styles.getStartedBtn}
+            textStyle={{ color: COLORS.primary }}
           />
           <Button
             title="I'm a Driver"

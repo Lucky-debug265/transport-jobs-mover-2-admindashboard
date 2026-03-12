@@ -1,17 +1,17 @@
 export const COLORS = {
-  primary: '#22C55E',
-  primaryDark: '#16A34A',
-  primaryLight: '#86EFAC',
+  primary: '#047857',
+  primaryDark: '#065F46',
+  primaryLight: '#6EE7B7',
   secondary: '#1F2937',
   background: '#F9FAFB',
   white: '#FFFFFF',
-  black: '#000000',
+  black: '#111827',
   gray: '#6B7280',
   lightGray: '#E5E7EB',
   darkGray: '#374151',
   danger: '#EF4444',
   warning: '#F59E0B',
-  success: '#22C55E',
+  success: '#10B981',
   info: '#3B82F6',
 };
 
