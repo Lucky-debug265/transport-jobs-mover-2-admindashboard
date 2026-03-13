@@ -114,10 +114,10 @@ def email_template(title: str, body: str, cta_text: str = "", cta_url: str = "")
     """Generate HTML email template with Mover branding."""
     cta_html = ""
     if cta_text and cta_url:
-        cta_html = f'<a href="{cta_url}" style="display:inline-block;padding:12px 24px;background:#047857;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;margin-top:16px;">{cta_text}</a>'
+        cta_html = f'<a href="{cta_url}" style="display:inline-block;padding:12px 24px;background:#16A34A;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;margin-top:16px;">{cta_text}</a>'
     return f"""
     <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f9fafb;padding:0;">
-        <div style="background:#047857;padding:24px;text-align:center;">
+        <div style="background:#16A34A;padding:24px;text-align:center;">
             <h1 style="color:#fff;margin:0;font-size:28px;">Mover</h1>
         </div>
         <div style="padding:32px 24px;background:#fff;">
@@ -265,16 +265,18 @@ async def register(data: UserRegister):
     if not data.terms_accepted:
         raise HTTPException(status_code=400, detail="You must accept the terms and conditions")
     
-    existing = await db.users.find_one({"email": data.email})
+    email = data.email.strip().lower()
+    
+    existing = await db.users.find_one({"email": email})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     
     country_data = COUNTRIES_DATA.get(data.country, {"currency": "USD", "symbol": "$"})
     
     user_doc = {
-        "full_name": data.full_name,
-        "surname": data.surname,
-        "email": data.email,
+        "full_name": data.full_name.strip(),
+        "surname": data.surname.strip(),
+        "email": email,
         "physical_address": data.physical_address,
         "country": data.country,
         "province": data.province,
@@ -344,8 +346,20 @@ async def register(data: UserRegister):
 
 @api_router.post("/auth/login")
 async def login(data: UserLogin):
-    user = await db.users.find_one({"email": data.email})
-    if not user or not verify_password(data.password, user['password']):
+    email = data.email.strip().lower()
+    password = data.password.strip()
+    
+    logger.info(f"Login attempt for email: {email}")
+    
+    user = await db.users.find_one({"email": email})
+    if not user:
+        # Also check admins collection - redirect hint
+        admin = await db.admins.find_one({"email": email})
+        if admin:
+            raise HTTPException(status_code=401, detail="This is an admin account. Please use the Admin Login page.")
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    if not verify_password(password, user['password']):
         raise HTTPException(status_code=401, detail="Invalid email or password")
     
     if user.get("is_blocked"):

@@ -27,14 +27,17 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
 
   const handleLogin = async () => {
-    if (!email || !password) {
+    const trimmedEmail = email.trim().toLowerCase();
+    const trimmedPassword = password.trim();
+    
+    if (!trimmedEmail || !trimmedPassword) {
       Alert.alert('Error', 'Please fill in all fields');
       return;
     }
 
     setLoading(true);
     try {
-      await login(email, password);
+      await login(trimmedEmail, trimmedPassword);
       const user = useAuthStore.getState().user;
       if (user?.user_type === 'driver') {
         router.replace('/(driver)/dashboard');
@@ -42,7 +45,8 @@ export default function LoginScreen() {
         router.replace('/(user)/dashboard');
       }
     } catch (error: any) {
-      Alert.alert('Login Failed', error.response?.data?.detail || 'Invalid credentials');
+      const errorMsg = error.response?.data?.detail || 'Invalid email or password. Please try again.';
+      Alert.alert('Login Failed', errorMsg);
     } finally {
       setLoading(false);
     }
@@ -103,6 +107,14 @@ export default function LoginScreen() {
               <Text style={styles.registerLink}>Sign Up</Text>
             </TouchableOpacity>
           </View>
+
+          <TouchableOpacity 
+            style={styles.adminLoginContainer}
+            onPress={() => router.push('/(auth)/admin-login')}
+          >
+            <Feather name="shield" size={16} color={COLORS.gray} />
+            <Text style={styles.adminLoginText}>Admin Login</Text>
+          </TouchableOpacity>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -164,5 +176,16 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontSize: 14,
     fontWeight: '600',
+  },
+  adminLoginContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 24,
+    gap: 6,
+  },
+  adminLoginText: {
+    color: COLORS.gray,
+    fontSize: 14,
   },
 });

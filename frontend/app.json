@@ -19,7 +19,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#047857"
+        "backgroundColor": "#16A34A"
       },
       "permissions": [
         "CAMERA",
@@ -30,7 +30,7 @@
       "edgeToEdgeEnabled": true
     },
     "androidStatusBar": {
-      "backgroundColor": "#047857"
+      "backgroundColor": "#16A34A"
     },
     "web": {
       "bundler": "metro",
@@ -45,7 +45,7 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#047857"
+          "backgroundColor": "#16A34A"
         }
       ]
     ],
