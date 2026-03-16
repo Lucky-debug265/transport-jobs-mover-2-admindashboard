@@ -182,6 +182,9 @@ class DriverVerification(BaseModel):
     police_clearance_doc: str  # base64
     id_doc: str  # base64
     profile_photo: str  # base64
+    phone: Optional[str] = None
+    license_plate: Optional[str] = None
+    vehicle_photo: Optional[str] = None  # base64
 
 class FleetRegistration(BaseModel):
     company_name: str
@@ -500,6 +503,9 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
         {"$set": {
             "vehicle_type": data.vehicle_type,
             "bus_seats": data.bus_seats,
+            "phone": data.phone,
+            "license_plate": data.license_plate,
+            "vehicle_photo": data.vehicle_photo,
             "verification_docs": {
                 "license": data.license_doc,
                 "roadworthy": data.roadworthy_doc,
@@ -580,7 +586,11 @@ async def get_driver_jobs(current_user: dict = Depends(get_current_user)):
     quotes = await db.quotes.find({"driver_id": current_user["user_id"]}).to_list(100)
     job_ids = [ObjectId(q["job_id"]) for q in quotes]
     
-    jobs = await db.jobs.find({"_id": {"$in": job_ids}}).to_list(100)
+    # Exclude completed jobs from dashboard - they go to history
+    jobs = await db.jobs.find({
+        "_id": {"$in": job_ids},
+        "status": {"$ne": "completed"}
+    }).to_list(100)
     
     result = []
     for job in jobs:
@@ -597,15 +607,27 @@ async def get_driver_history(current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can view history")
     
+    # Get all quotes by this driver that are associated with completed jobs
     quotes = await db.quotes.find({
         "driver_id": current_user["user_id"],
-        "status": "completed"
+        "status": {"$in": ["accepted", "completed"]}
     }).to_list(100)
     
     job_ids = [ObjectId(q["job_id"]) for q in quotes]
-    jobs = await db.jobs.find({"_id": {"$in": job_ids}}).to_list(100)
+    jobs = await db.jobs.find({
+        "_id": {"$in": job_ids},
+        "status": "completed"
+    }).sort("completed_at", -1).to_list(100)
     
-    return [serialize_doc(job) for job in jobs]
+    result = []
+    for job in jobs:
+        job_data = serialize_doc(job)
+        quote = next((q for q in quotes if q["job_id"] == str(job["_id"])), None)
+        if quote:
+            job_data["my_quote"] = serialize_doc(quote)
+        result.append(job_data)
+    
+    return result
 
 @api_router.post("/driver/withdrawal")
 async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depends(get_current_user)):
@@ -734,6 +756,9 @@ async def get_user_jobs(
     query = {"user_id": current_user["user_id"]}
     if status:
         query["status"] = status
+    else:
+        # By default, exclude completed jobs from the dashboard
+        query["status"] = {"$ne": "completed"}
     
     jobs = await db.jobs.find(query).sort("created_at", -1).to_list(100)
     return [serialize_doc(job) for job in jobs]
@@ -763,13 +788,31 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
                 "vehicle_type": driver.get("vehicle_type"),
                 "bus_seats": driver.get("bus_seats")
             }
-            # Only show contact info if quote is accepted and paid
+            # Show full driver details after payment (phone, license plate, vehicle photo)
             if job.get("payment_status") == "paid" and quote.get("status") == "accepted":
                 quote_data["driver"]["phone"] = driver.get("phone")
+                quote_data["driver"]["license_plate"] = driver.get("license_plate")
+                quote_data["driver"]["vehicle_photo"] = driver.get("vehicle_photo")
                 quote_data["driver"]["vehicle_registration"] = driver.get("vehicle_registration")
         quotes_data.append(quote_data)
     
     job_data["quotes"] = quotes_data
+    
+    # Add assigned driver info directly to job data if paid
+    if job.get("payment_status") == "paid" and job.get("assigned_driver_id"):
+        assigned_driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+        if assigned_driver:
+            job_data["assigned_driver"] = {
+                "id": str(assigned_driver["_id"]),
+                "full_name": assigned_driver["full_name"],
+                "surname": assigned_driver["surname"],
+                "profile_photo": assigned_driver.get("profile_photo"),
+                "phone": assigned_driver.get("phone"),
+                "license_plate": assigned_driver.get("license_plate"),
+                "vehicle_photo": assigned_driver.get("vehicle_photo"),
+                "vehicle_type": assigned_driver.get("vehicle_type"),
+                "rating": assigned_driver.get("rating", 0),
+            }
     
     # Get chat messages if payment is made
     if job.get("payment_status") == "paid":

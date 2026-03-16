@@ -425,38 +425,79 @@ export default function JobDetailsScreen() {
         )}
 
         {/* Driver Details (after payment) */}
-        {job.payment_status === 'paid' && acceptedQuote?.driver && (
+        {job.payment_status === 'paid' && (job.assigned_driver || acceptedQuote?.driver) && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Assigned Driver</Text>
-            <View style={styles.driverInfo}>
-              {acceptedQuote.driver.profile_photo ? (
-                <Image source={{ uri: acceptedQuote.driver.profile_photo }} style={styles.driverPhoto} />
-              ) : (
-                <View style={styles.driverPhotoPlaceholder}>
-                  <Feather name="user" size={32} color={COLORS.gray} />
-                </View>
-              )}
-              <View style={styles.driverDetails}>
-                <Text style={styles.driverName}>
-                  {acceptedQuote.driver.full_name} {acceptedQuote.driver.surname}
-                </Text>
-                {acceptedQuote.driver.phone && (
-                  <TouchableOpacity
-                    style={styles.contactRow}
-                    onPress={() => Linking.openURL(`tel:${acceptedQuote.driver.phone}`)}
-                  >
-                    <Feather name="phone" size={14} color={COLORS.primary} />
-                    <Text style={styles.contactText}>{acceptedQuote.driver.phone}</Text>
-                  </TouchableOpacity>
-                )}
-                {acceptedQuote.driver.vehicle_registration && (
-                  <View style={styles.contactRow}>
-                    <Feather name="truck" size={14} color={COLORS.gray} />
-                    <Text style={styles.contactText}>{acceptedQuote.driver.vehicle_registration}</Text>
+            <Text style={styles.cardTitle}>Your Assigned Driver</Text>
+            {(() => {
+              const driver = job.assigned_driver || acceptedQuote?.driver;
+              if (!driver) return null;
+              return (
+                <View>
+                  {/* Driver Profile Row */}
+                  <View style={styles.driverProfileRow}>
+                    {driver.profile_photo ? (
+                      <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} />
+                    ) : (
+                      <View style={styles.driverPhotoPlaceholder}>
+                        <Feather name="user" size={36} color={COLORS.white} />
+                      </View>
+                    )}
+                    <View style={styles.driverProfileInfo}>
+                      <Text style={styles.driverProfileName}>
+                        {driver.full_name} {driver.surname}
+                      </Text>
+                      {driver.rating > 0 && (
+                        <View style={styles.ratingRow}>
+                          <Feather name="star" size={14} color="#F59E0B" />
+                          <Text style={styles.ratingText}>{driver.rating.toFixed(1)}</Text>
+                        </View>
+                      )}
+                      <Text style={styles.vehicleTypeText}>
+                        {(driver.vehicle_type || '').replace('_', ' ').toUpperCase()}
+                      </Text>
+                    </View>
                   </View>
-                )}
-              </View>
-            </View>
+
+                  {/* Contact Number */}
+                  {driver.phone && (
+                    <TouchableOpacity
+                      style={styles.driverDetailRow}
+                      onPress={() => Linking.openURL(`tel:${driver.phone}`)}
+                    >
+                      <View style={styles.driverDetailIcon}>
+                        <Feather name="phone" size={18} color={COLORS.primary} />
+                      </View>
+                      <View>
+                        <Text style={styles.driverDetailLabel}>Contact Number</Text>
+                        <Text style={styles.driverDetailValue}>{driver.phone}</Text>
+                      </View>
+                      <Feather name="chevron-right" size={18} color={COLORS.gray} style={{ marginLeft: 'auto' }} />
+                    </TouchableOpacity>
+                  )}
+
+                  {/* License Plate */}
+                  {driver.license_plate && (
+                    <View style={styles.driverDetailRow}>
+                      <View style={styles.driverDetailIcon}>
+                        <Feather name="hash" size={18} color={COLORS.primary} />
+                      </View>
+                      <View>
+                        <Text style={styles.driverDetailLabel}>License Plate</Text>
+                        <Text style={styles.driverDetailValue}>{driver.license_plate}</Text>
+                      </View>
+                    </View>
+                  )}
+
+                  {/* Vehicle Photo */}
+                  {driver.vehicle_photo && (
+                    <View style={styles.vehiclePhotoSection}>
+                      <Text style={styles.vehiclePhotoLabel}>Vehicle Photo</Text>
+                      <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} />
+                    </View>
+                  )}
+                </View>
+              );
+            })()}
           </View>
         )}
 
@@ -920,5 +961,95 @@ const styles = StyleSheet.create({
     color: COLORS.white,
     fontSize: 16,
     fontWeight: '600',
+  },
+  driverProfileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  driverProfilePhoto: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 3,
+    borderColor: COLORS.primary,
+  },
+  driverPhotoPlaceholder: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  driverProfileInfo: {
+    marginLeft: 16,
+    flex: 1,
+  },
+  driverProfileName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+    marginBottom: 4,
+  },
+  ratingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
+  },
+  ratingText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#F59E0B',
+  },
+  vehicleTypeText: {
+    fontSize: 13,
+    color: COLORS.gray,
+    fontWeight: '500',
+  },
+  driverDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  driverDetailIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: COLORS.primaryLight + '30',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  driverDetailLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 2,
+  },
+  driverDetailValue: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  vehiclePhotoSection: {
+    marginTop: 16,
+  },
+  vehiclePhotoLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.darkGray,
+    marginBottom: 8,
+  },
+  vehiclePhoto: {
+    width: '100%',
+    height: 180,
+    borderRadius: 12,
+    resizeMode: 'cover',
   },
 });

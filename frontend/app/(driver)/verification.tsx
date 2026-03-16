@@ -15,6 +15,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { COLORS, SIZES, VEHICLE_TYPES, BUS_SEAT_OPTIONS } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
+import { Input } from '../../src/components/Input';
 import { Dropdown } from '../../src/components/Dropdown';
 import { driverAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
@@ -34,6 +35,8 @@ export default function VerificationScreen() {
   
   const [vehicleType, setVehicleType] = useState('');
   const [busSeats, setBusSeats] = useState('');
+  const [phone, setPhone] = useState('');
+  const [licensePlate, setLicensePlate] = useState('');
   const [documents, setDocuments] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
 
@@ -73,6 +76,16 @@ export default function VerificationScreen() {
       return;
     }
 
+    if (!phone.trim()) {
+      Alert.alert('Error', 'Please enter your contact phone number');
+      return;
+    }
+
+    if (!licensePlate.trim()) {
+      Alert.alert('Error', 'Please enter your vehicle license plate number');
+      return;
+    }
+
     setLoading(true);
     try {
       await driverAPI.submitVerification({
@@ -83,6 +96,9 @@ export default function VerificationScreen() {
         police_clearance_doc: documents.police_clearance,
         id_doc: documents.id_doc,
         profile_photo: documents.profile_photo,
+        phone: phone.trim(),
+        license_plate: licensePlate.trim().toUpperCase(),
+        vehicle_photo: documents.vehicle_photo || null,
       });
 
       updateUser({
@@ -171,6 +187,48 @@ export default function VerificationScreen() {
             onSelect={setBusSeats}
           />
         )}
+
+        {/* Contact & Vehicle Info */}
+        <Text style={styles.sectionTitle}>Your Details</Text>
+        <Input
+          label="Contact Phone Number *"
+          placeholder="e.g. +27 81 234 5678"
+          value={phone}
+          onChangeText={setPhone}
+          keyboardType="phone-pad"
+          leftIcon={<Feather name="phone" size={18} color={COLORS.gray} />}
+        />
+        <Input
+          label="Vehicle License Plate *"
+          placeholder="e.g. CA 123-456"
+          value={licensePlate}
+          onChangeText={setLicensePlate}
+          autoCapitalize="characters"
+          leftIcon={<Feather name="hash" size={18} color={COLORS.gray} />}
+        />
+
+        {/* Vehicle Photo (optional) */}
+        <TouchableOpacity
+          style={styles.documentCard}
+          onPress={() => pickDocument('vehicle_photo')}
+        >
+          <View style={styles.documentIcon}>
+            <Feather name="camera" size={24} color={COLORS.primary} />
+          </View>
+          <View style={styles.documentInfo}>
+            <Text style={styles.documentLabel}>Vehicle Photo (Optional)</Text>
+            <Text style={styles.documentStatus}>
+              {documents.vehicle_photo ? 'Uploaded' : 'Tap to upload a photo of your vehicle'}
+            </Text>
+          </View>
+          {documents.vehicle_photo ? (
+            <View style={styles.uploadedIndicator}>
+              <Feather name="check-circle" size={24} color={COLORS.primary} />
+            </View>
+          ) : (
+            <Feather name="upload" size={24} color={COLORS.gray} />
+          )}
+        </TouchableOpacity>
 
         {/* Documents Upload */}
         <Text style={styles.sectionTitle}>Required Documents</Text>

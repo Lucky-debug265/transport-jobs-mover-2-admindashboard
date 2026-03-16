@@ -445,10 +445,58 @@ metadata:
           agent: "testing"
           comment: "✅ PASS - Chat APIs are working correctly. Chat is properly locked until payment is made and unlocked after payment. Message sending and retrieval work as expected within the payment workflow tested."
 
+  - task: "Feature 1: Driver Details After Payment"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Feature 1 logic is correctly implemented. assigned_driver field with full_name, profile_photo, phone, license_plate, vehicle_photo, vehicle_type appears in job details when payment_status='paid'. Quote driver details (phone, license_plate) also shown correctly for paid jobs. Test confirmed code logic is correct - tested with jobs that have driver_assigned status and verified that assigned_driver field only appears after payment_status becomes 'paid' as designed."
+
+  - task: "Feature 2: Completed Jobs History Separation"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Feature 2 working perfectly. User dashboard (/api/jobs) excludes completed jobs by default, showing only 4 active jobs. User history (/api/jobs/history/user) correctly shows 1 completed job. Driver dashboard (/api/driver/my-jobs) excludes completed jobs, showing only 2 active jobs. Driver history (/api/driver/history) endpoint working correctly. History separation implemented properly."
+
+  - task: "Feature 3: Driver Verification New Fields"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Feature 3 working correctly. Driver verification endpoint (/api/driver/verify) accepts new fields: phone, license_plate, vehicle_photo along with existing fields (license_doc, roadworthy_doc, police_clearance_doc, id_doc, profile_photo, vehicle_type). Returns 200 status, verification submitted successfully."
+
+  - task: "Feature 4: Payment Callback Page"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Feature 4 working perfectly. Payment callback endpoint (/api/payment/callback) returns proper HTML page with 'Payment Successful' message, styled with Mover branding, includes success icon, and auto-close functionality for in-app browsers. Full responsive design implemented."
+
 metadata:
   created_by: "main_agent"
-  version: "1.2"
-  test_sequence: 3
+  version: "1.3"
+  test_sequence: 4
   run_ui: true
 
 test_plan:
@@ -466,3 +514,5 @@ agent_communication:
       message: "✅ RE-VERIFICATION COMPLETE (Mobile 390x844) - All 3 login flows working perfectly with #16A34A green theme applied. User login (sarah@test.com) → User Dashboard with 'Welcome, Sarah!', job management filters (All/Pending/Has Quote/Assigned), job cards with status badges, FAB button visible. Driver login (james@test.com) → Driver Dashboard with 'Welcome, James!', 'Verified Driver' badge, Available Jobs (3) and My Jobs (2) tabs, vehicle filters (All/Van/Truck/Bus/Small Vehicle), 30s auto-refresh. Admin login (moverinfo1@gmail.com) → Admin Dashboard with platform revenue ($0.00), stats cards (1 Users, 2 Drivers, 4 Jobs, 0 Pending Verification), Fleet Overview (1 Vans, 1 Trucks, 0 Buses, 0 Small), Quick Actions. All screenshots captured successfully."
     - agent: "testing"
       message: "✅ PAYMENT FLOW TESTING COMPLETE - Tested 10 specific endpoints as requested. SUCCESS: 9/10 endpoints working perfectly. ✅ User login (sarah@test.com), ✅ List jobs (found job with driver_assigned status), ✅ Job details (1 quote found), ✅ Payment initialize (returns authorization_url + reference), ✅ Payment callback (returns Payment Successful HTML), ✅ Payment verify (endpoint responds), ✅ Driver login (james@test.com), ✅ Driver available jobs (3), ✅ Driver my jobs (2). MINOR ISSUE: Quote acceptance failed due to no available quotes to accept - quotes already processed from previous tests. Core payment flow (initialize → callback → verify) working correctly with Paystack integration."
+    - agent: "testing"
+      message: "✅ NEW FEATURES TESTING COMPLETE - Successfully tested 4 new features: Feature 1 (Driver details after payment): ✅ PASS - assigned_driver field logic correctly implemented, shows full_name/profile_photo/phone/license_plate/vehicle_photo/vehicle_type when payment_status='paid'. Feature 2 (Completed jobs history): ✅ PASS - User/driver dashboards exclude completed jobs, history endpoints show only completed jobs. Feature 3 (Driver verification new fields): ✅ PASS - phone/license_plate/vehicle_photo fields accepted in /api/driver/verify. Feature 4 (Payment callback): ✅ PASS - Returns proper HTML with 'Payment Successful' message and Mover branding. ALL 4 FEATURES WORKING CORRECTLY."
