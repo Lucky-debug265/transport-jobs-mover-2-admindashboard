@@ -473,7 +473,7 @@ const styles = StyleSheet.create({
   },
   tab: {
     flex: 1,
-    paddingVertical: 14,
+    paddingVertical: 8,
     alignItems: 'center',
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
@@ -482,7 +482,7 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.primary,
   },
   tabText: {
-    fontSize: 14,
+    fontSize: 13,
     color: COLORS.gray,
   },
   tabTextActive: {
@@ -491,25 +491,28 @@ const styles = StyleSheet.create({
   },
   filterContainer: {
     backgroundColor: COLORS.white,
-    paddingVertical: 12,
+    paddingVertical: 4,
     paddingHorizontal: 16,
   },
   filterChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    marginRight: 8,
-    borderRadius: 20,
-    backgroundColor: COLORS.background,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    marginRight: 4,
+    borderRadius: 0,
+    backgroundColor: 'transparent',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
   },
   filterChipActive: {
-    backgroundColor: COLORS.primary,
+    backgroundColor: 'transparent',
+    borderBottomColor: COLORS.primary,
   },
   filterChipText: {
-    fontSize: 13,
+    fontSize: 12,
     color: COLORS.gray,
   },
   filterChipTextActive: {
-    color: COLORS.white,
+    color: COLORS.primary,
     fontWeight: '600',
   },
   refreshButton: {
