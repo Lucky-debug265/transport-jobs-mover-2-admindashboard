@@ -398,9 +398,18 @@ async def login(data: UserLogin):
 
 @api_router.post("/auth/admin/login")
 async def admin_login(data: UserLogin):
-    admin = await db.admins.find_one({"email": data.email})
-    if not admin or not verify_password(data.password, admin['password']):
-        raise HTTPException(status_code=401, detail="Invalid credentials")
+    email = data.email.strip().lower()
+    password = data.password.strip()
+    
+    logger.info(f"Admin login attempt for email: {email}")
+    
+    admin = await db.admins.find_one({"email": email})
+    if not admin:
+        # Try case-insensitive search
+        admin = await db.admins.find_one({"email": {"$regex": f"^{email}$", "$options": "i"}})
+    
+    if not admin or not verify_password(password, admin['password']):
+        raise HTTPException(status_code=401, detail="Invalid admin credentials")
     
     token = create_access_token({"user_id": str(admin['_id']), "user_type": "admin", "role": admin['role']})
     

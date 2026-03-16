@@ -21,6 +21,7 @@ export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const login = useAuthStore((state) => state.login);
+  const adminLogin = useAuthStore((state) => state.adminLogin);
   
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,6 +38,7 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
+      // Try regular user login first
       await login(trimmedEmail, trimmedPassword);
       const user = useAuthStore.getState().user;
       if (user?.user_type === 'driver') {
@@ -45,8 +47,19 @@ export default function LoginScreen() {
         router.replace('/(user)/dashboard');
       }
     } catch (error: any) {
-      const errorMsg = error.response?.data?.detail || 'Invalid email or password. Please try again.';
-      Alert.alert('Login Failed', errorMsg);
+      const errorMsg = error.response?.data?.detail || '';
+      
+      // If this is an admin account, try admin login automatically
+      if (errorMsg.includes('admin account') || errorMsg.includes('Admin Login')) {
+        try {
+          await adminLogin(trimmedEmail, trimmedPassword);
+          router.replace('/(admin)/dashboard');
+        } catch (adminError: any) {
+          Alert.alert('Login Failed', adminError.response?.data?.detail || 'Invalid email or password');
+        }
+      } else {
+        Alert.alert('Login Failed', errorMsg || 'Invalid email or password. Please try again.');
+      }
     } finally {
       setLoading(false);
     }
