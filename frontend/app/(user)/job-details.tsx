@@ -10,6 +10,9 @@ import {
   TextInput,
   Linking,
   RefreshControl,
+  AppState,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -20,6 +23,7 @@ import { Button } from '../../src/components/Button';
 import { QuoteCard } from '../../src/components/QuoteCard';
 import { jobAPI, quoteAPI, paymentAPI, chatAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
+import * as WebBrowser from 'expo-web-browser';
 
 export default function JobDetailsScreen() {
   const router = useRouter();
@@ -35,7 +39,8 @@ export default function JobDetailsScreen() {
   const [showRating, setShowRating] = useState(false);
   const [rating, setRating] = useState(5);
   const [ratingComment, setRatingComment] = useState('');
-
+  const [paymentProcessing, setPaymentProcessing] = useState(false);
+  const [paymentSuccess, setPaymentSuccess] = useState(false);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -81,15 +86,90 @@ export default function JobDetailsScreen() {
   };
 
   const handlePayment = async () => {
+    setPaymentProcessing(true);
     try {
       const response = await paymentAPI.initialize(id as string);
       if (response.data.authorization_url) {
-        await Linking.openURL(response.data.authorization_url);
-        // Navigate to payment callback after returning
-        router.push(`/(user)/payment-callback?reference=${response.data.reference}`);
+        const reference = response.data.reference;
+        
+        // Open Paystack in an in-app browser and wait for it to close
+        const result = await WebBrowser.openBrowserAsync(
+          response.data.authorization_url,
+          {
+            dismissButtonStyle: 'close',
+            showTitle: true,
+            toolbarColor: '#16A34A',
+          }
+        );
+        
+        // Browser closed - user either completed payment or cancelled
+        // Now verify the payment with the backend
+        try {
+          const verifyResponse = await paymentAPI.verify(reference);
+          if (verifyResponse.data.status === 'success') {
+            setPaymentSuccess(true);
+            setPaymentProcessing(false);
+            // Reload job to reflect paid status
+            await loadJob();
+            // Show success for 3 seconds then auto-dismiss
+            setTimeout(() => {
+              setPaymentSuccess(false);
+            }, 5000);
+            return;
+          }
+        } catch (verifyErr) {
+          console.log('First verify attempt failed, retrying...', verifyErr);
+        }
+        
+        // Retry verification after a short delay (payment might still be processing)
+        await new Promise(resolve => setTimeout(resolve, 3000));
+        try {
+          const retryResponse = await paymentAPI.verify(reference);
+          if (retryResponse.data.status === 'success') {
+            setPaymentSuccess(true);
+            setPaymentProcessing(false);
+            await loadJob();
+            setTimeout(() => {
+              setPaymentSuccess(false);
+            }, 5000);
+            return;
+          }
+        } catch (retryErr) {
+          console.log('Second verify attempt failed', retryErr);
+        }
+        
+        // If still not verified, show a "Verify Payment" option
+        setPaymentProcessing(false);
+        Alert.alert(
+          'Payment Verification',
+          'We couldn\'t confirm your payment immediately. If you completed the payment on Paystack, please tap "Verify Again" or refresh the page.',
+          [
+            { text: 'Verify Again', onPress: () => retryVerification(reference) },
+            { text: 'OK', style: 'cancel' },
+          ]
+        );
       }
     } catch (error: any) {
+      setPaymentProcessing(false);
       Alert.alert('Error', error.response?.data?.detail || 'Failed to initialize payment');
+    }
+  };
+
+  const retryVerification = async (reference: string) => {
+    setPaymentProcessing(true);
+    try {
+      const response = await paymentAPI.verify(reference);
+      if (response.data.status === 'success') {
+        setPaymentSuccess(true);
+        await loadJob();
+        setTimeout(() => setPaymentSuccess(false), 5000);
+      } else {
+        Alert.alert('Payment Not Found', 'Payment has not been confirmed yet. Please try again later or contact support.');
+      }
+    } catch (error) {
+      Alert.alert('Error', 'Could not verify payment. Please contact support if you were charged.');
+    } finally {
+      setPaymentProcessing(false);
     }
   };
 
@@ -205,6 +285,38 @@ export default function JobDetailsScreen() {
   return (
     <View style={styles.container}>
       <Header title="Job Details" showBack />
+      
+      {/* Payment Processing Overlay */}
+      {paymentProcessing && (
+        <View style={styles.paymentOverlay}>
+          <View style={styles.paymentOverlayContent}>
+            <ActivityIndicator size="large" color={COLORS.primary} />
+            <Text style={styles.paymentOverlayTitle}>Processing Payment...</Text>
+            <Text style={styles.paymentOverlaySubtext}>Please complete payment in the browser. We'll verify once you return.</Text>
+          </View>
+        </View>
+      )}
+
+      {/* Payment Success Overlay */}
+      {paymentSuccess && (
+        <View style={styles.paymentOverlay}>
+          <View style={styles.paymentOverlayContent}>
+            <View style={styles.successIconCircle}>
+              <Feather name="check" size={48} color={COLORS.white} />
+            </View>
+            <Text style={styles.paymentSuccessTitle}>Payment Successful!</Text>
+            <Text style={styles.paymentSuccessSubtext}>
+              Your payment has been confirmed. You can now chat with your driver.
+            </Text>
+            <TouchableOpacity 
+              style={styles.successDismissBtn}
+              onPress={() => setPaymentSuccess(false)}
+            >
+              <Text style={styles.successDismissBtnText}>Continue</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
       
       <ScrollView
         style={styles.content}
@@ -740,5 +852,73 @@ const styles = StyleSheet.create({
   },
   footerButton: {
     flex: 1,
+  },
+  paymentOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    zIndex: 100,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+  },
+  paymentOverlayContent: {
+    backgroundColor: COLORS.white,
+    borderRadius: 20,
+    padding: 32,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 340,
+  },
+  paymentOverlayTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+    marginTop: 16,
+    textAlign: 'center',
+  },
+  paymentOverlaySubtext: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginTop: 8,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  successIconCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  paymentSuccessTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.primary,
+    marginTop: 20,
+    textAlign: 'center',
+  },
+  paymentSuccessSubtext: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginTop: 8,
+    textAlign: 'center',
+    lineHeight: 20,
+  },
+  successDismissBtn: {
+    marginTop: 24,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 14,
+    paddingHorizontal: 48,
+    borderRadius: 12,
+  },
+  successDismissBtnText: {
+    color: COLORS.white,
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

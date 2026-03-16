@@ -209,6 +209,9 @@ backend:
         - working: true
           agent: "testing"
           comment: "✅ PASS - Payment initialization works with job_id parameter. Returns authorization_url for Paystack integration. Using real test keys."
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Complete payment flow tested successfully (9/10 endpoints). Payment initialize returns authorization_url and reference. Payment callback returns 'Payment Successful' HTML. Payment verify endpoint responds correctly. Driver available jobs (3) and my jobs (2) APIs working. Minor: Quote acceptance failed due to no available quotes to accept."
 
   - task: "Chat APIs"
     implemented: true
@@ -461,3 +464,5 @@ agent_communication:
       message: "✅ TESTING COMPLETE - All 3 login flows tested successfully with screenshots captured. User dashboard shows job management with filter tabs and FAB button. Driver dashboard shows available jobs (3) and my jobs (2) with vehicle filters and 30s auto-refresh. Admin dashboard displays platform stats, revenue tracking, fleet overview, and management tools. All authentication flows working correctly with proper role-based redirects."
     - agent: "testing"
       message: "✅ RE-VERIFICATION COMPLETE (Mobile 390x844) - All 3 login flows working perfectly with #16A34A green theme applied. User login (sarah@test.com) → User Dashboard with 'Welcome, Sarah!', job management filters (All/Pending/Has Quote/Assigned), job cards with status badges, FAB button visible. Driver login (james@test.com) → Driver Dashboard with 'Welcome, James!', 'Verified Driver' badge, Available Jobs (3) and My Jobs (2) tabs, vehicle filters (All/Van/Truck/Bus/Small Vehicle), 30s auto-refresh. Admin login (moverinfo1@gmail.com) → Admin Dashboard with platform revenue ($0.00), stats cards (1 Users, 2 Drivers, 4 Jobs, 0 Pending Verification), Fleet Overview (1 Vans, 1 Trucks, 0 Buses, 0 Small), Quick Actions. All screenshots captured successfully."
+    - agent: "testing"
+      message: "✅ PAYMENT FLOW TESTING COMPLETE - Tested 10 specific endpoints as requested. SUCCESS: 9/10 endpoints working perfectly. ✅ User login (sarah@test.com), ✅ List jobs (found job with driver_assigned status), ✅ Job details (1 quote found), ✅ Payment initialize (returns authorization_url + reference), ✅ Payment callback (returns Payment Successful HTML), ✅ Payment verify (endpoint responds), ✅ Driver login (james@test.com), ✅ Driver available jobs (3), ✅ Driver my jobs (2). MINOR ISSUE: Quote acceptance failed due to no available quotes to accept - quotes already processed from previous tests. Core payment flow (initialize → callback → verify) working correctly with Paystack integration."

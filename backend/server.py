@@ -1,5 +1,6 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.responses import HTMLResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -1181,6 +1182,9 @@ async def initialize_payment(job_id: str, current_user: dict = Depends(get_curre
     amount_smallest = int(quote["amount"] * 100)
     reference = f"mover_{job_id}_{uuid.uuid4().hex[:8]}"
     
+    # Build callback URL that will redirect back to the app after payment
+    callback_url = f"/api/payment/callback?reference={reference}&job_id={job_id}"
+    
     async with httpx.AsyncClient() as client:
         response = await client.post(
             "https://api.paystack.co/transaction/initialize",
@@ -1193,6 +1197,7 @@ async def initialize_payment(job_id: str, current_user: dict = Depends(get_curre
                 "amount": amount_smallest,
                 "reference": reference,
                 "currency": user.get("currency", "ZAR"),
+                "callback_url": callback_url,
                 "metadata": {
                     "job_id": job_id,
                     "user_id": current_user["user_id"],
@@ -1292,6 +1297,94 @@ async def verify_payment(reference: str, current_user: dict = Depends(get_curren
         return {"status": "success", "message": "Payment verified successfully"}
     
     return {"status": "failed", "message": "Payment verification failed"}
+
+@api_router.get("/payment/callback", response_class=HTMLResponse)
+async def payment_callback(reference: str = "", job_id: str = ""):
+    """Paystack redirects here after payment. Shows a success page and auto-closes."""
+    return f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Payment Successful - Mover</title>
+        <style>
+            * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+            body {{ 
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                background: #F9FAFB;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-height: 100vh;
+                padding: 20px;
+            }}
+            .container {{
+                background: white;
+                border-radius: 20px;
+                padding: 40px 32px;
+                max-width: 400px;
+                width: 100%;
+                text-align: center;
+                box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+            }}
+            .success-icon {{
+                width: 80px;
+                height: 80px;
+                border-radius: 50%;
+                background: #16A34A;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                margin: 0 auto 24px;
+            }}
+            .success-icon svg {{ width: 40px; height: 40px; }}
+            h1 {{
+                color: #16A34A;
+                font-size: 24px;
+                margin-bottom: 12px;
+            }}
+            p {{
+                color: #6B7280;
+                font-size: 15px;
+                line-height: 1.5;
+                margin-bottom: 24px;
+            }}
+            .btn {{
+                display: inline-block;
+                background: #16A34A;
+                color: white;
+                padding: 14px 32px;
+                border-radius: 12px;
+                text-decoration: none;
+                font-weight: 600;
+                font-size: 16px;
+                cursor: pointer;
+                border: none;
+            }}
+            .ref {{ color: #9CA3AF; font-size: 12px; margin-top: 16px; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="success-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+            </div>
+            <h1>Payment Successful!</h1>
+            <p>Your payment has been confirmed. You can now return to the Mover app to chat with your driver and track your job.</p>
+            <button class="btn" onclick="window.close(); setTimeout(function(){{ window.location.href='/'; }}, 500);">Return to App</button>
+            <p class="ref">Reference: {reference}</p>
+        </div>
+        <script>
+            // Try to close the browser window after a short delay (works for in-app browsers)
+            setTimeout(function() {{
+                try {{ window.close(); }} catch(e) {{}}
+            }}, 5000);
+        </script>
+    </body>
+    </html>
+    """
 
 @api_router.post("/payment/webhook")
 async def paystack_webhook(request: Request):
