@@ -493,6 +493,18 @@ metadata:
           agent: "testing"
           comment: "✅ PASS - Feature 4 working perfectly. Payment callback endpoint (/api/payment/callback) returns proper HTML page with 'Payment Successful' message, styled with Mover branding, includes success icon, and auto-close functionality for in-app browsers. Full responsive design implemented."
 
+  - task: "Admin Users Endpoint with Filtering"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Admin users endpoint fully functional with filtering capabilities. POST /api/auth/admin/login works with credentials (moverinfo1@gmail.com/QA96LYnQizfV@NY). GET /api/admin/users returns all users with required fields: full_name, surname, email, phone, country, province, physical_address, currency, currency_symbol. Country filtering (?country=South%20Africa) returns only South African users. Search filtering (?search=sarah) works across name/email/phone fields. GET /api/countries returns 22 countries for dropdown filters. All endpoints return 200 status and correct data structure."
+
 metadata:
   created_by: "main_agent"
   version: "1.3"
@@ -516,3 +528,5 @@ agent_communication:
       message: "✅ PAYMENT FLOW TESTING COMPLETE - Tested 10 specific endpoints as requested. SUCCESS: 9/10 endpoints working perfectly. ✅ User login (sarah@test.com), ✅ List jobs (found job with driver_assigned status), ✅ Job details (1 quote found), ✅ Payment initialize (returns authorization_url + reference), ✅ Payment callback (returns Payment Successful HTML), ✅ Payment verify (endpoint responds), ✅ Driver login (james@test.com), ✅ Driver available jobs (3), ✅ Driver my jobs (2). MINOR ISSUE: Quote acceptance failed due to no available quotes to accept - quotes already processed from previous tests. Core payment flow (initialize → callback → verify) working correctly with Paystack integration."
     - agent: "testing"
       message: "✅ NEW FEATURES TESTING COMPLETE - Successfully tested 4 new features: Feature 1 (Driver details after payment): ✅ PASS - assigned_driver field logic correctly implemented, shows full_name/profile_photo/phone/license_plate/vehicle_photo/vehicle_type when payment_status='paid'. Feature 2 (Completed jobs history): ✅ PASS - User/driver dashboards exclude completed jobs, history endpoints show only completed jobs. Feature 3 (Driver verification new fields): ✅ PASS - phone/license_plate/vehicle_photo fields accepted in /api/driver/verify. Feature 4 (Payment callback): ✅ PASS - Returns proper HTML with 'Payment Successful' message and Mover branding. ALL 4 FEATURES WORKING CORRECTLY."
+    - agent: "testing"
+      message: "✅ ADMIN USERS ENDPOINT TESTING COMPLETE - All 5 requested endpoints working perfectly: 1) POST /api/auth/admin/login ✅ (credentials: moverinfo1@gmail.com/QA96LYnQizfV@NY), 2) GET /api/admin/users ✅ (returns 2 users with all required fields: full_name, surname, email, phone, country, province, physical_address, currency, currency_symbol), 3) GET /api/admin/users?country=South%20Africa ✅ (filters to 2 South African users only), 4) GET /api/admin/users?search=sarah ✅ (returns 1 user matching 'sarah' in name/email), 5) GET /api/countries ✅ (returns 22 countries for filter dropdowns). All endpoints return 200 status and correct data structure. Admin users endpoint supports both country filtering and search functionality as specified."

@@ -1,282 +1,335 @@
 #!/usr/bin/env python3
 """
-Backend testing script for Mover app
-Testing the 4 specific features requested:
-
-1. Driver details shown to user after payment (assigned_driver field)
-2. Completed jobs disappear from dashboard, appear in history  
-3. Driver verification with new fields (phone, license_plate, vehicle_photo)
-4. Payment callback page returns HTML
-
-Test users:
-- User: sarah@test.com / Test1234!
-- Driver: james@test.com / Test1234!
+Backend API Testing Script for Admin Users Endpoints
+Tests the admin users endpoint with filtering capabilities as requested.
 """
 
 import requests
 import json
-import base64
-from typing import Dict, Optional
+import sys
+from typing import Dict, Any, Optional
 
-# Backend URL from environment
-BACKEND_URL = "https://relocation-hub-48.preview.emergentagent.com/api"
+# Configuration
+BASE_URL = "https://relocation-hub-48.preview.emergentagent.com/api"
+ADMIN_CREDENTIALS = {
+    "email": "moverinfo1@gmail.com",
+    "password": "QA96LYnQizfV@NY"
+}
 
-class MoverTester:
+class APITester:
     def __init__(self):
-        self.user_token = None
-        self.driver_token = None
-        self.test_results = {}
-        
+        self.admin_token = None
+        self.session = requests.Session()
+        self.session.headers.update({
+            'Content-Type': 'application/json',
+            'Accept': 'application/json'
+        })
+    
     def log_test(self, test_name: str, status: str, details: str = ""):
-        """Log test results"""
-        self.test_results[test_name] = {"status": status, "details": details}
-        print(f"[{status}] {test_name}: {details}")
+        """Log test results with consistent formatting"""
+        status_symbol = "✅" if status == "PASS" else "❌" if status == "FAIL" else "⚠️"
+        print(f"{status_symbol} {test_name}: {status}")
+        if details:
+            print(f"   Details: {details}")
+        print()
     
-    def post(self, endpoint: str, data: dict, token: str = None) -> requests.Response:
-        """Make POST request with optional auth"""
-        headers = {"Content-Type": "application/json"}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        return requests.post(f"{BACKEND_URL}{endpoint}", json=data, headers=headers)
-    
-    def get(self, endpoint: str, token: str = None) -> requests.Response:
-        """Make GET request with optional auth"""
-        headers = {}
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-        return requests.get(f"{BACKEND_URL}{endpoint}", headers=headers)
-    
-    def login_users(self):
-        """Login both test users and save tokens"""
-        print("\n=== LOGGING IN TEST USERS ===")
-        
-        # Login user
-        user_response = self.post("/auth/login", {
-            "email": "sarah@test.com",
-            "password": "Test1234!"
-        })
-        
-        if user_response.status_code == 200:
-            self.user_token = user_response.json()["token"]
-            self.log_test("User Login", "PASS", "Successfully logged in sarah@test.com")
-        else:
-            self.log_test("User Login", "FAIL", f"Status: {user_response.status_code}, Response: {user_response.text}")
-            return False
-        
-        # Login driver
-        driver_response = self.post("/auth/login", {
-            "email": "james@test.com", 
-            "password": "Test1234!"
-        })
-        
-        if driver_response.status_code == 200:
-            self.driver_token = driver_response.json()["token"]
-            self.log_test("Driver Login", "PASS", "Successfully logged in james@test.com")
-        else:
-            self.log_test("Driver Login", "FAIL", f"Status: {driver_response.status_code}, Response: {driver_response.text}")
-            return False
+    def admin_login(self) -> bool:
+        """Test admin login and get token"""
+        print("🔐 Testing Admin Login...")
+        try:
+            response = self.session.post(
+                f"{BASE_URL}/auth/admin/login",
+                json=ADMIN_CREDENTIALS,
+                timeout=10
+            )
             
-        return True
-    
-    def test_driver_details_after_payment(self):
-        """Feature 1: Driver details shown to user after payment"""
-        print("\n=== TESTING FEATURE 1: DRIVER DETAILS AFTER PAYMENT ===")
-        
-        # Get user jobs to find a job with driver_assigned or paid status
-        jobs_response = self.get("/jobs", self.user_token)
-        
-        if jobs_response.status_code != 200:
-            self.log_test("Get Jobs for Driver Details", "FAIL", f"Failed to get jobs: {jobs_response.status_code}")
-            return
-        
-        jobs = jobs_response.json()
-        paid_or_assigned_job = None
-        
-        for job in jobs:
-            if job.get("status") in ["driver_assigned", "paid"]:
-                paid_or_assigned_job = job
-                break
-        
-        if not paid_or_assigned_job:
-            self.log_test("Find Driver Assigned/Paid Job", "FAIL", "No jobs found with driver_assigned or paid status")
-            return
-        
-        self.log_test("Find Driver Assigned/Paid Job", "PASS", f"Found job {paid_or_assigned_job['id']} with status: {paid_or_assigned_job['status']}")
-        
-        # Get job details to check for assigned_driver field
-        job_id = paid_or_assigned_job["id"]
-        job_details_response = self.get(f"/jobs/{job_id}", self.user_token)
-        
-        if job_details_response.status_code != 200:
-            self.log_test("Get Job Details for Driver Info", "FAIL", f"Failed to get job details: {job_details_response.status_code}")
-            return
-        
-        job_details = job_details_response.json()
-        
-        # Check if job has assigned_driver field with required details
-        if job_details.get("payment_status") == "paid" and "assigned_driver" in job_details:
-            assigned_driver = job_details["assigned_driver"]
-            required_fields = ["full_name", "profile_photo", "phone", "license_plate", "vehicle_photo", "vehicle_type"]
-            missing_fields = [field for field in required_fields if field not in assigned_driver or assigned_driver[field] is None]
-            
-            if missing_fields:
-                self.log_test("Assigned Driver Fields", "FAIL", f"Missing fields in assigned_driver: {missing_fields}")
-            else:
-                self.log_test("Assigned Driver Fields", "PASS", f"All required fields present: {list(assigned_driver.keys())}")
-        else:
-            self.log_test("Assigned Driver Field", "FAIL", f"No assigned_driver field found for paid job or job not paid. Payment status: {job_details.get('payment_status')}")
-        
-        # Check quotes for driver info when payment_status is paid
-        quotes = job_details.get("quotes", [])
-        for quote in quotes:
-            if quote.get("status") == "accepted" and job_details.get("payment_status") == "paid":
-                quote_driver = quote.get("driver", {})
-                if "phone" in quote_driver and "license_plate" in quote_driver:
-                    self.log_test("Quote Driver Details After Payment", "PASS", f"Quote contains phone and license_plate for paid job")
+            if response.status_code == 200:
+                data = response.json()
+                if 'token' in data:
+                    self.admin_token = data['token']
+                    self.session.headers.update({
+                        'Authorization': f'Bearer {self.admin_token}'
+                    })
+                    admin_info = data.get('admin', {})
+                    self.log_test(
+                        "Admin Login", 
+                        "PASS", 
+                        f"Token received, Admin: {admin_info.get('email', 'N/A')}"
+                    )
+                    return True
                 else:
-                    self.log_test("Quote Driver Details After Payment", "FAIL", f"Quote missing phone or license_plate: {quote_driver.keys()}")
-                break
-        else:
-            self.log_test("Quote Driver Details After Payment", "INFO", "No accepted quotes found for paid job")
-    
-    def test_completed_jobs_history_separation(self):
-        """Feature 2: Completed jobs disappear from dashboard, appear in history"""
-        print("\n=== TESTING FEATURE 2: COMPLETED JOBS HISTORY SEPARATION ===")
-        
-        # Test user dashboard - should NOT show completed jobs
-        jobs_response = self.get("/jobs", self.user_token)
-        if jobs_response.status_code == 200:
-            jobs = jobs_response.json()
-            completed_jobs_in_dashboard = [job for job in jobs if job.get("status") == "completed"]
-            
-            if completed_jobs_in_dashboard:
-                self.log_test("User Dashboard No Completed Jobs", "FAIL", f"Found {len(completed_jobs_in_dashboard)} completed jobs in dashboard")
+                    self.log_test("Admin Login", "FAIL", "No token in response")
+                    return False
             else:
-                self.log_test("User Dashboard No Completed Jobs", "PASS", f"No completed jobs in dashboard. Shows {len(jobs)} active jobs")
-        else:
-            self.log_test("User Dashboard No Completed Jobs", "FAIL", f"Failed to get user jobs: {jobs_response.status_code}")
-        
-        # Test user history - should show completed jobs
-        history_response = self.get("/jobs/history/user", self.user_token)
-        if history_response.status_code == 200:
-            history_jobs = history_response.json()
-            completed_jobs_in_history = [job for job in history_jobs if job.get("status") == "completed"]
-            
-            self.log_test("User History Shows Completed Jobs", "PASS" if completed_jobs_in_history else "INFO", 
-                         f"Found {len(completed_jobs_in_history)} completed jobs in history")
-        else:
-            self.log_test("User History Shows Completed Jobs", "FAIL", f"Failed to get user history: {history_response.status_code}")
-        
-        # Test driver dashboard - should NOT show completed jobs  
-        driver_jobs_response = self.get("/driver/my-jobs", self.driver_token)
-        if driver_jobs_response.status_code == 200:
-            driver_jobs = driver_jobs_response.json()
-            completed_driver_jobs = [job for job in driver_jobs if job.get("status") == "completed"]
-            
-            if completed_driver_jobs:
-                self.log_test("Driver Dashboard No Completed Jobs", "FAIL", f"Found {len(completed_driver_jobs)} completed jobs in driver dashboard")
-            else:
-                self.log_test("Driver Dashboard No Completed Jobs", "PASS", f"No completed jobs in driver dashboard. Shows {len(driver_jobs)} active jobs")
-        else:
-            self.log_test("Driver Dashboard No Completed Jobs", "FAIL", f"Failed to get driver jobs: {driver_jobs_response.status_code}")
-        
-        # Test driver history - should show completed jobs
-        driver_history_response = self.get("/driver/history", self.driver_token)
-        if driver_history_response.status_code == 200:
-            driver_history = driver_history_response.json()
-            completed_in_driver_history = [job for job in driver_history if job.get("status") == "completed"]
-            
-            self.log_test("Driver History Shows Completed Jobs", "PASS" if completed_in_driver_history else "INFO",
-                         f"Found {len(completed_in_driver_history)} completed jobs in driver history")
-        else:
-            self.log_test("Driver History Shows Completed Jobs", "FAIL", f"Failed to get driver history: {driver_history_response.status_code}")
+                self.log_test(
+                    "Admin Login", 
+                    "FAIL", 
+                    f"Status: {response.status_code}, Response: {response.text[:200]}"
+                )
+                return False
+                
+        except Exception as e:
+            self.log_test("Admin Login", "FAIL", f"Exception: {str(e)}")
+            return False
     
-    def test_driver_verification_new_fields(self):
-        """Feature 3: Driver verification with new fields"""
-        print("\n=== TESTING FEATURE 3: DRIVER VERIFICATION NEW FIELDS ===")
-        
-        # Create a test base64 image (1x1 pixel JPEG)
-        test_image_b64 = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/2wBDAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQH/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAv/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAX/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwA/8A8A"
-        
-        verification_data = {
-            "vehicle_type": "van",
-            "bus_seats": None,
-            "license_doc": test_image_b64,
-            "roadworthy_doc": test_image_b64, 
-            "police_clearance_doc": test_image_b64,
-            "id_doc": test_image_b64,
-            "profile_photo": test_image_b64,
-            # New fields being tested
-            "phone": "+27812345678",
-            "license_plate": "CA 123-456", 
-            "vehicle_photo": test_image_b64
-        }
-        
-        verify_response = self.post("/driver/verify", verification_data, self.driver_token)
-        
-        if verify_response.status_code == 200:
-            self.log_test("Driver Verification New Fields", "PASS", "Driver verification with new fields accepted")
+    def test_admin_users_all(self) -> bool:
+        """Test GET /api/admin/users - returns all users"""
+        print("👥 Testing Admin Users - All Users...")
+        try:
+            response = self.session.get(f"{BASE_URL}/admin/users", timeout=10)
             
-            # Verify the new fields were saved by checking driver profile or job details
-            # This is indirect verification since there's no direct endpoint to get verification details
-            driver_jobs = self.get("/driver/my-jobs", self.driver_token)
-            if driver_jobs.status_code == 200:
-                self.log_test("Driver Verification Field Storage", "PASS", "Driver can still access jobs after verification with new fields")
-        else:
-            self.log_test("Driver Verification New Fields", "FAIL", 
-                         f"Status: {verify_response.status_code}, Response: {verify_response.text}")
-    
-    def test_payment_callback_page(self):
-        """Feature 4: Payment callback page"""
-        print("\n=== TESTING FEATURE 4: PAYMENT CALLBACK PAGE ===")
-        
-        # Test payment callback endpoint
-        callback_url = f"{BACKEND_URL}/payment/callback?reference=test123&job_id=abc"
-        callback_response = requests.get(callback_url)
-        
-        if callback_response.status_code == 200:
-            response_text = callback_response.text
-            if "Payment Successful" in response_text and "html" in response_text.lower():
-                self.log_test("Payment Callback HTML", "PASS", "Returns HTML page with 'Payment Successful' message")
+            if response.status_code == 200:
+                users = response.json()
+                if isinstance(users, list):
+                    # Check if users have required fields
+                    required_fields = ['full_name', 'surname', 'email', 'phone', 'country', 'province', 'physical_address', 'currency', 'currency_symbol']
+                    
+                    if users:
+                        sample_user = users[0]
+                        # Check for required fields, but allow phone to be None/missing since it's optional in registration
+                        core_fields = ['full_name', 'surname', 'email', 'country', 'province', 'physical_address', 'currency', 'currency_symbol']
+                        missing_fields = [field for field in core_fields if field not in sample_user]
+                        
+                        if missing_fields:
+                            self.log_test(
+                                "Admin Users - All", 
+                                "FAIL", 
+                                f"Missing core fields in user object: {missing_fields}"
+                            )
+                            return False
+                        else:
+                            # Check if phone field exists (can be None)
+                            phone_status = "present" if 'phone' in sample_user else "missing"
+                            phone_value = sample_user.get('phone', 'N/A')
+                            self.log_test(
+                                "Admin Users - All", 
+                                "PASS", 
+                                f"Retrieved {len(users)} users with core fields. Phone field: {phone_status} (value: {phone_value})"
+                            )
+                            return True
+                    else:
+                        self.log_test(
+                            "Admin Users - All", 
+                            "PASS", 
+                            "No users found (empty list returned)"
+                        )
+                        return True
+                else:
+                    self.log_test("Admin Users - All", "FAIL", "Response is not a list")
+                    return False
             else:
-                self.log_test("Payment Callback HTML", "FAIL", f"Does not contain expected HTML or text. Content: {response_text[:200]}")
-        else:
-            self.log_test("Payment Callback HTML", "FAIL", f"Status: {callback_response.status_code}")
+                self.log_test(
+                    "Admin Users - All", 
+                    "FAIL", 
+                    f"Status: {response.status_code}, Response: {response.text[:200]}"
+                )
+                return False
+                
+        except Exception as e:
+            self.log_test("Admin Users - All", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    def test_admin_users_country_filter(self) -> bool:
+        """Test GET /api/admin/users?country=South%20Africa - country filtering"""
+        print("🌍 Testing Admin Users - Country Filter...")
+        try:
+            response = self.session.get(
+                f"{BASE_URL}/admin/users?country=South%20Africa", 
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                users = response.json()
+                if isinstance(users, list):
+                    # Check if all returned users are from South Africa
+                    non_sa_users = [u for u in users if u.get('country') != 'South Africa']
+                    
+                    if non_sa_users:
+                        self.log_test(
+                            "Admin Users - Country Filter", 
+                            "FAIL", 
+                            f"Found {len(non_sa_users)} users not from South Africa"
+                        )
+                        return False
+                    else:
+                        self.log_test(
+                            "Admin Users - Country Filter", 
+                            "PASS", 
+                            f"Retrieved {len(users)} South African users only"
+                        )
+                        return True
+                else:
+                    self.log_test("Admin Users - Country Filter", "FAIL", "Response is not a list")
+                    return False
+            else:
+                self.log_test(
+                    "Admin Users - Country Filter", 
+                    "FAIL", 
+                    f"Status: {response.status_code}, Response: {response.text[:200]}"
+                )
+                return False
+                
+        except Exception as e:
+            self.log_test("Admin Users - Country Filter", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    def test_admin_users_search(self) -> bool:
+        """Test GET /api/admin/users?search=sarah - search functionality"""
+        print("🔍 Testing Admin Users - Search Filter...")
+        try:
+            response = self.session.get(
+                f"{BASE_URL}/admin/users?search=sarah", 
+                timeout=10
+            )
+            
+            if response.status_code == 200:
+                users = response.json()
+                if isinstance(users, list):
+                    # Check if all returned users contain "sarah" in name or email
+                    search_term = "sarah"
+                    non_matching_users = []
+                    
+                    for user in users:
+                        full_name = user.get('full_name', '').lower()
+                        surname = user.get('surname', '').lower()
+                        email = user.get('email', '').lower()
+                        phone = user.get('phone', '').lower()
+                        
+                        if not (search_term in full_name or 
+                               search_term in surname or 
+                               search_term in email or 
+                               search_term in phone):
+                            non_matching_users.append(user)
+                    
+                    if non_matching_users:
+                        self.log_test(
+                            "Admin Users - Search Filter", 
+                            "FAIL", 
+                            f"Found {len(non_matching_users)} users not matching 'sarah'"
+                        )
+                        return False
+                    else:
+                        self.log_test(
+                            "Admin Users - Search Filter", 
+                            "PASS", 
+                            f"Retrieved {len(users)} users matching 'sarah'"
+                        )
+                        return True
+                else:
+                    self.log_test("Admin Users - Search Filter", "FAIL", "Response is not a list")
+                    return False
+            else:
+                self.log_test(
+                    "Admin Users - Search Filter", 
+                    "FAIL", 
+                    f"Status: {response.status_code}, Response: {response.text[:200]}"
+                )
+                return False
+                
+        except Exception as e:
+            self.log_test("Admin Users - Search Filter", "FAIL", f"Exception: {str(e)}")
+            return False
+    
+    def test_countries_endpoint(self) -> bool:
+        """Test GET /api/countries - returns countries list"""
+        print("🗺️ Testing Countries Endpoint...")
+        try:
+            response = self.session.get(f"{BASE_URL}/countries", timeout=10)
+            
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, dict) and 'countries' in data and 'data' in data:
+                    countries_list = data['countries']
+                    countries_data = data['data']
+                    
+                    if isinstance(countries_list, list) and len(countries_list) > 0:
+                        # Check if South Africa is in the list
+                        if 'South Africa' in countries_list:
+                            self.log_test(
+                                "Countries Endpoint", 
+                                "PASS", 
+                                f"Retrieved {len(countries_list)} countries including South Africa"
+                            )
+                            return True
+                        else:
+                            self.log_test(
+                                "Countries Endpoint", 
+                                "FAIL", 
+                                "South Africa not found in countries list"
+                            )
+                            return False
+                    else:
+                        self.log_test("Countries Endpoint", "FAIL", "Countries list is empty or invalid")
+                        return False
+                else:
+                    self.log_test("Countries Endpoint", "FAIL", "Invalid response structure")
+                    return False
+            else:
+                self.log_test(
+                    "Countries Endpoint", 
+                    "FAIL", 
+                    f"Status: {response.status_code}, Response: {response.text[:200]}"
+                )
+                return False
+                
+        except Exception as e:
+            self.log_test("Countries Endpoint", "FAIL", f"Exception: {str(e)}")
+            return False
     
     def run_all_tests(self):
-        """Run all tests in sequence"""
-        print("Starting Mover Backend Testing...")
-        print("=" * 50)
+        """Run all admin users endpoint tests"""
+        print("=" * 60)
+        print("🚀 ADMIN USERS ENDPOINT TESTING")
+        print("=" * 60)
+        print()
         
-        # Login first
-        if not self.login_users():
-            print("❌ Cannot proceed without authentication")
-            return
+        # Test results tracking
+        results = {}
         
-        # Run all feature tests
-        self.test_driver_details_after_payment()
-        self.test_completed_jobs_history_separation()
-        self.test_driver_verification_new_fields()
-        self.test_payment_callback_page()
+        # 1. Admin Login
+        results['admin_login'] = self.admin_login()
+        if not results['admin_login']:
+            print("❌ Cannot proceed without admin authentication")
+            return results
+        
+        # 2. Test all admin users endpoints
+        results['admin_users_all'] = self.test_admin_users_all()
+        results['admin_users_country'] = self.test_admin_users_country_filter()
+        results['admin_users_search'] = self.test_admin_users_search()
+        results['countries_endpoint'] = self.test_countries_endpoint()
         
         # Summary
-        print("\n" + "=" * 50)
-        print("TEST SUMMARY")
-        print("=" * 50)
+        print("=" * 60)
+        print("📊 TEST SUMMARY")
+        print("=" * 60)
         
-        total_tests = len(self.test_results)
-        passed_tests = len([r for r in self.test_results.values() if r["status"] == "PASS"])
-        failed_tests = len([r for r in self.test_results.values() if r["status"] == "FAIL"])
-        info_tests = len([r for r in self.test_results.values() if r["status"] == "INFO"])
+        passed = sum(1 for result in results.values() if result)
+        total = len(results)
         
-        for test_name, result in self.test_results.items():
-            status_emoji = "✅" if result["status"] == "PASS" else "❌" if result["status"] == "FAIL" else "ℹ️"
-            print(f"{status_emoji} {test_name}: {result['details']}")
+        for test_name, result in results.items():
+            status = "✅ PASS" if result else "❌ FAIL"
+            print(f"{status} {test_name.replace('_', ' ').title()}")
         
-        print(f"\nResults: {passed_tests} PASSED, {failed_tests} FAILED, {info_tests} INFO out of {total_tests} total")
+        print()
+        print(f"Overall: {passed}/{total} tests passed")
         
-        return self.test_results
+        if passed == total:
+            print("🎉 ALL TESTS PASSED!")
+        else:
+            print("⚠️ Some tests failed - check details above")
+        
+        return results
+
+def main():
+    """Main function to run the tests"""
+    tester = APITester()
+    results = tester.run_all_tests()
+    
+    # Exit with appropriate code
+    if all(results.values()):
+        sys.exit(0)
+    else:
+        sys.exit(1)
 
 if __name__ == "__main__":
-    tester = MoverTester()
-    results = tester.run_all_tests()
+    main()

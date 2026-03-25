@@ -110,7 +110,7 @@ export const dataAPI = {
 // Admin APIs
 export const adminAPI = {
   getDashboard: () => api.get('/admin/dashboard'),
-  getUsers: () => api.get('/admin/users'),
+  getUsers: (params?: any) => api.get('/admin/users', { params }),
   getVerifiedDrivers: (params?: any) => api.get('/admin/drivers/verified', { params }),
   getPendingDrivers: () => api.get('/admin/drivers/pending'),
   getBlockedDrivers: () => api.get('/admin/drivers/blocked'),

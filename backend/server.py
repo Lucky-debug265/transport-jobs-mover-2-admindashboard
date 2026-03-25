@@ -169,6 +169,7 @@ class UserRegister(BaseModel):
     password: str
     user_type: str  # 'user' or 'driver'
     terms_accepted: bool
+    phone: Optional[str] = None
 
 class UserLogin(BaseModel):
     email: EmailStr
@@ -293,6 +294,7 @@ async def register(data: UserRegister):
         "is_verified": data.user_type == "user",  # Users are auto-verified, drivers need verification
         "verification_status": "approved" if data.user_type == "user" else "pending",
         "profile_photo": None,
+        "phone": data.phone,
         "wallet_balance": 0.0,
         "credits": 0.0,
         "is_blocked": False,
@@ -1660,11 +1662,32 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
     }
 
 @api_router.get("/admin/users")
-async def admin_get_users(current_user: dict = Depends(get_current_user)):
+async def admin_get_users(
+    country: Optional[str] = None,
+    province: Optional[str] = None,
+    search: Optional[str] = None,
+    current_user: dict = Depends(get_current_user)
+):
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    users = await db.users.find({"user_type": "user"}).to_list(1000)
+    query = {"user_type": "user"}
+    if country:
+        query["country"] = country
+    if province:
+        query["province"] = province
+    
+    users = await db.users.find(query).sort("created_at", -1).to_list(1000)
+    
+    if search:
+        search_lower = search.lower()
+        users = [u for u in users if 
+            search_lower in u.get("full_name", "").lower() or 
+            search_lower in u.get("surname", "").lower() or 
+            search_lower in u.get("email", "").lower() or
+            search_lower in u.get("phone", "").lower()
+        ]
+    
     return [serialize_doc(u) for u in users]
 
 @api_router.get("/admin/drivers/verified")
