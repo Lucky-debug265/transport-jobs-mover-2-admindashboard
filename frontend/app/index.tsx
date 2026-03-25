@@ -9,9 +9,9 @@ import {
   Dimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, SIZES } from '../src/constants/theme';
+import { COLORS, SIZES, VEHICLE_TYPES } from '../src/constants/theme';
 import { Button } from '../src/components/Button';
 
 const { width } = Dimensions.get('window');
@@ -114,14 +114,9 @@ export default function LandingPage() {
       <View style={styles.vehicles}>
         <Text style={styles.sectionTitle}>Vehicle Options</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          {[
-            { icon: 'truck', label: 'Van' },
-            { icon: 'truck', label: 'Truck' },
-            { icon: 'truck', label: 'Bus' },
-            { icon: 'truck', label: 'Small Vehicle' },
-          ].map((vehicle, index) => (
+          {VEHICLE_TYPES.map((vehicle, index) => (
             <View key={index} style={styles.vehicleCard}>
-              <Feather name={vehicle.icon as any} size={32} color={COLORS.primary} />
+              <MaterialCommunityIcons name={vehicle.mcIcon as any} size={32} color={COLORS.primary} />
               <Text style={styles.vehicleLabel}>{vehicle.label}</Text>
             </View>
           ))}

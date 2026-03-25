@@ -203,7 +203,7 @@ class JobCreate(BaseModel):
     dropoff_lng: Optional[float] = None
     pickup_date: str
     pickup_time: str
-    vehicle_type: str  # van, truck, bus, small_vehicle
+    vehicle_type: str  # van, truck, bus, small_vehicle, bakkie
     bus_seats: Optional[str] = None
     additional_info: Optional[str] = None
     is_fragile: bool = False
