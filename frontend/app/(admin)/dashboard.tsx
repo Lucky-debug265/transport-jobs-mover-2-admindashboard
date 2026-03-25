@@ -10,7 +10,7 @@ import {
   Dimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, SIZES } from '../../src/constants/theme';
@@ -31,6 +31,10 @@ interface DashboardData {
       high_capacity: number;
     };
     small_vehicle: number;
+    bakkie: {
+      small_bakkie: number;
+      big_bakkie: number;
+    };
   };
   total_drivers: number;
   total_users: number;
@@ -89,6 +93,10 @@ export default function AdminDashboard() {
 
   const totalBuses = data?.fleet_overview.bus
     ? Object.values(data.fleet_overview.bus).reduce((a, b) => a + b, 0)
+    : 0;
+
+  const totalBakkies = data?.fleet_overview.bakkie
+    ? Object.values(data.fleet_overview.bakkie).reduce((a, b) => a + b, 0)
     : 0;
 
   return (
@@ -159,31 +167,38 @@ export default function AdminDashboard() {
           <View style={styles.fleetGrid}>
             <View style={styles.fleetItem}>
               <View style={[styles.fleetIcon, { backgroundColor: COLORS.info + '20' }]}>
-                <Feather name="truck" size={24} color={COLORS.info} />
+                <MaterialCommunityIcons name="van-utility" size={24} color={COLORS.info} />
               </View>
               <Text style={styles.fleetValue}>{data?.fleet_overview.van || 0}</Text>
               <Text style={styles.fleetLabel}>Vans</Text>
             </View>
             <View style={styles.fleetItem}>
               <View style={[styles.fleetIcon, { backgroundColor: COLORS.primary + '20' }]}>
-                <Feather name="truck" size={24} color={COLORS.primary} />
+                <MaterialCommunityIcons name="truck" size={24} color={COLORS.primary} />
               </View>
               <Text style={styles.fleetValue}>{data?.fleet_overview.truck || 0}</Text>
               <Text style={styles.fleetLabel}>Trucks</Text>
             </View>
             <View style={styles.fleetItem}>
               <View style={[styles.fleetIcon, { backgroundColor: COLORS.warning + '20' }]}>
-                <Feather name="truck" size={24} color={COLORS.warning} />
+                <MaterialCommunityIcons name="bus" size={24} color={COLORS.warning} />
               </View>
               <Text style={styles.fleetValue}>{totalBuses}</Text>
               <Text style={styles.fleetLabel}>Buses</Text>
             </View>
             <View style={styles.fleetItem}>
               <View style={[styles.fleetIcon, { backgroundColor: COLORS.secondary + '20' }]}>
-                <Feather name="truck" size={24} color={COLORS.secondary} />
+                <MaterialCommunityIcons name="car-hatchback" size={24} color={COLORS.secondary} />
               </View>
               <Text style={styles.fleetValue}>{data?.fleet_overview.small_vehicle || 0}</Text>
               <Text style={styles.fleetLabel}>Small</Text>
+            </View>
+            <View style={styles.fleetItem}>
+              <View style={[styles.fleetIcon, { backgroundColor: COLORS.danger + '20' }]}>
+                <MaterialCommunityIcons name="truck-flatbed" size={24} color={COLORS.danger} />
+              </View>
+              <Text style={styles.fleetValue}>{totalBakkies}</Text>
+              <Text style={styles.fleetLabel}>Bakkies</Text>
             </View>
           </View>
 
@@ -211,6 +226,23 @@ export default function AdminDashboard() {
                 <View style={styles.busCategory}>
                   <Text style={styles.busCategoryValue}>{data?.fleet_overview.bus.high_capacity || 0}</Text>
                   <Text style={styles.busCategoryLabel}>High Capacity</Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Bakkie Breakdown */}
+          {totalBakkies > 0 && (
+            <View style={styles.busBreakdown}>
+              <Text style={styles.busBreakdownTitle}>Bakkie Categories</Text>
+              <View style={styles.busCategories}>
+                <View style={styles.busCategory}>
+                  <Text style={styles.busCategoryValue}>{data?.fleet_overview.bakkie.small_bakkie || 0}</Text>
+                  <Text style={styles.busCategoryLabel}>Small Bakkie</Text>
+                </View>
+                <View style={styles.busCategory}>
+                  <Text style={styles.busCategoryValue}>{data?.fleet_overview.bakkie.big_bakkie || 0}</Text>
+                  <Text style={styles.busCategoryLabel}>Big Bakkie</Text>
                 </View>
               </View>
             </View>
@@ -374,11 +406,13 @@ const styles = StyleSheet.create({
   },
   fleetGrid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
   },
   fleetItem: {
     alignItems: 'center',
-    flex: 1,
+    width: '20%',
+    marginBottom: 8,
   },
   fleetIcon: {
     width: 48,

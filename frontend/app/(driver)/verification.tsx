@@ -9,10 +9,10 @@ import {
   Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
-import { COLORS, SIZES, VEHICLE_TYPES, BUS_SEAT_OPTIONS } from '../../src/constants/theme';
+import { COLORS, SIZES, VEHICLE_TYPES, BUS_SEAT_OPTIONS, BAKKIE_SIZE_OPTIONS } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { Input } from '../../src/components/Input';
@@ -35,6 +35,7 @@ export default function VerificationScreen() {
   
   const [vehicleType, setVehicleType] = useState('');
   const [busSeats, setBusSeats] = useState('');
+  const [bakkieSize, setBakkieSize] = useState('');
   const [phone, setPhone] = useState('');
   const [licensePlate, setLicensePlate] = useState('');
   const [documents, setDocuments] = useState<Record<string, string>>({});
@@ -68,6 +69,11 @@ export default function VerificationScreen() {
       return;
     }
 
+    if (vehicleType === 'bakkie' && !bakkieSize) {
+      Alert.alert('Error', 'Please select bakkie size');
+      return;
+    }
+
     const requiredDocs = DOCUMENT_TYPES.map((d) => d.id);
     const missingDocs = requiredDocs.filter((d) => !documents[d]);
     
@@ -91,6 +97,7 @@ export default function VerificationScreen() {
       await driverAPI.submitVerification({
         vehicle_type: vehicleType,
         bus_seats: busSeats || null,
+        bakkie_size: bakkieSize || null,
         license_doc: documents.license,
         roadworthy_doc: documents.roadworthy,
         police_clearance_doc: documents.police_clearance,
@@ -105,6 +112,7 @@ export default function VerificationScreen() {
         verification_status: 'pending',
         vehicle_type: vehicleType,
         bus_seats: busSeats,
+        bakkie_size: bakkieSize,
       });
 
       Alert.alert(
@@ -121,6 +129,7 @@ export default function VerificationScreen() {
 
   const vehicleOptions = VEHICLE_TYPES.map((v) => ({ label: v.label, value: v.id }));
   const busOptions = BUS_SEAT_OPTIONS.map((b) => ({ label: b.label, value: b.id }));
+  const bakkieOptions = BAKKIE_SIZE_OPTIONS.map((b) => ({ label: b.label, value: b.id }));
 
   return (
     <View style={styles.container}>
@@ -153,10 +162,11 @@ export default function VerificationScreen() {
               onPress={() => {
                 setVehicleType(type.id);
                 if (type.id !== 'bus') setBusSeats('');
+                if (type.id !== 'bakkie') setBakkieSize('');
               }}
             >
-              <Feather
-                name={type.icon as any}
+              <MaterialCommunityIcons
+                name={type.mcIcon as any}
                 size={32}
                 color={vehicleType === type.id ? COLORS.primary : COLORS.gray}
               />
@@ -185,6 +195,17 @@ export default function VerificationScreen() {
             value={busSeats}
             options={busOptions}
             onSelect={setBusSeats}
+          />
+        )}
+
+        {/* Bakkie Size Selection */}
+        {vehicleType === 'bakkie' && (
+          <Dropdown
+            label="Bakkie Size *"
+            placeholder="Select bakkie size"
+            value={bakkieSize}
+            options={bakkieOptions}
+            onSelect={setBakkieSize}
           />
         )}
 

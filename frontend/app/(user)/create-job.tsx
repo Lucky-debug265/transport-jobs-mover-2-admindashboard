@@ -14,7 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { COLORS, SIZES, ITEM_TYPES, VEHICLE_TYPES, BUS_SEAT_OPTIONS } from '../../src/constants/theme';
+import { COLORS, SIZES, ITEM_TYPES, VEHICLE_TYPES, BUS_SEAT_OPTIONS, BAKKIE_SIZE_OPTIONS } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
@@ -39,6 +39,7 @@ export default function CreateJobScreen() {
     pickup_time: '',
     vehicle_type: '',
     bus_seats: '',
+    bakkie_size: '',
     additional_info: '',
     is_fragile: false,
   });
@@ -139,6 +140,7 @@ export default function CreateJobScreen() {
   const itemTypeOptions = ITEM_TYPES.map(i => ({ label: i.label, value: i.id }));
   const vehicleOptions = VEHICLE_TYPES.map(v => ({ label: v.label, value: v.id }));
   const busOptions = BUS_SEAT_OPTIONS.map(b => ({ label: b.label, value: b.id }));
+  const bakkieOptions = BAKKIE_SIZE_OPTIONS.map(b => ({ label: b.label, value: b.id }));
 
   return (
     <View style={styles.container}>
@@ -224,7 +226,7 @@ export default function CreateJobScreen() {
           placeholder="Select vehicle type"
           value={formData.vehicle_type}
           options={vehicleOptions}
-          onSelect={(value) => setFormData({ ...formData, vehicle_type: value, bus_seats: '' })}
+          onSelect={(value) => setFormData({ ...formData, vehicle_type: value, bus_seats: '', bakkie_size: '' })}
         />
 
         {formData.vehicle_type === 'bus' && (
@@ -234,6 +236,16 @@ export default function CreateJobScreen() {
             value={formData.bus_seats}
             options={busOptions}
             onSelect={(value) => setFormData({ ...formData, bus_seats: value })}
+          />
+        )}
+
+        {formData.vehicle_type === 'bakkie' && (
+          <Dropdown
+            label="Bakkie Size *"
+            placeholder="Select bakkie size"
+            value={formData.bakkie_size}
+            options={bakkieOptions}
+            onSelect={(value) => setFormData({ ...formData, bakkie_size: value })}
           />
         )}
 

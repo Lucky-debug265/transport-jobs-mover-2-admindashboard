@@ -1,8 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput } from 'react-native';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, SIZES, VEHICLE_TYPES } from '../../src/constants/theme';
+import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
@@ -94,25 +94,27 @@ export default function VerifiedDriversScreen() {
       </View>
 
       {/* Filter */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-        <TouchableOpacity
-          style={[styles.filterChip, vehicleFilter === 'all' && styles.filterChipActive]}
-          onPress={() => setVehicleFilter('all')}
-        >
-          <Text style={[styles.filterChipText, vehicleFilter === 'all' && styles.filterChipTextActive]}>All</Text>
-        </TouchableOpacity>
-        {VEHICLE_TYPES.map((type) => (
+      <View style={styles.filterWrapper}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterContentContainer}>
           <TouchableOpacity
-            key={type.id}
-            style={[styles.filterChip, vehicleFilter === type.id && styles.filterChipActive]}
-            onPress={() => setVehicleFilter(type.id)}
+            style={[styles.filterChip, vehicleFilter === 'all' && styles.filterChipActive]}
+            onPress={() => setVehicleFilter('all')}
           >
-            <Text style={[styles.filterChipText, vehicleFilter === type.id && styles.filterChipTextActive]}>
-              {type.label}
-            </Text>
+            <Text style={[styles.filterChipText, vehicleFilter === 'all' && styles.filterChipTextActive]}>All</Text>
           </TouchableOpacity>
-        ))}
-      </ScrollView>
+          {VEHICLE_TYPES.map((type) => (
+            <TouchableOpacity
+              key={type.id}
+              style={[styles.filterChip, vehicleFilter === type.id && styles.filterChipActive]}
+              onPress={() => setVehicleFilter(type.id)}
+            >
+              <Text style={[styles.filterChipText, vehicleFilter === type.id && styles.filterChipTextActive]}>
+                {type.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
       
       <ScrollView
         style={styles.content}
@@ -125,7 +127,7 @@ export default function VerifiedDriversScreen() {
           <View key={index} style={styles.driverCard}>
             <View style={styles.driverHeader}>
               <View style={styles.driverIcon}>
-                <Feather name="truck" size={24} color={COLORS.primary} />
+                <MaterialCommunityIcons name={getVehicleIcon(driver.vehicle_type) as any} size={24} color={COLORS.primary} />
               </View>
               <View style={styles.driverInfo}>
                 <Text style={styles.driverName}>{driver.full_name} {driver.surname}</Text>
@@ -182,24 +184,31 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     fontSize: 15,
   },
-  filterContainer: {
+  filterWrapper: {
     backgroundColor: COLORS.white,
     paddingHorizontal: 16,
     paddingBottom: 12,
   },
+  filterContentContainer: {
+    alignItems: 'center',
+  },
   filterChip: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     marginRight: 8,
     borderRadius: 20,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
   },
   filterChipActive: {
     backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   filterChipText: {
     fontSize: 13,
-    color: COLORS.gray,
+    color: COLORS.darkGray,
+    fontWeight: '500',
   },
   filterChipTextActive: {
     color: COLORS.white,

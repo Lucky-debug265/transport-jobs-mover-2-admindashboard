@@ -178,6 +178,7 @@ class UserLogin(BaseModel):
 class DriverVerification(BaseModel):
     vehicle_type: str
     bus_seats: Optional[str] = None
+    bakkie_size: Optional[str] = None
     license_doc: str  # base64
     roadworthy_doc: str  # base64
     police_clearance_doc: str  # base64
@@ -205,6 +206,7 @@ class JobCreate(BaseModel):
     pickup_time: str
     vehicle_type: str  # van, truck, bus, small_vehicle, bakkie
     bus_seats: Optional[str] = None
+    bakkie_size: Optional[str] = None
     additional_info: Optional[str] = None
     is_fragile: bool = False
     photos: List[str] = []  # base64 encoded
@@ -221,6 +223,7 @@ class JobUpdate(BaseModel):
     pickup_time: Optional[str] = None
     vehicle_type: Optional[str] = None
     bus_seats: Optional[str] = None
+    bakkie_size: Optional[str] = None
     additional_info: Optional[str] = None
     is_fragile: Optional[bool] = None
     photos: Optional[List[str]] = None
@@ -514,6 +517,7 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
         {"$set": {
             "vehicle_type": data.vehicle_type,
             "bus_seats": data.bus_seats,
+            "bakkie_size": data.bakkie_size,
             "phone": data.phone,
             "license_plate": data.license_plate,
             "vehicle_photo": data.vehicle_photo,
@@ -712,6 +716,7 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
         "pickup_time": data.pickup_time,
         "vehicle_type": data.vehicle_type,
         "bus_seats": data.bus_seats,
+        "bakkie_size": data.bakkie_size,
         "additional_info": data.additional_info,
         "is_fragile": data.is_fragile,
         "photos": data.photos,
@@ -1627,7 +1632,8 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
         "van": 0,
         "truck": 0,
         "bus": {"mini_bus": 0, "midi_bus": 0, "coach": 0, "double_decker": 0, "high_capacity": 0},
-        "small_vehicle": 0
+        "small_vehicle": 0,
+        "bakkie": {"small_bakkie": 0, "big_bakkie": 0}
     }
     
     for driver in drivers:
@@ -1644,6 +1650,12 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
                 fleet_overview["bus"]["double_decker"] += 1
             elif "70" in bus_type or "77" in bus_type:
                 fleet_overview["bus"]["high_capacity"] += 1
+        elif v_type == "bakkie":
+            bakkie_size = driver.get("bakkie_size", "small_bakkie")
+            if bakkie_size == "big_bakkie":
+                fleet_overview["bakkie"]["big_bakkie"] += 1
+            else:
+                fleet_overview["bakkie"]["small_bakkie"] += 1
         elif v_type in fleet_overview:
             fleet_overview[v_type] += 1
     

@@ -54,6 +54,11 @@ export const BUS_SEAT_OPTIONS = [
   { id: 'high_capacity', label: 'Higher capacity single decker (70-77 seats)' },
 ];
 
+export const BAKKIE_SIZE_OPTIONS = [
+  { id: 'small_bakkie', label: 'Small Bakkie' },
+  { id: 'big_bakkie', label: 'Big Bakkie' },
+];
+
 export const ITEM_TYPES = [
   { id: 'rubble_removal', label: 'Rubble Removal', icon: 'trash-2' },
   { id: 'furniture_moving', label: 'Furniture Moving', icon: 'home' },
