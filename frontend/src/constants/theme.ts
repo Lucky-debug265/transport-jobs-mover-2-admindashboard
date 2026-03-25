@@ -33,11 +33,18 @@ export const SIZES = {
 };
 
 export const VEHICLE_TYPES = [
-  { id: 'van', label: 'Van', icon: 'truck' },
-  { id: 'truck', label: 'Truck', icon: 'truck' },
-  { id: 'bus', label: 'Bus', icon: 'bus' },
-  { id: 'small_vehicle', label: 'Small Vehicle', icon: 'car' },
+  { id: 'van', label: 'Van', icon: 'truck', mcIcon: 'van-utility' },
+  { id: 'truck', label: 'Truck', icon: 'truck', mcIcon: 'truck' },
+  { id: 'bus', label: 'Bus', icon: 'bus', mcIcon: 'bus' },
+  { id: 'small_vehicle', label: 'Small Vehicle', icon: 'car', mcIcon: 'car-hatchback' },
+  { id: 'bakkie', label: 'Bakkie', icon: 'truck', mcIcon: 'truck-flatbed' },
 ];
+
+// Helper to get MaterialCommunityIcons name for a vehicle type
+export const getVehicleIcon = (vehicleType: string): string => {
+  const type = VEHICLE_TYPES.find(v => v.id === vehicleType);
+  return type?.mcIcon || 'truck';
+};
 
 export const BUS_SEAT_OPTIONS = [
   { id: 'mini_bus', label: 'Mini-bus (6-30 seats)' },

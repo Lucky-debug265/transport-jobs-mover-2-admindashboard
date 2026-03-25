@@ -6,7 +6,7 @@ Quick diagnostic test for quote acceptance issue
 import requests
 import json
 
-BASE_URL = "https://relocation-hub-48.preview.emergentagent.com/api"
+BASE_URL = "https://mover-rides.preview.emergentagent.com/api"
 USER_CREDENTIALS = {"email": "sarah@test.com", "password": "Test1234!"}
 
 # Login first

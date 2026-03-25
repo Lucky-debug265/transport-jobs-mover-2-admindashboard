@@ -179,27 +179,29 @@ export default function DriverDashboard() {
 
       {/* Vehicle Filter (for available jobs) */}
       {activeTab === 'available' && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-          <TouchableOpacity
-            style={[styles.filterChip, vehicleFilter === 'all' && styles.filterChipActive]}
-            onPress={() => setVehicleFilter('all')}
-          >
-            <Text style={[styles.filterChipText, vehicleFilter === 'all' && styles.filterChipTextActive]}>
-              All
-            </Text>
-          </TouchableOpacity>
-          {VEHICLE_TYPES.map((type) => (
+        <View style={styles.filterWrapper}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterContentContainer}>
             <TouchableOpacity
-              key={type.id}
-              style={[styles.filterChip, vehicleFilter === type.id && styles.filterChipActive]}
-              onPress={() => setVehicleFilter(type.id)}
+              style={[styles.filterChip, vehicleFilter === 'all' && styles.filterChipActive]}
+              onPress={() => setVehicleFilter('all')}
             >
-              <Text style={[styles.filterChipText, vehicleFilter === type.id && styles.filterChipTextActive]}>
-                {type.label}
+              <Text style={[styles.filterChipText, vehicleFilter === 'all' && styles.filterChipTextActive]}>
+                All
               </Text>
             </TouchableOpacity>
-          ))}
-        </ScrollView>
+            {VEHICLE_TYPES.map((type) => (
+              <TouchableOpacity
+                key={type.id}
+                style={[styles.filterChip, vehicleFilter === type.id && styles.filterChipActive]}
+                onPress={() => setVehicleFilter(type.id)}
+              >
+                <Text style={[styles.filterChipText, vehicleFilter === type.id && styles.filterChipTextActive]}>
+                  {type.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
       )}
 
       {/* Refresh Button */}
@@ -473,7 +475,7 @@ const styles = StyleSheet.create({
   },
   tab: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 10,
     alignItems: 'center',
     borderBottomWidth: 2,
     borderBottomColor: 'transparent',
@@ -482,37 +484,41 @@ const styles = StyleSheet.create({
     borderBottomColor: COLORS.primary,
   },
   tabText: {
-    fontSize: 13,
+    fontSize: 14,
     color: COLORS.gray,
   },
   tabTextActive: {
     color: COLORS.primary,
     fontWeight: '600',
   },
-  filterContainer: {
-    backgroundColor: COLORS.white,
-    paddingVertical: 4,
-    paddingHorizontal: 16,
+  filterWrapper: {
+    backgroundColor: COLORS.background,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  filterContentContainer: {
+    alignItems: 'center',
   },
   filterChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 4,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginRight: 8,
+    borderRadius: 20,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
   },
   filterChipActive: {
-    backgroundColor: 'transparent',
-    borderBottomColor: COLORS.primary,
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   filterChipText: {
-    fontSize: 12,
-    color: COLORS.gray,
+    fontSize: 13,
+    color: COLORS.darkGray,
+    fontWeight: '500',
   },
   filterChipTextActive: {
-    color: COLORS.primary,
+    color: COLORS.white,
     fontWeight: '600',
   },
   refreshButton: {

@@ -10,7 +10,7 @@ import sys
 from typing import Dict, Any, Optional
 
 # Configuration
-BASE_URL = "https://relocation-hub-48.preview.emergentagent.com/api"
+BASE_URL = "https://mover-rides.preview.emergentagent.com/api"
 ADMIN_CREDENTIALS = {
     "email": "moverinfo1@gmail.com",
     "password": "QA96LYnQizfV@NY"

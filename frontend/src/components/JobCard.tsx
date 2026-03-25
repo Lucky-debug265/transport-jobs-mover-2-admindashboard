@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Feather } from '@expo/vector-icons';
-import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from '../constants/theme';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES, getVehicleIcon, VEHICLE_TYPES } from '../constants/theme';
 import { format } from 'date-fns';
 
 interface JobCardProps {
@@ -48,7 +48,7 @@ export const JobCard: React.FC<JobCardProps> = ({ job, onPress, showStatus = tru
 
       <View style={styles.footer}>
         <View style={styles.vehicleInfo}>
-          <Feather name="truck" size={14} color={COLORS.gray} />
+          <MaterialCommunityIcons name={getVehicleIcon(job.vehicle_type) as any} size={18} color={COLORS.primary} />
           <Text style={styles.vehicleText}>{job.vehicle_type}</Text>
         </View>
         {job.is_fragile && (

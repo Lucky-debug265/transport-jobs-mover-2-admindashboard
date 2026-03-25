@@ -117,27 +117,29 @@ export default function UserDashboard() {
       </View>
 
       {/* Filter Tabs */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterContainer}>
-        {STATUS_FILTERS.map((filter) => (
-          <TouchableOpacity
-            key={filter.id}
-            style={[
-              styles.filterTab,
-              selectedFilter === filter.id && styles.filterTabActive,
-            ]}
-            onPress={() => setSelectedFilter(filter.id)}
-          >
-            <Text
+      <View style={styles.filterWrapper}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterContentContainer}>
+          {STATUS_FILTERS.map((filter) => (
+            <TouchableOpacity
+              key={filter.id}
               style={[
-                styles.filterText,
-                selectedFilter === filter.id && styles.filterTextActive,
+                styles.filterTab,
+                selectedFilter === filter.id && styles.filterTabActive,
               ]}
+              onPress={() => setSelectedFilter(filter.id)}
             >
-              {filter.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+              <Text
+                style={[
+                  styles.filterText,
+                  selectedFilter === filter.id && styles.filterTextActive,
+                ]}
+              >
+                {filter.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+      </View>
 
       {/* Jobs List */}
       <ScrollView
@@ -333,32 +335,34 @@ const styles = StyleSheet.create({
     opacity: 0.8,
     marginTop: 4,
   },
-  filterContainer: {
-    backgroundColor: COLORS.white,
-    paddingVertical: 4,
-    paddingHorizontal: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.lightGray,
+  filterWrapper: {
+    backgroundColor: COLORS.background,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+  },
+  filterContentContainer: {
+    alignItems: 'center',
   },
   filterTab: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    marginRight: 4,
-    borderRadius: 0,
-    backgroundColor: 'transparent',
-    borderBottomWidth: 2,
-    borderBottomColor: 'transparent',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    marginRight: 8,
+    borderRadius: 20,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
   },
   filterTabActive: {
-    backgroundColor: 'transparent',
-    borderBottomColor: COLORS.primary,
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
   },
   filterText: {
     fontSize: 13,
-    color: COLORS.gray,
+    color: COLORS.darkGray,
+    fontWeight: '500',
   },
   filterTextActive: {
-    color: COLORS.primary,
+    color: COLORS.white,
     fontWeight: '600',
   },
   jobsList: {
