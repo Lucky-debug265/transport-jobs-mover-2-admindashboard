@@ -66,6 +66,8 @@ export const jobAPI = {
   delete: (id: string) => api.delete(`/jobs/${id}`),
   complete: (id: string) => api.post(`/jobs/${id}/complete`),
   reportLate: (id: string) => api.post(`/jobs/${id}/report-late`),
+  lateActionRefund: (id: string) => api.post(`/jobs/${id}/late-action/refund`),
+  lateActionReopen: (id: string) => api.post(`/jobs/${id}/late-action/reopen`),
   rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
   getHistory: () => api.get('/jobs/history/user'),
 };

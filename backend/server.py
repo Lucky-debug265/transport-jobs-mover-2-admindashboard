@@ -981,29 +981,156 @@ async def report_late_driver(job_id: str, current_user: dict = Depends(get_curre
         {"$push": {"notifications": notification}}
     )
     
-    # Issue credits to user
-    quote = await db.quotes.find_one({"job_id": job_id, "status": "accepted"})
-    if quote and job.get("payment_status") == "paid":
+    # Get quote amount for UI display
+    quote = await db.quotes.find_one({"job_id": job_id, "status": "paid"})
+    amount = quote["amount"] if quote else 0
+    currency_symbol = job.get("currency_symbol", "$")
+    
+    return {
+        "message": "Driver reported as late.",
+        "amount": amount,
+        "currency_symbol": currency_symbol,
+        "driver_name": f"{driver['full_name']} {driver['surname']}" if driver else "Unknown",
+        "driver_phone": driver.get("phone", "") if driver else ""
+    }
+
+
+@api_router.post("/jobs/{job_id}/late-action/refund")
+async def late_action_refund(job_id: str, current_user: dict = Depends(get_current_user)):
+    """User chooses refund after reporting late driver. Credits wallet, deletes job, reverses commission."""
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    quote = await db.quotes.find_one({"job_id": job_id, "status": "paid"})
+    if not quote:
+        raise HTTPException(status_code=400, detail="No paid quote found for this job")
+    
+    amount = quote["amount"]
+    currency_symbol = job.get("currency_symbol", "$")
+    
+    # 1. Credit user wallet with the full paid amount
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$inc": {"credits": amount}}
+    )
+    
+    # 2. Deduct from driver pending balance
+    if job.get("assigned_driver_id"):
+        commission = amount * APP_COMMISSION_RATE
+        driver_amount = amount - commission
         await db.users.update_one(
-            {"_id": ObjectId(current_user["user_id"])},
-            {"$inc": {"credits": quote["amount"]}}
-        )
-        
-        # Notify user about credits
-        credit_notification = {
-            "id": str(uuid.uuid4()),
-            "type": "credit_issued",
-            "message": f"Credits issued: {job.get('currency_symbol', '$')}{quote['amount']} for job #{job_id[:8]}",
-            "job_id": job_id,
-            "created_at": datetime.utcnow().isoformat(),
-            "read": False
-        }
-        await db.users.update_one(
-            {"_id": ObjectId(current_user["user_id"])},
-            {"$push": {"notifications": credit_notification}}
+            {"_id": ObjectId(job["assigned_driver_id"])},
+            {"$inc": {"pending_balance": -driver_amount}}
         )
     
-    return {"message": "Driver reported. Credits have been issued to your wallet."}
+    # 3. Remove platform revenue for this job
+    await db.platform_revenue.delete_many({"job_id": job_id})
+    
+    # 4. Delete all quotes for this job
+    await db.quotes.delete_many({"job_id": job_id})
+    
+    # 5. Delete the job
+    await db.jobs.delete_one({"_id": ObjectId(job_id)})
+    
+    # 6. Delete chat messages for this job
+    await db.messages.delete_many({"job_id": job_id})
+    
+    # 7. Notify user about wallet credit
+    credit_notification = {
+        "id": str(uuid.uuid4()),
+        "type": "refund_credited",
+        "message": f"Refund of {currency_symbol}{amount:.2f} has been credited to your wallet",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$push": {"notifications": credit_notification}}
+    )
+    
+    return {
+        "message": f"Refund of {currency_symbol}{amount:.2f} has been credited to your wallet. You can request a refund from the Wallet page.",
+        "amount": amount,
+        "currency_symbol": currency_symbol
+    }
+
+
+@api_router.post("/jobs/{job_id}/late-action/reopen")
+async def late_action_reopen(job_id: str, current_user: dict = Depends(get_current_user)):
+    """User chooses to continue getting quotes. Credits wallet, resets job to pending."""
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    quote = await db.quotes.find_one({"job_id": job_id, "status": "paid"})
+    if not quote:
+        raise HTTPException(status_code=400, detail="No paid quote found for this job")
+    
+    amount = quote["amount"]
+    currency_symbol = job.get("currency_symbol", "$")
+    
+    # 1. Credit user wallet with the full paid amount
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$inc": {"credits": amount}}
+    )
+    
+    # 2. Deduct from driver pending balance
+    if job.get("assigned_driver_id"):
+        commission = amount * APP_COMMISSION_RATE
+        driver_amount = amount - commission
+        await db.users.update_one(
+            {"_id": ObjectId(job["assigned_driver_id"])},
+            {"$inc": {"pending_balance": -driver_amount}}
+        )
+    
+    # 3. Remove platform revenue for this job
+    await db.platform_revenue.delete_many({"job_id": job_id})
+    
+    # 4. Reset job to pending status
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {
+            "status": "pending",
+            "assigned_driver_id": None,
+            "accepted_quote_id": None,
+            "payment_status": None,
+            "payment_reference": None,
+            "paid_at": None
+        }}
+    )
+    
+    # 5. Delete all previous quotes for this job
+    await db.quotes.delete_many({"job_id": job_id})
+    
+    # 6. Delete chat messages for this job
+    await db.messages.delete_many({"job_id": job_id})
+    
+    # 7. Notify user
+    credit_notification = {
+        "id": str(uuid.uuid4()),
+        "type": "credit_issued",
+        "message": f"{currency_symbol}{amount:.2f} credited to your wallet. Your job is now open for new quotes. You can pay with your wallet credit.",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$push": {"notifications": credit_notification}}
+    )
+    
+    return {
+        "message": f"{currency_symbol}{amount:.2f} has been credited to your wallet. Your job is now open for new quotes from other drivers. You can use your wallet credit to pay.",
+        "amount": amount,
+        "currency_symbol": currency_symbol
+    }
 
 @api_router.post("/jobs/{job_id}/rate")
 async def rate_driver(job_id: str, data: DriverRating, current_user: dict = Depends(get_current_user)):

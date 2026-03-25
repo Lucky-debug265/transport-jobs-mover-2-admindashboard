@@ -13,6 +13,7 @@ import {
   AppState,
   Platform,
   ActivityIndicator,
+  Modal,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -41,6 +42,10 @@ export default function JobDetailsScreen() {
   const [ratingComment, setRatingComment] = useState('');
   const [paymentProcessing, setPaymentProcessing] = useState(false);
   const [paymentSuccess, setPaymentSuccess] = useState(false);
+  const [showLateModal, setShowLateModal] = useState(false);
+  const [lateActionLoading, setLateActionLoading] = useState(false);
+  const [showRefundConfirm, setShowRefundConfirm] = useState(false);
+  const [refundInfo, setRefundInfo] = useState({ amount: 0, currency_symbol: '$' });
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -196,26 +201,51 @@ export default function JobDetailsScreen() {
   };
 
   const handleReportLate = async () => {
-    Alert.alert(
-      'Report Late Driver',
-      'Are you sure you want to report the driver as late? Credits will be issued to your wallet.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Report',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await jobAPI.reportLate(id as string);
-              Alert.alert('Reported', 'Credits have been issued to your wallet.');
-              loadJob();
-            } catch (error: any) {
-              Alert.alert('Error', error.response?.data?.detail || 'Failed to report');
-            }
-          },
-        },
-      ]
-    );
+    try {
+      await jobAPI.reportLate(id as string);
+      setShowLateModal(true);
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to report late driver');
+    }
+  };
+
+  const handleContactDriver = () => {
+    setShowLateModal(false);
+    // Driver details are already on the job-details page — just scroll there or do nothing (user is already on this page)
+  };
+
+  const handleLateRefund = async () => {
+    setLateActionLoading(true);
+    try {
+      const response = await jobAPI.lateActionRefund(id as string);
+      setShowLateModal(false);
+      setRefundInfo({
+        amount: response.data.amount,
+        currency_symbol: response.data.currency_symbol,
+      });
+      setShowRefundConfirm(true);
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to process refund');
+    } finally {
+      setLateActionLoading(false);
+    }
+  };
+
+  const handleContinueQuotes = async () => {
+    setLateActionLoading(true);
+    try {
+      const response = await jobAPI.lateActionReopen(id as string);
+      setShowLateModal(false);
+      Alert.alert(
+        'Job Reopened',
+        response.data.message,
+        [{ text: 'OK', onPress: () => loadJob() }]
+      );
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to reopen job');
+    } finally {
+      setLateActionLoading(false);
+    }
   };
 
   const handleSendMessage = async () => {
@@ -616,6 +646,127 @@ export default function JobDetailsScreen() {
           </View>
         )}
       </View>
+
+      {/* Late Driver Options Modal */}
+      <Modal
+        visible={showLateModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => !lateActionLoading && setShowLateModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.lateModal}>
+            <View style={styles.lateModalHeader}>
+              <Feather name="alert-circle" size={32} color={COLORS.danger} />
+              <Text style={styles.lateModalTitle}>Driver Reported Late</Text>
+              <Text style={styles.lateModalSubtitle}>What would you like to do?</Text>
+            </View>
+
+            <TouchableOpacity
+              style={styles.lateOptionBtn}
+              onPress={handleContactDriver}
+              disabled={lateActionLoading}
+            >
+              <View style={[styles.lateOptionIcon, { backgroundColor: COLORS.info + '20' }]}>
+                <Feather name="phone" size={22} color={COLORS.info} />
+              </View>
+              <View style={styles.lateOptionTextWrap}>
+                <Text style={styles.lateOptionTitle}>Contact Driver</Text>
+                <Text style={styles.lateOptionDesc}>View driver's contact details</Text>
+              </View>
+              <Feather name="chevron-right" size={20} color={COLORS.gray} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.lateOptionBtn}
+              onPress={handleLateRefund}
+              disabled={lateActionLoading}
+            >
+              <View style={[styles.lateOptionIcon, { backgroundColor: COLORS.danger + '20' }]}>
+                <Feather name="dollar-sign" size={22} color={COLORS.danger} />
+              </View>
+              <View style={styles.lateOptionTextWrap}>
+                <Text style={styles.lateOptionTitle}>Request Refund</Text>
+                <Text style={styles.lateOptionDesc}>Amount credited to wallet, job deleted</Text>
+              </View>
+              {lateActionLoading ? (
+                <ActivityIndicator size="small" color={COLORS.danger} />
+              ) : (
+                <Feather name="chevron-right" size={20} color={COLORS.gray} />
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.lateOptionBtn}
+              onPress={handleContinueQuotes}
+              disabled={lateActionLoading}
+            >
+              <View style={[styles.lateOptionIcon, { backgroundColor: COLORS.primary + '20' }]}>
+                <Feather name="refresh-cw" size={22} color={COLORS.primary} />
+              </View>
+              <View style={styles.lateOptionTextWrap}>
+                <Text style={styles.lateOptionTitle}>Continue Getting Quotes</Text>
+                <Text style={styles.lateOptionDesc}>Reopen job for new driver quotes, amount credited to wallet</Text>
+              </View>
+              {lateActionLoading ? (
+                <ActivityIndicator size="small" color={COLORS.primary} />
+              ) : (
+                <Feather name="chevron-right" size={20} color={COLORS.gray} />
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.lateModalCancel}
+              onPress={() => setShowLateModal(false)}
+              disabled={lateActionLoading}
+            >
+              <Text style={styles.lateModalCancelText}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Refund Confirmation Modal */}
+      <Modal
+        visible={showRefundConfirm}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowRefundConfirm(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.refundModal}>
+            <View style={styles.refundIconWrap}>
+              <Feather name="check-circle" size={48} color={COLORS.primary} />
+            </View>
+            <Text style={styles.refundTitle}>Refund Credited</Text>
+            <Text style={styles.refundAmount}>
+              {refundInfo.currency_symbol}{refundInfo.amount.toFixed(2)}
+            </Text>
+            <Text style={styles.refundDesc}>
+              has been credited to your wallet. You can request a cash refund from the Wallet page.
+            </Text>
+            <TouchableOpacity
+              style={styles.refundWalletBtn}
+              onPress={() => {
+                setShowRefundConfirm(false);
+                router.replace('/(user)/wallet');
+              }}
+            >
+              <Feather name="credit-card" size={18} color={COLORS.white} />
+              <Text style={styles.refundWalletBtnText}>Go to Wallet</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.refundCloseBtn}
+              onPress={() => {
+                setShowRefundConfirm(false);
+                router.replace('/(user)/dashboard');
+              }}
+            >
+              <Text style={styles.refundCloseBtnText}>Back to Dashboard</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1051,5 +1202,129 @@ const styles = StyleSheet.create({
     height: 180,
     borderRadius: 12,
     resizeMode: 'cover',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  lateModal: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    paddingBottom: 32,
+  },
+  lateModalHeader: {
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  lateModalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: COLORS.black,
+    marginTop: 12,
+  },
+  lateModalSubtitle: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginTop: 4,
+  },
+  lateOptionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: 14,
+    padding: 16,
+    marginBottom: 12,
+  },
+  lateOptionIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+  },
+  lateOptionTextWrap: {
+    flex: 1,
+  },
+  lateOptionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  lateOptionDesc: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginTop: 2,
+  },
+  lateModalCancel: {
+    alignItems: 'center',
+    paddingVertical: 14,
+    marginTop: 4,
+  },
+  lateModalCancelText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.gray,
+  },
+  refundModal: {
+    backgroundColor: COLORS.white,
+    marginHorizontal: 24,
+    borderRadius: 20,
+    padding: 28,
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginTop: 'auto',
+    marginBottom: 'auto',
+  },
+  refundIconWrap: {
+    marginBottom: 16,
+  },
+  refundTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.black,
+  },
+  refundAmount: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: COLORS.primary,
+    marginTop: 8,
+  },
+  refundDesc: {
+    fontSize: 14,
+    color: COLORS.gray,
+    textAlign: 'center',
+    marginTop: 8,
+    lineHeight: 20,
+  },
+  refundWalletBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: 12,
+    paddingVertical: 14,
+    paddingHorizontal: 24,
+    marginTop: 20,
+    width: '100%',
+    gap: 8,
+  },
+  refundWalletBtnText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  refundCloseBtn: {
+    paddingVertical: 12,
+    marginTop: 8,
+  },
+  refundCloseBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.gray,
   },
 });
