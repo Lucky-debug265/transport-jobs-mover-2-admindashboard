@@ -60,7 +60,7 @@ export default function WithdrawalsScreen() {
               <View style={styles.driverInfo}>
                 <Text style={styles.driverName}>{withdrawal.driver_name}</Text>
                 <Text style={styles.amount}>
-                  {withdrawal.currency} {withdrawal.amount?.toFixed(2)}
+                  {withdrawal.currency_symbol || withdrawal.currency || '$'}{withdrawal.amount?.toFixed(2)}
                 </Text>
               </View>
               <View style={[
@@ -73,21 +73,62 @@ export default function WithdrawalsScreen() {
               </View>
             </View>
 
+            {/* Driver Details */}
+            <View style={styles.driverDetails}>
+              <Text style={styles.detailsSectionTitle}>Driver Details</Text>
+              {withdrawal.driver_email ? (
+                <View style={styles.detailRow}>
+                  <Feather name="mail" size={14} color={COLORS.gray} />
+                  <Text style={styles.detailText}>{withdrawal.driver_email}</Text>
+                </View>
+              ) : null}
+              {withdrawal.driver_phone ? (
+                <View style={styles.detailRow}>
+                  <Feather name="phone" size={14} color={COLORS.gray} />
+                  <Text style={styles.detailText}>{withdrawal.driver_phone}</Text>
+                </View>
+              ) : null}
+              {withdrawal.driver_vehicle_type ? (
+                <View style={styles.detailRow}>
+                  <Feather name="truck" size={14} color={COLORS.gray} />
+                  <Text style={styles.detailText}>{withdrawal.driver_vehicle_type}</Text>
+                </View>
+              ) : null}
+              <View style={styles.detailRow}>
+                <Feather name="calendar" size={14} color={COLORS.gray} />
+                <Text style={styles.detailText}>
+                  {withdrawal.created_at ? new Date(withdrawal.created_at).toLocaleDateString('en-ZA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'N/A'}
+                </Text>
+              </View>
+            </View>
+
             {withdrawal.bank_details && (
               <View style={styles.bankDetails}>
-                <Text style={styles.bankTitle}>Banking Details</Text>
+                <Text style={styles.detailsSectionTitle}>Banking Details</Text>
                 <View style={styles.bankRow}>
                   <Text style={styles.bankLabel}>Bank:</Text>
                   <Text style={styles.bankValue}>{withdrawal.bank_details.bank_name}</Text>
                 </View>
                 <View style={styles.bankRow}>
-                  <Text style={styles.bankLabel}>Account:</Text>
-                  <Text style={styles.bankValue}>****{withdrawal.bank_details.account_number?.slice(-4)}</Text>
+                  <Text style={styles.bankLabel}>Account No:</Text>
+                  <Text style={styles.bankValue}>{withdrawal.bank_details.account_number}</Text>
                 </View>
                 <View style={styles.bankRow}>
-                  <Text style={styles.bankLabel}>Holder:</Text>
+                  <Text style={styles.bankLabel}>Account Holder:</Text>
                   <Text style={styles.bankValue}>{withdrawal.bank_details.account_holder}</Text>
                 </View>
+                {withdrawal.bank_details.branch_code ? (
+                  <View style={styles.bankRow}>
+                    <Text style={styles.bankLabel}>Branch Code:</Text>
+                    <Text style={styles.bankValue}>{withdrawal.bank_details.branch_code}</Text>
+                  </View>
+                ) : null}
+                {withdrawal.bank_details.account_type ? (
+                  <View style={styles.bankRow}>
+                    <Text style={styles.bankLabel}>Account Type:</Text>
+                    <Text style={styles.bankValue}>{withdrawal.bank_details.account_type}</Text>
+                  </View>
+                ) : null}
               </View>
             )}
 
@@ -172,11 +213,27 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radius,
     marginBottom: 12,
   },
-  bankTitle: {
+  detailsSectionTitle: {
     fontSize: 14,
-    fontWeight: '500',
+    fontWeight: '600',
     color: COLORS.darkGray,
-    marginBottom: 8,
+    marginBottom: 10,
+  },
+  driverDetails: {
+    backgroundColor: COLORS.background,
+    padding: 12,
+    borderRadius: SIZES.radius,
+    marginBottom: 12,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 6,
+  },
+  detailText: {
+    fontSize: 13,
+    color: COLORS.black,
   },
   bankRow: {
     flexDirection: 'row',

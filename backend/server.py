@@ -690,8 +690,12 @@ async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depen
     withdrawal = {
         "driver_id": current_user["user_id"],
         "driver_name": f"{driver['full_name']} {driver['surname']}",
+        "driver_email": driver.get("email", ""),
+        "driver_phone": driver.get("phone", ""),
+        "driver_vehicle_type": driver.get("vehicle_type", ""),
         "amount": data.amount,
         "currency": driver.get("currency", "USD"),
+        "currency_symbol": driver.get("currency_symbol", "$"),
         "bank_details": driver["bank_details"],
         "status": "pending",
         "created_at": datetime.utcnow()
@@ -2149,9 +2153,27 @@ async def admin_approve_withdrawal(withdrawal_id: str, current_user: dict = Depe
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
+    withdrawal = await db.withdrawals.find_one({"_id": ObjectId(withdrawal_id)})
+    if not withdrawal:
+        raise HTTPException(status_code=404, detail="Withdrawal not found")
+    
     await db.withdrawals.update_one(
         {"_id": ObjectId(withdrawal_id)},
         {"$set": {"status": "approved", "approved_at": datetime.utcnow()}}
+    )
+    
+    # Notify driver
+    currency_symbol = withdrawal.get("currency_symbol", "$")
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "withdrawal_approved",
+        "message": f"Your withdrawal of {currency_symbol}{withdrawal['amount']:.2f} has been approved",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(withdrawal["driver_id"])},
+        {"$push": {"notifications": notification}}
     )
     
     return {"message": "Withdrawal approved"}
