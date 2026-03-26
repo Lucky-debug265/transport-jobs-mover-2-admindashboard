@@ -16,7 +16,6 @@ export default function VerifiedDriversScreen() {
   const [searchQuery, setSearchQuery] = useState('');
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
 
   const loadDrivers = async () => {
     try {
@@ -78,18 +77,9 @@ export default function VerifiedDriversScreen() {
     ]);
   };
 
-  const handleViewDriver = async (driverId: string) => {
-    setDetailLoading(true);
+  const handleViewDriver = (driver: any) => {
+    setSelectedDriver(driver);
     setShowDetailModal(true);
-    try {
-      const response = await adminAPI.getDriverDetails(driverId);
-      setSelectedDriver(response.data);
-    } catch (error) {
-      Alert.alert('Error', 'Failed to load driver details');
-      setShowDetailModal(false);
-    } finally {
-      setDetailLoading(false);
-    }
   };
 
   return (
@@ -159,7 +149,7 @@ export default function VerifiedDriversScreen() {
               </View>
             </View>
             <View style={styles.actionButtons}>
-              <TouchableOpacity style={styles.viewButton} onPress={() => handleViewDriver(driver.id)}>
+              <TouchableOpacity style={styles.viewButton} onPress={() => handleViewDriver(driver)}>
                 <Feather name="eye" size={16} color={COLORS.primary} />
                 <Text style={styles.viewButtonText}>View</Text>
               </TouchableOpacity>
@@ -192,12 +182,7 @@ export default function VerifiedDriversScreen() {
               </TouchableOpacity>
             </View>
 
-            {detailLoading ? (
-              <View style={styles.modalLoading}>
-                <ActivityIndicator size="large" color={COLORS.primary} />
-                <Text style={styles.modalLoadingText}>Loading details...</Text>
-              </View>
-            ) : selectedDriver ? (
+            {selectedDriver ? (
               <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
                 {/* Profile */}
                 <View style={styles.detailSection}>
