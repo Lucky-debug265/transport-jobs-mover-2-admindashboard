@@ -43,6 +43,7 @@ export const userAPI = {
   getWallet: () => api.get('/user/wallet'),
   getNotifications: () => api.get('/user/notifications'),
   markNotificationsRead: (ids: string[]) => api.post('/user/notifications/mark-read', ids),
+  clearNotifications: () => api.delete('/user/notifications/clear'),
 };
 
 // Driver APIs

@@ -76,6 +76,44 @@ export default function DriverDashboard() {
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const sortedNotifications = [...notifications].sort((a, b) => {
+    return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+  });
+
+  const handleMarkAllRead = async () => {
+    try {
+      const unreadIds = notifications.filter(n => !n.read).map(n => n.id);
+      if (unreadIds.length > 0) {
+        await userAPI.markNotificationsRead(unreadIds);
+        setNotifications(notifications.map(n => ({ ...n, read: true })));
+      }
+    } catch (error) {
+      console.error('Error marking notifications read:', error);
+    }
+  };
+
+  const handleClearAll = async () => {
+    Alert.alert(
+      'Clear All Notifications',
+      'Are you sure you want to clear all notifications?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear All',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await userAPI.clearNotifications();
+              setNotifications([]);
+            } catch (error) {
+              Alert.alert('Error', 'Failed to clear notifications');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const handleLogout = async () => {
     await logout();
     router.replace('/');
@@ -300,46 +338,63 @@ export default function DriverDashboard() {
         </View>
       </Modal>
 
-      {/* Notifications Modal */}
-      <Modal visible={showNotifications} animationType="slide" transparent>
-        <View style={styles.notifOverlay}>
-          <View style={[styles.notifContainer, { paddingTop: insets.top + 20 }]}>
-            <View style={styles.notifHeader}>
-              <Text style={styles.notifTitle}>Notifications</Text>
-              <TouchableOpacity onPress={() => setShowNotifications(false)}>
-                <Feather name="x" size={24} color={COLORS.black} />
+      {/* Notifications Full Screen */}
+      <Modal visible={showNotifications} animationType="slide">
+        <View style={[styles.notifFullScreen, { paddingTop: insets.top }]}>
+          <View style={styles.notifHeader}>
+            <TouchableOpacity onPress={() => setShowNotifications(false)} style={styles.notifBackBtn}>
+              <Feather name="arrow-left" size={22} color={COLORS.black} />
+            </TouchableOpacity>
+            <Text style={styles.notifTitle}>Notifications</Text>
+            <View style={{ width: 36 }} />
+          </View>
+
+          {notifications.length > 0 && (
+            <View style={styles.notifActions}>
+              {unreadCount > 0 && (
+                <TouchableOpacity style={styles.markReadBtn} onPress={handleMarkAllRead}>
+                  <Feather name="check-circle" size={16} color={COLORS.primary} />
+                  <Text style={styles.markReadText}>Mark all read</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.clearAllBtn} onPress={handleClearAll}>
+                <Feather name="trash-2" size={16} color={COLORS.danger} />
+                <Text style={styles.clearAllText}>Clear all</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView style={styles.notifList}>
-              {notifications.length === 0 ? (
-                <View style={styles.emptyNotif}>
-                  <Feather name="bell-off" size={48} color={COLORS.lightGray} />
-                  <Text style={styles.emptyNotifText}>No notifications</Text>
-                </View>
-              ) : (
-                notifications.map((notif, index) => (
-                  <View
-                    key={index}
-                    style={[styles.notifItem, !notif.read && styles.notifUnread]}
-                  >
-                    <View style={styles.notifIcon}>
-                      <Feather
-                        name={getNotifIcon(notif.type)}
-                        size={20}
-                        color={COLORS.primary}
-                      />
-                    </View>
-                    <View style={styles.notifContent}>
-                      <Text style={styles.notifMessage}>{notif.message}</Text>
-                      <Text style={styles.notifTime}>
-                        {new Date(notif.created_at).toLocaleDateString()}
-                      </Text>
-                    </View>
+          )}
+
+          <ScrollView style={styles.notifList} contentContainerStyle={notifications.length === 0 ? { flex: 1 } : undefined}>
+            {notifications.length === 0 ? (
+              <View style={styles.emptyNotif}>
+                <Feather name="bell-off" size={56} color={COLORS.lightGray} />
+                <Text style={styles.emptyNotifTitle}>No Notifications</Text>
+                <Text style={styles.emptyNotifText}>You're all caught up!</Text>
+              </View>
+            ) : (
+              sortedNotifications.map((notif, index) => (
+                <View
+                  key={notif.id || index}
+                  style={[styles.notifItem, !notif.read && styles.notifUnread]}
+                >
+                  <View style={[styles.notifIcon, !notif.read && { backgroundColor: COLORS.primary + '15' }]}>
+                    <Feather
+                      name={getNotifIcon(notif.type)}
+                      size={20}
+                      color={!notif.read ? COLORS.primary : COLORS.gray}
+                    />
                   </View>
-                ))
-              )}
-            </ScrollView>
-          </View>
+                  <View style={styles.notifContent}>
+                    <Text style={[styles.notifMessage, !notif.read && styles.notifMessageUnread]}>{notif.message}</Text>
+                    <Text style={styles.notifTime}>
+                      {formatNotifTime(notif.created_at)}
+                    </Text>
+                  </View>
+                  {!notif.read && <View style={styles.unreadDot} />}
+                </View>
+              ))
+            )}
+          </ScrollView>
         </View>
       </Modal>
     </View>
@@ -354,8 +409,26 @@ function getNotifIcon(type: string): string {
     job_completed: 'check',
     late_report: 'alert-triangle',
     account_blocked: 'slash',
+    new_message: 'message-circle',
+    verification_approved: 'shield',
+    verification_declined: 'x-circle',
   };
   return icons[type] || 'bell';
+}
+
+function formatNotifTime(dateStr: string): string {
+  const date = new Date(dateStr);
+  const now = new Date();
+  const diffMs = now.getTime() - date.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  if (diffMins < 1) return 'Just now';
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString();
 }
 
 const styles = StyleSheet.create({
@@ -623,56 +696,99 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     fontWeight: '500',
   },
-  notifOverlay: {
+  notifFullScreen: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'flex-end',
-  },
-  notifContainer: {
     backgroundColor: COLORS.white,
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    maxHeight: '80%',
   },
   notifHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.lightGray,
   },
+  notifBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   notifTitle: {
     fontSize: 18,
-    fontWeight: '600',
+    fontWeight: '700',
     color: COLORS.black,
   },
+  notifActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  markReadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  markReadText: {
+    fontSize: 13,
+    color: COLORS.primary,
+    fontWeight: '600',
+  },
+  clearAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  clearAllText: {
+    fontSize: 13,
+    color: COLORS.danger,
+    fontWeight: '600',
+  },
   notifList: {
+    flex: 1,
     padding: 16,
   },
   emptyNotif: {
+    flex: 1,
     alignItems: 'center',
-    paddingVertical: 40,
+    justifyContent: 'center',
+  },
+  emptyNotifTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: COLORS.darkGray,
+    marginTop: 16,
   },
   emptyNotifText: {
-    marginTop: 12,
+    marginTop: 6,
     fontSize: 14,
     color: COLORS.gray,
   },
   notifItem: {
     flexDirection: 'row',
-    padding: 12,
+    alignItems: 'center',
+    padding: 14,
     marginBottom: 8,
     borderRadius: SIZES.radius,
     backgroundColor: COLORS.background,
   },
   notifUnread: {
-    backgroundColor: COLORS.primaryLight + '20',
+    backgroundColor: COLORS.primary + '08',
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.primary,
   },
   notifIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
     backgroundColor: COLORS.white,
     alignItems: 'center',
     justifyContent: 'center',
@@ -685,9 +801,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.darkGray,
     marginBottom: 4,
+    lineHeight: 20,
+  },
+  notifMessageUnread: {
+    fontWeight: '600',
+    color: COLORS.black,
   },
   notifTime: {
     fontSize: 12,
     color: COLORS.gray,
+  },
+  unreadDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: COLORS.primary,
+    marginLeft: 8,
   },
 });
