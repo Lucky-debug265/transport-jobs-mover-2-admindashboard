@@ -134,7 +134,6 @@ export default function UserDashboard() {
           <Feather name="menu" size={24} color={COLORS.white} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Feather name="truck" size={24} color={COLORS.white} />
           <Text style={styles.headerTitle}>Mover</Text>
         </View>
         <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>

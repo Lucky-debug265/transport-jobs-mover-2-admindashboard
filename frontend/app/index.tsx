@@ -43,7 +43,6 @@ export default function LandingPage() {
       {/* Hero Section */}
       <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
         <View style={styles.logoContainer}>
-          <Feather name="truck" size={40} color={COLORS.white} />
           <Text style={styles.logoText}>Mover</Text>
         </View>
         <Text style={styles.heroTitle}>Move Anything,{"\n"}Anywhere</Text>
@@ -56,13 +55,6 @@ export default function LandingPage() {
             onPress={() => router.push('/(auth)/register')}
             style={styles.getStartedBtn}
             textStyle={{ color: COLORS.primary }}
-          />
-          <Button
-            title="I'm a Driver"
-            variant="outline"
-            onPress={() => router.push('/(auth)/register')}
-            style={styles.driverBtn}
-            textStyle={{ color: COLORS.white }}
           />
         </View>
       </View>
@@ -148,7 +140,6 @@ export default function LandingPage() {
       {/* Footer */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
         <View style={styles.footerLogo}>
-          <Feather name="truck" size={24} color={COLORS.primary} />
           <Text style={styles.footerLogoText}>Mover</Text>
         </View>
         <View style={styles.footerLinks}>
@@ -275,12 +266,14 @@ const styles = StyleSheet.create({
   servicesGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    justifyContent: 'space-between',
+    rowGap: 12,
   },
   serviceItem: {
-    width: (width - 60) / 4,
+    width: '23%',
     alignItems: 'center',
-    padding: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
     backgroundColor: COLORS.white,
     borderRadius: SIZES.radius,
   },

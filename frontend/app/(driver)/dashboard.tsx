@@ -135,7 +135,6 @@ export default function DriverDashboard() {
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
           <View style={styles.headerCenter}>
-            <Feather name="truck" size={24} color={COLORS.white} />
             <Text style={styles.headerTitle}>Mover Driver</Text>
           </View>
         </View>
@@ -174,7 +173,6 @@ export default function DriverDashboard() {
           <Feather name="menu" size={24} color={COLORS.white} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Feather name="truck" size={24} color={COLORS.white} />
           <Text style={styles.headerTitle}>Mover Driver</Text>
         </View>
         <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>
