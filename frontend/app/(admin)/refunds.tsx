@@ -34,13 +34,21 @@ export default function RefundsScreen() {
   };
 
   const handleProcess = async (id: string) => {
-    try {
-      await adminAPI.processRefund(id);
-      Alert.alert('Success', 'Refund processed');
-      loadRefunds();
-    } catch (error) {
-      Alert.alert('Error', 'Failed to process refund');
-    }
+    Alert.alert('Process Refund', 'Mark this refund as processed?', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Confirm',
+        onPress: async () => {
+          try {
+            await adminAPI.processRefund(id);
+            Alert.alert('Success', 'Refund marked as processed');
+            loadRefunds();
+          } catch (error) {
+            Alert.alert('Error', 'Failed to process refund');
+          }
+        },
+      },
+    ]);
   };
 
   return (
@@ -55,11 +63,15 @@ export default function RefundsScreen() {
         <Text style={styles.countText}>{refunds.length} refund requests</Text>
         
         {refunds.map((refund, index) => (
-          <View key={index} style={styles.refundCard}>
+          <View key={refund.id || index} style={styles.refundCard}>
+            {/* Header */}
             <View style={styles.refundHeader}>
               <View style={styles.userInfo}>
                 <Text style={styles.userName}>{refund.user_name}</Text>
                 <Text style={styles.userEmail}>{refund.user_email}</Text>
+                {refund.user_phone ? (
+                  <Text style={styles.userPhone}>{refund.user_phone}</Text>
+                ) : null}
               </View>
               <View style={[
                 styles.statusBadge,
@@ -71,20 +83,63 @@ export default function RefundsScreen() {
               </View>
             </View>
 
+            {/* Amount & Type */}
             <View style={styles.refundDetails}>
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Job ID:</Text>
-                <Text style={styles.detailValue}>#{refund.job_id?.slice(0, 8)}</Text>
+                <Text style={styles.detailLabel}>Type:</Text>
+                <Text style={styles.detailValue}>
+                  {refund.type === 'wallet_refund' ? 'Wallet Refund' : 'Job Refund'}
+                </Text>
               </View>
+              {refund.job_id && (
+                <View style={styles.detailRow}>
+                  <Text style={styles.detailLabel}>Job ID:</Text>
+                  <Text style={styles.detailValue}>#{refund.job_id?.slice(0, 8)}</Text>
+                </View>
+              )}
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Amount:</Text>
-                <Text style={styles.amountValue}>{refund.currency} {refund.amount?.toFixed(2)}</Text>
+                <Text style={styles.amountValue}>
+                  {refund.currency_symbol || refund.currency || '$'}{refund.amount?.toFixed(2)}
+                </Text>
               </View>
-              <View style={styles.reasonContainer}>
-                <Text style={styles.detailLabel}>Reason:</Text>
-                <Text style={styles.reasonText}>{refund.reason}</Text>
-              </View>
+              {refund.reason && (
+                <View style={styles.reasonContainer}>
+                  <Text style={styles.detailLabel}>Reason:</Text>
+                  <Text style={styles.reasonText}>{refund.reason}</Text>
+                </View>
+              )}
             </View>
+
+            {/* Banking Details */}
+            {refund.bank_details && (
+              <View style={styles.bankSection}>
+                <View style={styles.bankHeader}>
+                  <Feather name="credit-card" size={16} color={COLORS.primary} />
+                  <Text style={styles.bankTitle}>Banking Details</Text>
+                </View>
+                <View style={styles.bankDetails}>
+                  <View style={styles.bankRow}>
+                    <Text style={styles.bankLabel}>Bank:</Text>
+                    <Text style={styles.bankValue}>{refund.bank_details.bank_name}</Text>
+                  </View>
+                  <View style={styles.bankRow}>
+                    <Text style={styles.bankLabel}>Account Holder:</Text>
+                    <Text style={styles.bankValue}>{refund.bank_details.account_holder}</Text>
+                  </View>
+                  <View style={styles.bankRow}>
+                    <Text style={styles.bankLabel}>Account No:</Text>
+                    <Text style={styles.bankValue}>{refund.bank_details.account_number}</Text>
+                  </View>
+                  {refund.bank_details.branch_code ? (
+                    <View style={styles.bankRow}>
+                      <Text style={styles.bankLabel}>Branch:</Text>
+                      <Text style={styles.bankValue}>{refund.bank_details.branch_code}</Text>
+                    </View>
+                  ) : null}
+                </View>
+              </View>
+            )}
 
             {refund.status === 'pending' && (
               <TouchableOpacity
@@ -92,7 +147,7 @@ export default function RefundsScreen() {
                 onPress={() => handleProcess(refund.id)}
               >
                 <Feather name="check" size={18} color={COLORS.white} />
-                <Text style={styles.processButtonText}>Process Refund</Text>
+                <Text style={styles.processButtonText}>Mark as Processed</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -150,6 +205,11 @@ const styles = StyleSheet.create({
     color: COLORS.gray,
     marginTop: 2,
   },
+  userPhone: {
+    fontSize: 13,
+    color: COLORS.info,
+    marginTop: 2,
+  },
   statusBadge: {
     paddingHorizontal: 12,
     paddingVertical: 4,
@@ -181,7 +241,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   amountValue: {
-    fontSize: 16,
+    fontSize: 18,
     color: COLORS.primary,
     fontWeight: 'bold',
   },
@@ -196,6 +256,40 @@ const styles = StyleSheet.create({
     color: COLORS.darkGray,
     marginTop: 4,
     lineHeight: 20,
+  },
+  bankSection: {
+    backgroundColor: COLORS.primary + '08',
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.primary + '20',
+  },
+  bankHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  bankTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  bankDetails: {},
+  bankRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  bankLabel: {
+    fontSize: 13,
+    color: COLORS.gray,
+  },
+  bankValue: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.black,
   },
   processButton: {
     flexDirection: 'row',

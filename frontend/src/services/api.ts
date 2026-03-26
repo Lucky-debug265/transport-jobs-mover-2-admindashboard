@@ -95,6 +95,7 @@ export const chatAPI = {
 // Refund APIs
 export const refundAPI = {
   request: (jobId: string, reason: string) => api.post('/refunds/request', { job_id: jobId, reason }),
+  walletRequest: (data: any) => api.post('/refunds/wallet-request', data),
   getAll: () => api.get('/refunds'),
 };
 

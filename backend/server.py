@@ -250,6 +250,12 @@ class RefundRequest(BaseModel):
     job_id: str
     reason: str
 
+class WalletRefundRequest(BaseModel):
+    bank_name: str
+    account_holder: str
+    account_number: str
+    branch_code: Optional[str] = None
+
 class BankDetails(BaseModel):
     bank_name: str
     account_number: str
@@ -1710,6 +1716,56 @@ async def request_refund(data: RefundRequest, current_user: dict = Depends(get_c
     await db.refunds.insert_one(refund_doc)
     
     return {"message": "Refund request submitted"}
+
+
+@api_router.post("/refunds/wallet-request")
+async def wallet_refund_request(data: WalletRefundRequest, current_user: dict = Depends(get_current_user)):
+    """Request a refund of wallet credits with banking details."""
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    
+    credits = user.get("credits", 0)
+    if credits <= 0:
+        raise HTTPException(status_code=400, detail="No credits available for refund")
+    
+    currency_symbol = user.get("currency_symbol", "$")
+    currency = user.get("currency", "USD")
+    
+    refund_doc = {
+        "user_id": current_user["user_id"],
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "user_email": user["email"],
+        "user_phone": user.get("phone", ""),
+        "amount": credits,
+        "currency": currency,
+        "currency_symbol": currency_symbol,
+        "reason": "Wallet credit refund request",
+        "type": "wallet_refund",
+        "bank_details": {
+            "bank_name": data.bank_name,
+            "account_holder": data.account_holder,
+            "account_number": data.account_number,
+            "branch_code": data.branch_code or ""
+        },
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    }
+    
+    await db.refunds.insert_one(refund_doc)
+    
+    # Zero out user credits
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {"credits": 0}}
+    )
+    
+    return {
+        "message": "Refund request successful. You will receive your refund within 3 to 5 days.",
+        "amount": credits,
+        "currency_symbol": currency_symbol
+    }
+
 
 @api_router.get("/refunds")
 async def get_user_refunds(current_user: dict = Depends(get_current_user)):
