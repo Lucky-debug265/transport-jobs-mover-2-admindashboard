@@ -528,7 +528,8 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
                 "roadworthy": data.roadworthy_doc,
                 "police_clearance": data.police_clearance_doc,
                 "id_doc": data.id_doc,
-                "profile_photo": data.profile_photo
+                "profile_photo": data.profile_photo,
+                "vehicle_photo": data.vehicle_photo
             },
             "profile_photo": data.profile_photo,
             "verification_status": "pending",
@@ -1768,21 +1769,16 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
     for driver in drivers:
         v_type = driver.get("vehicle_type")
         if v_type == "bus":
-            bus_type = driver.get("bus_seats", "").replace("-", "_").replace(" ", "_").lower()
-            if "6" in bus_type or "30" in bus_type:
+            bus_seat_type = driver.get("bus_seats", "")
+            if bus_seat_type in fleet_overview["bus"]:
+                fleet_overview["bus"][bus_seat_type] += 1
+            else:
+                # Fallback: count as mini_bus if bus_seats not recognized
                 fleet_overview["bus"]["mini_bus"] += 1
-            elif "22" in bus_type or "42" in bus_type:
-                fleet_overview["bus"]["midi_bus"] += 1
-            elif "45" in bus_type or "56" in bus_type:
-                fleet_overview["bus"]["coach"] += 1
-            elif "60" in bus_type or "80" in bus_type:
-                fleet_overview["bus"]["double_decker"] += 1
-            elif "70" in bus_type or "77" in bus_type:
-                fleet_overview["bus"]["high_capacity"] += 1
         elif v_type == "bakkie":
             bakkie_size = driver.get("bakkie_size", "small_bakkie")
-            if bakkie_size == "big_bakkie":
-                fleet_overview["bakkie"]["big_bakkie"] += 1
+            if bakkie_size in fleet_overview["bakkie"]:
+                fleet_overview["bakkie"][bakkie_size] += 1
             else:
                 fleet_overview["bakkie"]["small_bakkie"] += 1
         elif v_type in fleet_overview:

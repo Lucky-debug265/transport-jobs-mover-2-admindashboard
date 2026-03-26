@@ -140,7 +140,11 @@ export default function VerifiedDriversScreen() {
                 <Text style={styles.driverName}>{driver.full_name} {driver.surname}</Text>
                 <Text style={styles.driverEmail}>{driver.email}</Text>
                 <View style={styles.driverMeta}>
-                  <Text style={styles.vehicleType}>{driver.vehicle_type}</Text>
+                  <Text style={styles.vehicleType}>
+                    {driver.vehicle_type}
+                    {driver.bus_seats ? ` — ${driver.bus_seats.replace(/_/g, ' ')}` : ''}
+                    {driver.bakkie_size ? ` — ${driver.bakkie_size.replace(/_/g, ' ')}` : ''}
+                  </Text>
                   <View style={styles.ratingBadge}>
                     <Feather name="star" size={12} color={COLORS.warning} />
                     <Text style={styles.ratingText}>{driver.rating?.toFixed(1) || '0.0'}</Text>

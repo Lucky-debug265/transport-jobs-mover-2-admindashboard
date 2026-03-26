@@ -125,7 +125,11 @@ export default function PendingDriversScreen() {
                 <Text style={styles.driverName}>{driver.full_name} {driver.surname}</Text>
                 <Text style={styles.driverEmail}>{driver.email}</Text>
                 <Text style={styles.driverLocation}>{driver.province}, {driver.country}</Text>
-                <Text style={styles.vehicleType}>{driver.vehicle_type}</Text>
+                <Text style={styles.vehicleType}>
+                  {driver.vehicle_type}
+                  {driver.bus_seats ? ` — ${driver.bus_seats.replace(/_/g, ' ')}` : ''}
+                  {driver.bakkie_size ? ` — ${driver.bakkie_size.replace(/_/g, ' ')}` : ''}
+                </Text>
               </View>
             </View>
 
