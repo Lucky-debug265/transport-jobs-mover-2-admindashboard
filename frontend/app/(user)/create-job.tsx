@@ -8,12 +8,14 @@ import {
   Alert,
   Image,
   Platform,
+  Modal,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
+import { Calendar } from 'react-native-calendars';
 import { COLORS, SIZES, ITEM_TYPES, VEHICLE_TYPES, BUS_SEAT_OPTIONS, BAKKIE_SIZE_OPTIONS } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Input } from '../../src/components/Input';
@@ -46,6 +48,11 @@ export default function CreateJobScreen() {
   const [photos, setPhotos] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
+  const [showCalendar, setShowCalendar] = useState(false);
+
+  // Get today's date in YYYY-MM-DD format for minDate
+  const today = new Date();
+  const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
 
   const getCurrentLocation = async (type: 'pickup' | 'dropoff') => {
     setGettingLocation(true);
@@ -201,13 +208,20 @@ export default function CreateJobScreen() {
         {/* Date and Time */}
         <View style={styles.row}>
           <View style={styles.halfInput}>
-            <Input
-              label="Date *"
-              placeholder="YYYY-MM-DD"
-              value={formData.pickup_date}
-              onChangeText={(text) => setFormData({ ...formData, pickup_date: text })}
-              leftIcon="calendar"
-            />
+            <Text style={styles.fieldLabel}>Date *</Text>
+            <TouchableOpacity
+              style={styles.datePickerButton}
+              onPress={() => setShowCalendar(true)}
+              activeOpacity={0.7}
+            >
+              <Feather name="calendar" size={20} color={COLORS.primary} />
+              <Text style={[
+                styles.datePickerText,
+                !formData.pickup_date && styles.datePickerPlaceholder
+              ]}>
+                {formData.pickup_date || 'Select date'}
+              </Text>
+            </TouchableOpacity>
           </View>
           <View style={styles.halfInput}>
             <Input
@@ -219,6 +233,64 @@ export default function CreateJobScreen() {
             />
           </View>
         </View>
+
+        {/* Calendar Modal */}
+        <Modal
+          visible={showCalendar}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowCalendar(false)}
+        >
+          <TouchableOpacity
+            style={styles.calendarOverlay}
+            activeOpacity={1}
+            onPress={() => setShowCalendar(false)}
+          >
+            <View style={styles.calendarContainer}>
+              <View style={styles.calendarHeader}>
+                <Text style={styles.calendarTitle}>Select Pickup Date</Text>
+                <TouchableOpacity onPress={() => setShowCalendar(false)}>
+                  <Feather name="x" size={24} color={COLORS.darkGray} />
+                </TouchableOpacity>
+              </View>
+              <Calendar
+                minDate={todayStr}
+                markedDates={
+                  formData.pickup_date
+                    ? {
+                        [formData.pickup_date]: {
+                          selected: true,
+                          selectedColor: COLORS.primary,
+                          selectedTextColor: '#FFFFFF',
+                        },
+                      }
+                    : {}
+                }
+                onDayPress={(day: any) => {
+                  setFormData({ ...formData, pickup_date: day.dateString });
+                  setShowCalendar(false);
+                }}
+                theme={{
+                  backgroundColor: '#FFFFFF',
+                  calendarBackground: '#FFFFFF',
+                  todayTextColor: COLORS.primary,
+                  selectedDayBackgroundColor: COLORS.primary,
+                  selectedDayTextColor: '#FFFFFF',
+                  arrowColor: COLORS.primary,
+                  monthTextColor: COLORS.black,
+                  textDayFontSize: 15,
+                  textMonthFontSize: 16,
+                  textDayHeaderFontSize: 13,
+                  textDayFontWeight: '400',
+                  textMonthFontWeight: '600',
+                  textSectionTitleColor: COLORS.gray,
+                  dayTextColor: COLORS.black,
+                  textDisabledColor: '#D9D9D9',
+                }}
+              />
+            </View>
+          </TouchableOpacity>
+        </Modal>
 
         {/* Vehicle Type */}
         <Dropdown
@@ -354,6 +426,64 @@ const styles = StyleSheet.create({
   },
   halfInput: {
     flex: 1,
+  },
+  fieldLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: COLORS.darkGray,
+    marginBottom: 8,
+  },
+  datePickerButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
+    borderRadius: SIZES.radius,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 16,
+    gap: 12,
+  },
+  datePickerText: {
+    fontSize: 16,
+    color: COLORS.black,
+  },
+  datePickerPlaceholder: {
+    color: COLORS.gray,
+  },
+  calendarOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  calendarContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    width: '100%',
+    maxWidth: 380,
+    overflow: 'hidden',
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+  },
+  calendarHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  calendarTitle: {
+    fontSize: 17,
+    fontWeight: '600',
+    color: COLORS.black,
   },
   fragileToggle: {
     flexDirection: 'row',
