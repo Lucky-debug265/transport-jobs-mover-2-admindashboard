@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   RefreshControl,
   Modal,
+  Alert,
   Dimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';

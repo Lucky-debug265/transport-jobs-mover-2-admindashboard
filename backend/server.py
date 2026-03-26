@@ -508,7 +508,7 @@ async def mark_notifications_read(notification_ids: List[str] = [], current_user
     )
     return {"message": "Notifications marked as read"}
 
-@api_router.delete("/user/notifications/clear")
+@api_router.post("/user/notifications/clear")
 async def clear_all_notifications(current_user: dict = Depends(get_current_user)):
     user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
