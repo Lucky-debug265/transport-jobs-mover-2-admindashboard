@@ -2198,7 +2198,7 @@ async def admin_get_accepted_quotes(current_user: dict = Depends(get_current_use
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    quotes = await db.quotes.find({"status": {"$in": ["accepted", "paid", "completed"]}}).to_list(1000)
+    quotes = await db.quotes.find({"status": {"$in": ["accepted", "paid", "completed"]}}).sort("created_at", -1).to_list(1000)
     
     result = []
     for quote in quotes:
