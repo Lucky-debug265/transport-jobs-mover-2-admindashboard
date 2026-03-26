@@ -7,6 +7,8 @@ import {
   TouchableOpacity,
   Image,
   Alert,
+  KeyboardAvoidingView,
+  Platform,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -100,10 +102,15 @@ export default function DriverProfileScreen() {
     <View style={styles.container}>
       <Header title="My Profile" showBack />
       
-      <ScrollView
-        style={styles.content}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
+      <KeyboardAvoidingView 
+        style={{ flex: 1 }} 
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
+        <ScrollView
+          style={styles.content}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
+          keyboardShouldPersistTaps="handled"
+        >
         {/* Profile Photo */}
         <View style={styles.photoSection}>
           <TouchableOpacity onPress={handleUpdatePhoto}>
@@ -260,6 +267,7 @@ export default function DriverProfileScreen() {
           icon={<Feather name="log-out" size={20} color={COLORS.white} />}
         />
       </ScrollView>
+      </KeyboardAvoidingView>
     </View>
   );
 }
