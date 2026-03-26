@@ -115,6 +115,7 @@ export const adminAPI = {
   getUsers: (params?: any) => api.get('/admin/users', { params }),
   getVerifiedDrivers: (params?: any) => api.get('/admin/drivers/verified', { params }),
   getPendingDrivers: () => api.get('/admin/drivers/pending'),
+  getDriverDetails: (id: string) => api.get(`/admin/drivers/${id}/details`),
   getBlockedDrivers: () => api.get('/admin/drivers/blocked'),
   approveDriver: (id: string) => api.post(`/admin/drivers/${id}/approve`),
   declineDriver: (id: string) => api.post(`/admin/drivers/${id}/decline`),

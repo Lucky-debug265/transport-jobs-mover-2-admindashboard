@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput, Modal, Image, Linking, ActivityIndicator } from 'react-native';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constants/theme';
@@ -14,6 +14,9 @@ export default function VerifiedDriversScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [vehicleFilter, setVehicleFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [showDetailModal, setShowDetailModal] = useState(false);
+  const [selectedDriver, setSelectedDriver] = useState<any>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const loadDrivers = async () => {
     try {
@@ -73,6 +76,20 @@ export default function VerifiedDriversScreen() {
         },
       },
     ]);
+  };
+
+  const handleViewDriver = async (driverId: string) => {
+    setDetailLoading(true);
+    setShowDetailModal(true);
+    try {
+      const response = await adminAPI.getDriverDetails(driverId);
+      setSelectedDriver(response.data);
+    } catch (error) {
+      Alert.alert('Error', 'Failed to load driver details');
+      setShowDetailModal(false);
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   return (
@@ -142,7 +159,7 @@ export default function VerifiedDriversScreen() {
               </View>
             </View>
             <View style={styles.actionButtons}>
-              <TouchableOpacity style={styles.viewButton}>
+              <TouchableOpacity style={styles.viewButton} onPress={() => handleViewDriver(driver.id)}>
                 <Feather name="eye" size={16} color={COLORS.primary} />
                 <Text style={styles.viewButtonText}>View</Text>
               </TouchableOpacity>
@@ -158,6 +175,176 @@ export default function VerifiedDriversScreen() {
           </View>
         ))}
       </ScrollView>
+
+      {/* Driver Detail Modal */}
+      <Modal
+        visible={showDetailModal}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowDetailModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.detailModal}>
+            <View style={styles.modalHeaderBar}>
+              <Text style={styles.modalTitle}>Driver Details</Text>
+              <TouchableOpacity onPress={() => setShowDetailModal(false)} style={styles.modalCloseBtn}>
+                <Feather name="x" size={22} color={COLORS.darkGray} />
+              </TouchableOpacity>
+            </View>
+
+            {detailLoading ? (
+              <View style={styles.modalLoading}>
+                <ActivityIndicator size="large" color={COLORS.primary} />
+                <Text style={styles.modalLoadingText}>Loading details...</Text>
+              </View>
+            ) : selectedDriver ? (
+              <ScrollView style={styles.modalScroll} showsVerticalScrollIndicator={false}>
+                {/* Profile */}
+                <View style={styles.detailSection}>
+                  <View style={styles.detailProfileRow}>
+                    {selectedDriver.verification_docs?.profile_photo ? (
+                      <Image source={{ uri: selectedDriver.verification_docs.profile_photo }} style={styles.detailPhoto} />
+                    ) : (
+                      <View style={styles.detailPhotoPlaceholder}>
+                        <Feather name="user" size={32} color={COLORS.gray} />
+                      </View>
+                    )}
+                    <View style={styles.detailProfileInfo}>
+                      <Text style={styles.detailName}>{selectedDriver.full_name} {selectedDriver.surname}</Text>
+                      <Text style={styles.detailEmail}>{selectedDriver.email}</Text>
+                    </View>
+                  </View>
+                </View>
+
+                {/* Personal Details */}
+                <View style={styles.detailSection}>
+                  <Text style={styles.detailSectionTitle}>Personal Details</Text>
+                  <View style={styles.detailRow}>
+                    <Feather name="phone" size={16} color={COLORS.primary} />
+                    <Text style={styles.detailLabel}>Phone:</Text>
+                    <Text style={styles.detailValue}>{selectedDriver.phone || 'N/A'}</Text>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <Feather name="map-pin" size={16} color={COLORS.primary} />
+                    <Text style={styles.detailLabel}>Location:</Text>
+                    <Text style={styles.detailValue}>{selectedDriver.province}, {selectedDriver.country}</Text>
+                  </View>
+                  {selectedDriver.phone && (
+                    <TouchableOpacity style={styles.callDriverBtn} onPress={() => Linking.openURL(`tel:${selectedDriver.phone}`)}>
+                      <Feather name="phone-call" size={16} color={COLORS.white} />
+                      <Text style={styles.callDriverText}>Call Driver</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+
+                {/* Vehicle Details */}
+                <View style={styles.detailSection}>
+                  <Text style={styles.detailSectionTitle}>Vehicle Details</Text>
+                  <View style={styles.detailRow}>
+                    <MaterialCommunityIcons name={getVehicleIcon(selectedDriver.vehicle_type) as any} size={18} color={COLORS.primary} />
+                    <Text style={styles.detailLabel}>Type:</Text>
+                    <Text style={[styles.detailValue, { textTransform: 'capitalize' }]}>{selectedDriver.vehicle_type}</Text>
+                  </View>
+                  {selectedDriver.bus_seats && (
+                    <View style={styles.detailRow}>
+                      <Feather name="users" size={16} color={COLORS.primary} />
+                      <Text style={styles.detailLabel}>Bus Type:</Text>
+                      <Text style={styles.detailValue}>{selectedDriver.bus_seats}</Text>
+                    </View>
+                  )}
+                  {selectedDriver.bakkie_size && (
+                    <View style={styles.detailRow}>
+                      <Feather name="package" size={16} color={COLORS.primary} />
+                      <Text style={styles.detailLabel}>Bakkie Size:</Text>
+                      <Text style={[styles.detailValue, { textTransform: 'capitalize' }]}>{selectedDriver.bakkie_size?.replace('_', ' ')}</Text>
+                    </View>
+                  )}
+                  {selectedDriver.license_plate && (
+                    <View style={styles.detailRow}>
+                      <Feather name="tag" size={16} color={COLORS.primary} />
+                      <Text style={styles.detailLabel}>License Plate:</Text>
+                      <Text style={styles.detailValue}>{selectedDriver.license_plate}</Text>
+                    </View>
+                  )}
+                  <View style={styles.detailRow}>
+                    <Feather name="star" size={16} color={COLORS.warning} />
+                    <Text style={styles.detailLabel}>Rating:</Text>
+                    <Text style={styles.detailValue}>{selectedDriver.rating?.toFixed(1) || '0.0'}</Text>
+                  </View>
+                  {selectedDriver.verification_docs?.vehicle_photo && (
+                    <View style={{ marginTop: 8 }}>
+                      <Text style={styles.detailLabel}>Vehicle Photo</Text>
+                      <Image source={{ uri: selectedDriver.verification_docs.vehicle_photo }} style={styles.detailDocImage} />
+                    </View>
+                  )}
+                </View>
+
+                {/* Documents */}
+                <View style={styles.detailSection}>
+                  <Text style={styles.detailSectionTitle}>Verification Documents</Text>
+                  {selectedDriver.verification_docs?.license && (
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={styles.detailDocLabel}>Driver's License</Text>
+                      <Image source={{ uri: selectedDriver.verification_docs.license }} style={styles.detailDocImage} />
+                    </View>
+                  )}
+                  {selectedDriver.verification_docs?.roadworthy && (
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={styles.detailDocLabel}>Roadworthy Certificate</Text>
+                      <Image source={{ uri: selectedDriver.verification_docs.roadworthy }} style={styles.detailDocImage} />
+                    </View>
+                  )}
+                  {selectedDriver.verification_docs?.police_clearance && (
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={styles.detailDocLabel}>Police Clearance</Text>
+                      <Image source={{ uri: selectedDriver.verification_docs.police_clearance }} style={styles.detailDocImage} />
+                    </View>
+                  )}
+                  {selectedDriver.verification_docs?.id_doc && (
+                    <View style={{ marginBottom: 12 }}>
+                      <Text style={styles.detailDocLabel}>ID / Passport</Text>
+                      <Image source={{ uri: selectedDriver.verification_docs.id_doc }} style={styles.detailDocImage} />
+                    </View>
+                  )}
+                </View>
+
+                {/* Banking Details */}
+                <View style={[styles.detailSection, { marginBottom: 32 }]}>
+                  <Text style={styles.detailSectionTitle}>Banking Details</Text>
+                  {selectedDriver.bank_details ? (
+                    <>
+                      <View style={styles.detailRow}>
+                        <Feather name="briefcase" size={16} color={COLORS.primary} />
+                        <Text style={styles.detailLabel}>Bank:</Text>
+                        <Text style={styles.detailValue}>{selectedDriver.bank_details.bank_name}</Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Feather name="user" size={16} color={COLORS.primary} />
+                        <Text style={styles.detailLabel}>Account Holder:</Text>
+                        <Text style={styles.detailValue}>{selectedDriver.bank_details.account_holder}</Text>
+                      </View>
+                      <View style={styles.detailRow}>
+                        <Feather name="hash" size={16} color={COLORS.primary} />
+                        <Text style={styles.detailLabel}>Account No:</Text>
+                        <Text style={styles.detailValue}>{selectedDriver.bank_details.account_number}</Text>
+                      </View>
+                      {selectedDriver.bank_details.branch_code && (
+                        <View style={styles.detailRow}>
+                          <Feather name="git-branch" size={16} color={COLORS.primary} />
+                          <Text style={styles.detailLabel}>Branch:</Text>
+                          <Text style={styles.detailValue}>{selectedDriver.bank_details.branch_code}</Text>
+                        </View>
+                      )}
+                    </>
+                  ) : (
+                    <Text style={styles.noBankText}>No banking details added yet</Text>
+                  )}
+                </View>
+              </ScrollView>
+            ) : null}
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -332,5 +519,141 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.danger,
     fontWeight: '500',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  detailModal: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '90%',
+  },
+  modalHeaderBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: COLORS.black,
+  },
+  modalCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalLoading: {
+    padding: 60,
+    alignItems: 'center',
+  },
+  modalLoadingText: {
+    marginTop: 12,
+    color: COLORS.gray,
+    fontSize: 14,
+  },
+  modalScroll: {
+    paddingHorizontal: 20,
+  },
+  detailSection: {
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  detailProfileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  detailPhoto: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+  },
+  detailPhotoPlaceholder: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.lightGray,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  detailProfileInfo: {
+    flex: 1,
+    marginLeft: 14,
+  },
+  detailName: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+  },
+  detailEmail: {
+    fontSize: 14,
+    color: COLORS.gray,
+    marginTop: 2,
+  },
+  detailSectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 12,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+  },
+  detailLabel: {
+    fontSize: 13,
+    color: COLORS.gray,
+    fontWeight: '500',
+  },
+  detailValue: {
+    fontSize: 14,
+    color: COLORS.black,
+    fontWeight: '600',
+    flex: 1,
+  },
+  callDriverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginTop: 10,
+  },
+  callDriverText: {
+    color: COLORS.white,
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  detailDocLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: COLORS.darkGray,
+    marginBottom: 6,
+  },
+  detailDocImage: {
+    width: '100%',
+    height: 180,
+    borderRadius: 10,
+    resizeMode: 'cover',
+    backgroundColor: COLORS.lightGray,
+  },
+  noBankText: {
+    fontSize: 14,
+    color: COLORS.gray,
+    fontStyle: 'italic',
   },
 });

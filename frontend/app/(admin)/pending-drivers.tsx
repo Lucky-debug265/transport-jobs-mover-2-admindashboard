@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, Image, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, Image, Linking, ActivityIndicator } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as WebBrowser from 'expo-web-browser';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
@@ -13,6 +15,7 @@ export default function PendingDriversScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
+  const [downloading, setDownloading] = useState(false);
 
   const loadDrivers = async () => {
     try {
@@ -63,6 +66,20 @@ export default function PendingDriversScreen() {
     ]);
   };
 
+  const handleDownloadAll = async () => {
+    setDownloading(true);
+    try {
+      const token = await AsyncStorage.getItem('token');
+      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      const url = `${backendUrl}/api/admin/drivers/pending/download-all`;
+      await WebBrowser.openBrowserAsync(url + `?token=${token}`);
+    } catch (error) {
+      Alert.alert('Error', 'Failed to download documents');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   return (
     <View style={styles.container}>
       <Header title="Pending Drivers" showBack />
@@ -72,7 +89,19 @@ export default function PendingDriversScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
       >
-        <Text style={styles.countText}>{drivers.length} pending verifications</Text>
+        <View style={styles.topBar}>
+          <Text style={styles.countText}>{drivers.length} pending verifications</Text>
+          {drivers.length > 0 && (
+            <TouchableOpacity style={styles.downloadAllBtn} onPress={handleDownloadAll} disabled={downloading}>
+              {downloading ? (
+                <ActivityIndicator size="small" color={COLORS.white} />
+              ) : (
+                <Feather name="download-cloud" size={18} color={COLORS.white} />
+              )}
+              <Text style={styles.downloadAllText}>{downloading ? 'Preparing...' : 'Download All'}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
         
         {drivers.map((driver, index) => (
           <View key={index} style={styles.driverCard}>
@@ -171,7 +200,26 @@ const styles = StyleSheet.create({
   countText: {
     fontSize: 14,
     color: COLORS.gray,
+  },
+  topBar: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 16,
+  },
+  downloadAllBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  downloadAllText: {
+    fontSize: 13,
+    color: COLORS.white,
+    fontWeight: '600',
   },
   driverCard: {
     backgroundColor: COLORS.white,

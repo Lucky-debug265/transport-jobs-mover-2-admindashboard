@@ -1,11 +1,13 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import io
+import zipfile
 from pathlib import Path
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Dict, Any
@@ -1861,6 +1863,87 @@ async def admin_get_pending_drivers(current_user: dict = Depends(get_current_use
     }).to_list(1000)
     
     return [serialize_doc(d) for d in drivers]
+
+
+@api_router.get("/admin/drivers/pending/download-all")
+async def admin_download_all_pending_docs(token: Optional[str] = None):
+    """Download all pending driver verification documents as a ZIP file."""
+    if not token:
+        raise HTTPException(status_code=401, detail="Token required")
+    
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        user_id = payload.get("user_id")
+        user_type = payload.get("user_type")
+        if user_type != "admin":
+            raise HTTPException(status_code=403, detail="Admin access required")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    
+    drivers = await db.users.find({
+        "user_type": "driver",
+        "verification_status": "pending"
+    }).to_list(1000)
+    
+    if not drivers:
+        raise HTTPException(status_code=404, detail="No pending drivers found")
+    
+    zip_buffer = io.BytesIO()
+    
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for driver in drivers:
+            driver_name = f"{driver.get('full_name', 'Unknown')}_{driver.get('surname', '')}"
+            driver_name = driver_name.replace(" ", "_").replace("/", "_")
+            docs = driver.get("verification_docs", {})
+            
+            doc_map = {
+                "license": "License",
+                "roadworthy": "Roadworthy",
+                "police_clearance": "Police_Clearance",
+                "id_doc": "ID_Document",
+                "profile_photo": "Profile_Photo",
+                "vehicle_photo": "Vehicle_Photo"
+            }
+            
+            for key, label in doc_map.items():
+                doc_data = docs.get(key, "")
+                if doc_data and isinstance(doc_data, str) and doc_data.startswith("data:"):
+                    try:
+                        header, b64_data = doc_data.split(",", 1)
+                        ext = "jpg"
+                        if "png" in header:
+                            ext = "png"
+                        elif "pdf" in header:
+                            ext = "pdf"
+                        file_bytes = base64.b64decode(b64_data)
+                        file_path = f"{driver_name}/{label}.{ext}"
+                        zf.writestr(file_path, file_bytes)
+                    except Exception:
+                        pass
+    
+    zip_buffer.seek(0)
+    
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=pending_drivers_documents.zip"}
+    )
+
+
+@api_router.get("/admin/drivers/{driver_id}/details")
+async def admin_get_driver_details(driver_id: str, current_user: dict = Depends(get_current_user)):
+    """Get full driver details including docs and banking info."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    
+    return serialize_doc(driver)
+
 
 @api_router.post("/admin/drivers/{driver_id}/approve")
 async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
