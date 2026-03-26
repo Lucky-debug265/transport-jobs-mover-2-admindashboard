@@ -8,7 +8,7 @@ import requests
 import json
 
 # Backend URL from environment  
-BACKEND_URL = "https://mover-rides.preview.emergentagent.com/api"
+BACKEND_URL = "https://fleet-admin-38.preview.emergentagent.com/api"
 
 class MoverPaymentTester:
     def __init__(self):

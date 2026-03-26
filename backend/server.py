@@ -605,11 +605,12 @@ async def get_available_jobs(current_user: dict = Depends(get_current_user)):
     if not driver.get("is_verified"):
         raise HTTPException(status_code=403, detail="Only verified drivers can view jobs")
     
-    # Get jobs that don't have an accepted quote, matching driver's location and vehicle type
+    # Get jobs that match driver's location and vehicle type
     jobs = await db.jobs.find({
         "status": {"$in": ["pending", "has_quote"]},
         "country": driver["country"],
         "province": driver["province"],
+        "vehicle_type": driver.get("vehicle_type"),
         "accepted_quote_id": None
     }).to_list(100)
     
@@ -757,12 +758,13 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
     result = await db.jobs.insert_one(job_doc)
     job_id = str(result.inserted_id)
     
-    # Notify nearby drivers
+    # Notify nearby drivers matching the job's vehicle type
     drivers = await db.users.find({
         "user_type": "driver",
         "is_verified": True,
         "country": user["country"],
         "province": user["province"],
+        "vehicle_type": data.vehicle_type,
         "is_blocked": False
     }).to_list(100)
     

@@ -511,8 +511,24 @@ metadata:
   test_sequence: 4
   run_ui: true
 
+  - task: "Driver Available Jobs - Vehicle Type Filtering"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "GET /api/driver/available-jobs now filters by driver's vehicle_type. Verified with curl: James (van driver) sees 2 van jobs, does not see the truck job. Notification logic also updated to only notify drivers whose vehicle_type matches the job's vehicle_type. Sub-type filtering (bakkie_size, bus_seats) is intentionally not applied - a small_bakkie driver sees all bakkie jobs."
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Vehicle type filtering working perfectly! Comprehensive testing completed: 1) James (van driver) login successful, sees exactly 2 van jobs only. 2) Created new truck driver, completed verification and admin approval process. 3) Truck driver sees exactly 1 truck job only. 4) Cross-vehicle filtering confirmed - van drivers don't see truck jobs and vice versa. 5) Database verification shows 3 available jobs total: 2 van + 1 truck, with proper filtering applied. 6) Notification logic also filters by vehicle_type during job creation. All test scenarios passed - filtering implementation is correct and working as designed."
+
 test_plan:
-  current_focus: []
+  current_focus:
+    - "Driver Available Jobs - Vehicle Type Filtering"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -530,3 +546,7 @@ agent_communication:
       message: "✅ NEW FEATURES TESTING COMPLETE - Successfully tested 4 new features: Feature 1 (Driver details after payment): ✅ PASS - assigned_driver field logic correctly implemented, shows full_name/profile_photo/phone/license_plate/vehicle_photo/vehicle_type when payment_status='paid'. Feature 2 (Completed jobs history): ✅ PASS - User/driver dashboards exclude completed jobs, history endpoints show only completed jobs. Feature 3 (Driver verification new fields): ✅ PASS - phone/license_plate/vehicle_photo fields accepted in /api/driver/verify. Feature 4 (Payment callback): ✅ PASS - Returns proper HTML with 'Payment Successful' message and Mover branding. ALL 4 FEATURES WORKING CORRECTLY."
     - agent: "testing"
       message: "✅ ADMIN USERS ENDPOINT TESTING COMPLETE - All 5 requested endpoints working perfectly: 1) POST /api/auth/admin/login ✅ (credentials: moverinfo1@gmail.com/QA96LYnQizfV@NY), 2) GET /api/admin/users ✅ (returns 2 users with all required fields: full_name, surname, email, phone, country, province, physical_address, currency, currency_symbol), 3) GET /api/admin/users?country=South%20Africa ✅ (filters to 2 South African users only), 4) GET /api/admin/users?search=sarah ✅ (returns 1 user matching 'sarah' in name/email), 5) GET /api/countries ✅ (returns 22 countries for filter dropdowns). All endpoints return 200 status and correct data structure. Admin users endpoint supports both country filtering and search functionality as specified."
+    - agent: "main"
+      message: "NEW: Driver available jobs vehicle type filtering verified. The GET /api/driver/available-jobs endpoint filters by driver's vehicle_type. Tested: James (van) sees 2 van jobs, does NOT see truck job. Notification logic also updated to filter by vehicle_type. Test this endpoint with multiple drivers: Login as james@test.com/Test1234! (van driver) - should only see van jobs. Create new test drivers for bus/bakkie to test cross-vehicle filtering. DB has 3 available jobs: 2 van, 1 truck."
+    - agent: "testing"
+      message: "✅ VEHICLE TYPE FILTERING TESTING COMPLETE - Comprehensive testing of Driver Available Jobs filtering feature completed successfully. RESULTS: 1) James (van driver) login ✅ - sees exactly 2 van jobs only, 2) Created and verified new truck driver ✅ - sees exactly 1 truck job only, 3) Cross-vehicle filtering confirmed ✅ - van drivers don't see truck jobs and vice versa, 4) Database verification ✅ - 3 available jobs total (2 van + 1 truck) with proper filtering, 5) Notification logic ✅ - also filters by vehicle_type during job creation. ALL TEST SCENARIOS PASSED - Vehicle type filtering is working perfectly as designed. Sub-types (bakkie_size, bus_seats) correctly ignored - only parent vehicle_type matters for filtering."

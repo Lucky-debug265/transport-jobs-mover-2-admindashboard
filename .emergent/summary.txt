@@ -1,233 +1,157 @@
-<analysis>
-<original_problem_statement>
-The user wants to build a comprehensive mobile application called Mover with a green theme and a specific logo. The application will have three distinct user roles: Admin, User, and Driver.
-
-**PRODUCT REQUIREMENTS:**
-
-*   **General:**
-    *   Shared registration page for users and drivers with role selection.
-    *   Registration fields: Full name, Surname, Email, Address, Country (dropdown), Province (dependent dropdown), T&amp;C checkbox, Password.
-    *   Landing page explaining the 3-step process: Post Job, Get Quotes, Pay &amp; Move.
-    *   Footer with T&amp;Cs, Privacy Policy, Refund Policy.
-    *   Use Paystack for payments.
-    *   Use SMTP for email notifications.
-
-*   **User Side:**
-    *   Create jobs for various item types (rubble, furniture, etc.).
-    *   Job creation form: Pickup/Drop-off locations (with geolocation), date/time, item type, fragile checkbox, 3 photos, additional info.
-    *   Choose vehicle type (van, truck, bus, etc.) with specific options for buses.
-    *   Receive a unique job slip/details page.
-    *   Jobs are posted to nearby drivers.
-    *   Receive and compare driver quotes on the job details page (view driver profile, vehicle, rating).
-    *   Select a quote and pay via Paystack.
-    *   Unlocks a chatbox with the driver and reveals driver details upon payment.
-    *   Job status badges: pending, has quote, driver assigned, paid, completed.
-    *   Users can edit/delete 'pending' jobs.
-    *   Wallet page for credits and refunds. Credits are issued automatically for failed jobs.
-    *   Job history page for completed jobs.
-    *   Filter jobs by status badges.
-    *   In-app and email notifications for quotes, credits, refunds, chat messages, and payments.
-    *   Mark as completed and Report late driver buttons on the job details page.
-    *   Ability to rate the driver after job completion.
-    *   Hamburger menu: My Wallet, Job History, My Profile, Help and Feedback, Suggestions/Complaint Box, Contact Support, Become a Driver.
-    *   **New Requirement:** Support for multiple currencies based on user's country/location.
-
-*   **Driver Side:**
-    *   Verification process requiring: Vehicle type, License, Roadworthy cert, Police clearance, ID/Passport, Profile Photo.
-    *   Verification documents are sent to admin for approval/decline.
-    *   Only verified drivers can see jobs and submit quotes.
-    *   Quote acceptance by a user locks the job from other drivers.
-    *   Chatbox with the user unlocks after payment.
-    *   An 8% app commission is deducted from earnings.
-    *   Wallet page: Available balance, pending amounts, total revenue, transaction history.
-    *   Withdrawal requests to a registered bank account (only on Mon, Tue, Thu from 8am-5pm).
-    *   Profile page to manage banking details and profile picture.
-    *   Dashboard for active jobs and history page for completed jobs.
-    *   Available jobs section with auto-refresh (30s) and manual refresh.
-    *   Filter available jobs by vehicle type.
-    *   Hamburger menu: My Wallet, My Profile, Job History, Analytics, Contact Support, Suggestion Box.
-
-*   **Admin Side:**
-    *   Sidebar menu: Dashboard, Total Users, Verified Drivers, Pending Drivers, Blocked Drivers, Withdrawal Requests, Refund Requests, Accepted Quotes, Manage Admins, Late Reports, Suggestions.
-    *   Dashboard: Total platform revenue (from 8% commission), fleet overview, total drivers, total jobs.
-    *   Manage Admins: Add/delete/edit admins with roles (Support, Finance, Full Access).
-    *   Pending Drivers: Approve or decline driver applications.
-    *   Verified Drivers: View, block, and remove drivers. Blocked drivers are automatically unblocked after 30 days.
-    *   Handle withdrawal and refund requests.
-    *   View late reports and user/driver suggestions.
-</original_problem_statement>
+<analysis>**original_problem_statement:** 
+The user wants to build a comprehensive mobile application called Mover with a green theme (#16A34A). Roles include Admin, User, and Driver. Users post moving jobs, drivers quote on them, and users pay via Paystack. Admins manage drivers, users, fleets, refunds, and withdrawals. 
+*Recent Product Requirements added in this session:* 
+1. Introduction of Bakkie vehicle type with size options. 
+2. Complex Late Report resolution modal (Contact Driver, Request Refund to wallet, Reopen job for new quotes).
+3. Admin ability to Download All pending driver docs and view full verified driver details.
+4. Full-screen, chronologically sorted Notification modals with a Clear All function.
+5. Wallet Refund request form (user) flowing to an Admin Refunds management page.
+6. Drivers must exclusively see available jobs matching their registered vehicle type.
 
 **User's preferred language**: English
+*(INSTRUCTION: Respond to the user in English only)*
 
-**what currently exists?**
-The agent has performed a massive initial scaffolding of the entire application. It has created the file structure and placeholder code for the FastAPI backend and the Expo (React Native) frontend. This includes:
-- **Backend:** A single  file with Pydantic models for all data structures (User, Driver, Job, etc.) and skeleton FastAPI routes for all required endpoints. The endpoint functions currently contain no logic ().
-- **Frontend:** A complete folder structure for an Expo application using file-based routing. It has created empty or placeholder  component files for every screen described in the product requirements for the user, driver, and admin sides.
+**what currently exists?** 
+A highly functional, feature-rich MVP. The backend () is a massive FastAPI monolith handling complex state changes (auth, notifications, dynamic job routing, revenue calculation, fleet stats). The frontend is a React Native Expo application using . Features built include dynamic role-based dashboards, Paystack integration, granular vehicle selection (Vans, Trucks, Buses, Bakkies), in-app notifications, wallet/credit mechanics, and comprehensive admin panels.
 
-No functionality is implemented, and no part of the application has been tested or run.
-
-**Last working item**:
-    - Last item agent was working: The agent's last action was creating the final set of placeholder screen files for the Admin dashboard using the  tool. This completed the initial, massive scaffolding of all UI screens. The agent was attempting to create the entire file structure for the app before implementing any logic.
-    - Status: IN PROGRESS
+**Last working item**: 
+    - Last item agent was working: Updating the backend logic for the Driver's Available Jobs feed so drivers only see jobs that match their registered .
+    - Status: USER VERIFICATION PENDING / TESTING PENDING (Code was written and Expo restarted, but visual verification/testing was not performed before session ended).
     - Agent Testing Done: N
-    - Which testing method agent to use? backend testing agent
+    - Which testing method agent to use? manual testing by curl or screenshot tool (Login as a driver and check the available jobs feed to ensure only matching jobs appear).
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  Issue 1:  Full application logic is missing (P0)
-
-  Issues Detail:
-  - Issue 1: 
-     - Attempted fixes: The agent created a comprehensive file skeleton but did not implement any business logic, database interaction, or API connectivity. All backend routes are empty, and frontend components are placeholders.
-     - Next debug checklist: 
-        1. Start the backend server (backend: stopped
-backend: started) and ensure it runs without crashing.
-        2. Implement the user registration endpoint () in , including database interaction to save a new user.
-        3. Use  to test the registration endpoint and verify a user is created in the database.
-        4. Implement the corresponding registration form logic in the frontend file ().
-        5. Connect the frontend form to the backend endpoint and test user creation from the app UI.
-        6. Proceed feature-by-feature in this manner (implement backend, test backend, implement frontend, test integration).
-     - Why fix this issue and what will be achieved with the fix? This is the core task. Fixing this means building the actual application as requested by the user. The current codebase is just an empty shell.
-     - Status:  NOT STARTED
+  Issue 1: Verify Driver Job Filtering Logic (P0)
+     - Attempted fixes: The agent added  to the MongoDB query in .
+     - Next debug checklist: Check  line ~610. Test if a driver registered with a specific vehicle (e.g., 'van') only sees 'van' jobs. *Note: Check if  or  sub-types need to be factored into this filtering logic, as the current fix only filters by the parent .*
+     - Why fix this issue and what will be achieved with the fix? Ensures drivers aren't spammed with jobs they cannot physically fulfill, completing the user's latest request.
+     - Status: TESTING PENDING
      - Is recurring issue? N
-     - Should Test frontend/backend/both after fix? Both
-     - Blocked on other issue: None
+     - Should Test frontend/backend/both after fix? Backend / Frontend
+
+  Issue 2: Ngrok/Expo Tunnel Disconnections (P1)
+     - Attempted fixes: N/A - The agent frequently encountered tunnel took too long to connect errors.
+     - Next debug checklist: Check . If tunnel is down, restart the expo service via expo: ERROR (not running)
+expo: started.
+     - Why fix this issue? Frontend preview and screenshot tools will fail if the tunnel is disconnected.
+     - Status: IN PROGRESS
+     - Is recurring issue? Y
+     - Should Test frontend/backend/both after fix? Frontend
 
 **In progress Task List**:
-  Task 1:  Complete Application Development (P0)
-
- Task Detail:
-  - Task 1: 
-     - Where to resume: Resume by implementing the first core feature: User Registration. This involves writing the logic for the  endpoint in  and the UI/state management in .
-     - What will be achieved with this? This will transition the project from a non-functional skeleton to a working application, starting with the most fundamental feature.
-     - Status:  IN PROGRESS
+  Task 1: Verify Driver Job Matching Accuracy (P0)
+     - Where to resume: Log in as a driver using credentials or create a new test driver. View the available jobs dashboard. Cross-reference with jobs in the DB.
+     - What will be achieved with this? Closure on the final prompt of the session.
+     - Status: TESTING PENDING
      - Should Test frontend/backend/both after fix? Both
      - Blocked on something: None
 
 **Upcoming and Future Tasks**
-*   **P0 - Core Functionality Implementation:**
-    *   Implement all backend API endpoints defined in  with proper database logic and error handling.
-    *   Implement all frontend screens with state management, navigation, and API calls to the backend.
-    *   Integrate Paystack for the payment flow.
-    *   Integrate SMTP for email notifications.
-*   **P1 - Multi-Currency Support:**
-    *   Implement the feature requested by the user: Users worldwide can pay using their currencies. Change the currency according the country selected and users location. This will likely require an exchange rate API and modifications to the payment flow and job models.
-*   **P2 - Geolocation and Mapping:**
-    *   Integrate geolocation for pickup/drop-off location selection.
-    *   Implement logic to match users with nearby drivers.
-*   **P3 - Real-time Features:**
-    *   Implement the real-time chat between users and drivers.
-    *   Implement the 30-second auto-refresh for the driver's job board.
+  Upcoming Tasks:
+  - Validate Sub-Type Job Filtering (P1): Confirm with the user if a driver with a small_bakkie should be allowed to see jobs requesting a big_bakkie. Currently, the backend only filters by the broad  ('bakkie').
+  
+  Future Tasks:
+  - Real-time Chat Implementation (P2): Chat works via standard API polling/calls. Ensure it meets the user's expectation of real-time (websockets).
+  - SMTP Credentials (P3): Emails silently fail in the backend because a valid Gmail App Password is required from the user.
 
 **Completed work in this session**
-- **Backend Scaffolding:** Created  with all Pydantic models and skeleton API routes for users, drivers, jobs, admin, etc.
-- **Frontend Scaffolding:** Created a full file and folder structure for the Expo app, including placeholder screen components for all three sides (User, Driver, Admin) and a base layout.
+- Bakkie vehicle type added globally (Landing page, User Create Job, Driver Verification, Admin Fleet Overview).
+- Fixed Fleet Overview Bus counting logic (mapping to string IDs instead of integer strings).
+- Built Report Late modal (Contact Driver, Refund to Wallet, Reopen Job) with complex backend financial/status routing.
+- Built Download All (Pending Drivers) and View Details (Verified Drivers) functionalities on Admin panels.
+- Rebuilt Notification UI into full-screen modals, sorted by date, with functional Clear All and Mark All Read buttons.
+- Created Wallet Refund Request form (User) mapping directly to a new Refunds management screen (Admin).
+- Added KeyboardAvoidingView to Driver Profile banking section to prevent keyboard overlap.
+- Filtered available jobs by driver's registered vehicle type.
 
 **Earlier issues found/mentioned but not fixed**
-   - Issue 1: The user requested multi-currency support in Chat Message 5 (Users worldwide can pay using their currencies. Change the currency according the country selected and users location). The agent did not acknowledge this requirement in its plan or implementation, so it has been missed entirely.
-     - Debug checklist:
-         1. Acknowledge the requirement to the user.
-         2. Plan the implementation: This may involve a third-party currency conversion API.
-         3. Modify the  and  models in  to include currency information.
-         4. Update the payment processing logic to handle different currencies via Paystack.
-         5. Update the frontend UI to display prices in the user's local currency.
-     - Why to solve this issue and what will be achieved with this? It's a direct user requirement for the application's payment system.
-     - Should Test frontend/backend/both after fix: Both
-     - Is recurring issue? N
+   Issue 1: SMTP Email Deliverability
+   - Debug checklist: Backend logs show . 
+   - Why to solve this issue and what will be achieved with this? Emails for verification, quotes, and registration are currently silently failing.
+   - Should Test frontend/backend/both after fix: Backend
+   - Is recurring issue? Y (Requires user input: valid Gmail App Password).
 
 **Known issue recurrence from previous fork**
-  - None.
+  - Issue recurrence in previous fork: Expo/Ngrok Tunnel crashing ().
+  - Recurrence count: 5+
+  - Status: IN PROGRESS (Mitigated by running expo: stopped
+expo: started).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
--   **Frontend:** React Native with Expo, TypeScript, File-based routing with .
--   **Backend:** Python with FastAPI.
--   **Database:** MongoDB.
--   **Architecture:** Monorepo-style structure with separate  and  directories.
+- **Frontend:** React Native (Expo Router), Zustand, Axios, Expo Web Browser / Linking.
+- **Backend:** Python FastAPI, Motor (Async MongoDB), PyJWT for auth.
+- **Database:** MongoDB.
+- **Payments:** Paystack integration via URLs and callbacks. Custom internal wallet/credit logic for refunds.
 
 **key DB schema**
-Defined as Pydantic models in :
--   : , , , , , , , , .
--   : Inherits from , adds , , , , .
--   : , , , .
--   : , , , , , , , , , .
--   : , , , .
--   : , , , , , .
--   : , , .
+  - : {email, user_type, credits, pending_balance, vehicle_type, bakkie_size, bus_seats, notifications: []}
+  - : {user_id, status (pending/has_quote/paid/completed), assigned_driver_id, vehicle_type, bakkie_size, bus_seats}
+  - : {job_id, user_id, amount, reason, status, bank_details: {}}
 
 **changes in tech stack**
-- None.
+  - None.
 
 **All files of reference**
--   : Created to contain the entire backend application skeleton.
--   All  files under : Created to serve as placeholder screens for the entire frontend UI.
+  -  (Heavily modified for new late-action endpoints, notification clearing, refund requests, and job filtering).
+  -  (Updated with Bakkie options and MaterialCommunityIcons).
+  -  (Contains new Late Report modal and refund logic).
+  -  &  (Updated with full-screen notification modals).
+  -  &  (Updated with detailed view modals and Download All functionality).
 
-**Areas that need refactoring**:
-The entire codebase is a skeleton and requires implementation from scratch. It is not a matter of refactoring but of initial development. The big bang creation of all files without incremental testing is a significant risk. The next agent should ignore the bulk nature of the previous work and proceed feature by feature.
+**Areas that need refactoring**: 
+-  is now exceeding 2,300 lines. The monolith contains Auth, Jobs, Quotes, Admin routes, Notifications, and Payments. It urgently needs splitting into API routers (e.g., , ) if development continues.
 
 **key api endpoints**
-All endpoints are defined but unimplemented in . Key routes include:
--   
--   
--    (POST, GET)
--    (GET, PUT, DELETE)
--    (POST, GET)
--   
--   
--   
--   
--   
+-  (Cancels job, credits user wallet, deducts platform revenue).
+-  (Returns job to pending, credits user wallet).
+-  (User submits bank details to withdraw wallet credits).
+-  (Deletes all user notifications).
+-  (Now filters by matching ).
 
-**Critical Info for New Agent**
-- You are inheriting a completely non-functional skeleton. Do not assume any code works.
-- The previous agent created the entire file structure for the app in one go without any testing. The immediate priority is to start implementing and testing features incrementally.
-- **Start with the User Registration feature.** Implement the backend endpoint, test it with , then build the frontend UI and test the full flow. This will establish a baseline and validate the setup.
-- A user requirement for **multi-currency support** was provided (Chat Message 5) but ignored by the previous agent. This needs to be planned and implemented.
-- The user provided input . The context is missing, but it might be important. It's safer to ask the user for clarification if you get stuck or when building related features.
-- All necessary credentials (Admin, Paystack, SMTP) have been provided in the initial prompt.
+**Critical Info for New Agent** 
+- **DO NOT alter  or .**
+- Admin login works through the standard  page (it detects admin roles and sets  in AsyncStorage).
+-  components must be imported from . 
+- For downloads,  is currently preferred over  for appending auth tokens in query params.
 
-**documents created in this job**
-- None.
+**documents and test reports created in this job** 
+- None generated in this specific fork session.
 
-**Last 10 User Messages and any pending HUMAN messages**
-1.  **Message 5:** Provided a list of answers () to an unknown prompt and added a new feature request: **Users worldwide can pay using their currencies. Change the currency according the country selected and users location**. (STATUS: Feature request NOT IMPLEMENTED).
-2.  **Message 2:** Start the task now (STATUS: COMPLETED).
-3.  **Message 1:** The initial, detailed problem statement for the Mover application. (STATUS: IN PROGRESS).
+**Last 10 User Messages and any pending HUMAN messages** 
+1. *User:* drivers must only see the available jobs according to their registered/chosen vehicle types. -> **PENDING VERIFICATION** (Agent implemented, needs testing)
+2. *User:* Make edit banking section scrollable on the driver side... -> COMPLETED
+3. *User:* add a request refund button on the users wallet page. once clicked, show the banking details form... refund request must go to admin side... -> COMPLETED
+4. *User:* clear all button on notification gives an error. fix error -> COMPLETED (Added missing Alert imports, switched DELETE to POST)
+5. *User:* all users and drivers must be able to view their notifications in full screen... Recent on top... clear all notifications button... -> COMPLETED
+6. *User:* The bus vehicle type must function the same as the bakkie vehicle type... options of the seats... -> COMPLETED (Fixed backend fleet counting logic)
+7. *User:* view button on the verifed drivers page is not working and download all button... is not there. fix these issues -> COMPLETED
+8. *User:* admins must be able to download all verification documents... when pressing view button=admins to see the drivers registered details... -> COMPLETED
+9. *User:* On the users side, when user has pressed report late driver button, give a modal with buttons options of contact driver, request refund and continue getting quotes... -> COMPLETED
+10. *User:* on the admin side, change the fleet overview icons also. The bakkie vehicle type must function the same as the other vehicles... -> COMPLETED
 
 **Project Health Check:**
--   **Broken:** The entire application. No part of it is functional. It's a skeleton.
--   **Mocked:** Nothing is mocked.
+- **Broken:** Expo tunnel drops occasionally (needs supervisorctl restart).
+- **Mocked:** Emails (Backend prints to console, but SMTP requires real User App Password).
 
-**3rd Party Integrations**
--   **Paystack (Payments):** Required. Test credentials have been provided.
--   **SMTP (Email):** Required. Credentials for a Gmail account have been provided.
--   **Geolocation/Maps API:** Will be required for location features. Not yet specified.
+**3rd Party Integrations** 
+  • Paystack (Payments) — requires User API Key.
+  • SMTP Gmail (Email) — requires User App Password.
 
 **Testing status**
--   Testing agent used after significant changes: NO
--   Troubleshoot agent used after agent stuck in loop: NO
--   Test files created: None
--   Known regressions: None (no working version to regress from)
+  - Testing agent used after significant changes: NO (Agent relied entirely on  and  logs for this session).
+  - Troubleshoot agent used after agent stuck in loop: NO
+  - Test files created: None
+  - Known regressions: None explicitly known, but Job Filtering logic needs verification regarding sub-types.
 
 **Credentials to test flow:**
--   **Admin User:**
-    -   Username: 
-    -   Password: 
--   **Paystack (Test):**
-    -   Secret key: 
-    -   Public key: 
--   **SMTP (Gmail):**
-    -   Server: 
-    -   Port: 
-    -   Username: 
-    -   Password: 
+- Admin:  / 
+- Test User:  / 
+- Test Driver:  / 
 
 **What agent forgot to execute**
-- The agent did not implement any logic in any of the created files.
-- The agent completely missed or ignored the user's request for multi-currency support.
-- The agent never started or tested the backend or frontend services.
-- The agent did not acknowledge or ask for clarification on the user's out-of-context input ().
-
-</analysis>
+- The agent wrote the MongoDB query to filter jobs by  for drivers, but ended the task immediately without logging in as a driver to visually verify that the Available Jobs feed correctly excludes unmatched vehicle jobs. 
+- The agent did not consider whether  or  should strictly filter jobs as well, relying only on the parent .</analysis>
