@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
@@ -38,6 +39,16 @@ export default function DriverWalletScreen() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Refresh data every time the screen comes into focus
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+      // Auto-refresh every 15 seconds for dynamic updates
+      const interval = setInterval(loadData, 15000);
+      return () => clearInterval(interval);
+    }, [])
+  );
 
   const onRefresh = () => {
     setRefreshing(true);
@@ -139,32 +150,54 @@ export default function DriverWalletScreen() {
               <Text style={styles.emptyText}>No transactions yet</Text>
             </View>
           ) : (
-            transactions.map((trans, index) => (
-              <View key={index} style={styles.transactionItem}>
-                <View style={[
-                  styles.transactionIcon,
-                  { backgroundColor: trans.type === 'earning' ? COLORS.primaryLight + '30' : COLORS.danger + '20' }
-                ]}>
-                  <Feather
-                    name={trans.type === 'earning' ? 'arrow-down-left' : 'arrow-up-right'}
-                    size={20}
-                    color={trans.type === 'earning' ? COLORS.primary : COLORS.danger}
-                  />
-                </View>
-                <View style={styles.transactionInfo}>
-                  <Text style={styles.transactionDesc}>{trans.description}</Text>
-                  <Text style={styles.transactionDate}>
-                    {new Date(trans.created_at).toLocaleDateString()}
+            transactions.map((trans, index) => {
+              const isEarning = trans.type === 'earning';
+              const isWithdrawal = trans.type === 'withdrawal';
+              const iconName = isEarning ? 'arrow-down-left' : 'arrow-up-right';
+              const iconColor = isEarning ? COLORS.primary : COLORS.danger;
+              const iconBg = isEarning ? COLORS.primaryLight + '30' : COLORS.danger + '20';
+              const amountColor = isEarning ? COLORS.primary : COLORS.danger;
+              const amountPrefix = isEarning ? '+' : '-';
+
+              return (
+                <View key={index} style={styles.transactionItem}>
+                  <View style={[styles.transactionIcon, { backgroundColor: iconBg }]}>
+                    <Feather name={iconName} size={20} color={iconColor} />
+                  </View>
+                  <View style={styles.transactionInfo}>
+                    <Text style={styles.transactionDesc}>{trans.description}</Text>
+                    <View style={styles.transactionMeta}>
+                      <Text style={styles.transactionDate}>
+                        {new Date(trans.created_at).toLocaleDateString()}
+                      </Text>
+                      {isWithdrawal && trans.status && (
+                        <View style={[
+                          styles.transactionBadge,
+                          { backgroundColor: trans.status === 'approved' ? COLORS.primary + '20' : COLORS.warning + '20' }
+                        ]}>
+                          <Text style={[
+                            styles.transactionBadgeText,
+                            { color: trans.status === 'approved' ? COLORS.primary : COLORS.warning }
+                          ]}>
+                            {trans.status === 'approved' ? 'Approved' : 'Pending'}
+                          </Text>
+                        </View>
+                      )}
+                      {isEarning && (
+                        <View style={[styles.transactionBadge, { backgroundColor: COLORS.primary + '20' }]}>
+                          <Text style={[styles.transactionBadgeText, { color: COLORS.primary }]}>
+                            Earning
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  </View>
+                  <Text style={[styles.transactionAmount, { color: amountColor }]}>
+                    {amountPrefix}{wallet?.currency_symbol}{trans.amount?.toFixed(2)}
                   </Text>
                 </View>
-                <Text style={[
-                  styles.transactionAmount,
-                  { color: trans.type === 'earning' ? COLORS.primary : COLORS.danger }
-                ]}>
-                  {trans.type === 'earning' ? '+' : '-'}{wallet?.currency_symbol}{trans.amount?.toFixed(2)}
-                </Text>
-              </View>
-            ))
+              );
+            })
           )}
         </View>
       </ScrollView>
@@ -290,10 +323,24 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: COLORS.black,
   },
+  transactionMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
   transactionDate: {
     fontSize: 12,
     color: COLORS.gray,
-    marginTop: 2,
+  },
+  transactionBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 8,
+  },
+  transactionBadgeText: {
+    fontSize: 10,
+    fontWeight: '600',
   },
   transactionAmount: {
     fontSize: 16,

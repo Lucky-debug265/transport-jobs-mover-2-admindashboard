@@ -648,7 +648,7 @@ async def get_driver_history(current_user: dict = Depends(get_current_user)):
     # Get all quotes by this driver that are associated with completed jobs
     quotes = await db.quotes.find({
         "driver_id": current_user["user_id"],
-        "status": {"$in": ["accepted", "completed"]}
+        "status": {"$in": ["accepted", "paid", "completed"]}
     }).to_list(100)
     
     job_ids = [ObjectId(q["job_id"]) for q in quotes]
@@ -708,6 +708,16 @@ async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depen
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"available_balance": -data.amount}}
     )
+    
+    # Add transaction record for withdrawal
+    await db.transactions.insert_one({
+        "driver_id": current_user["user_id"],
+        "type": "withdrawal",
+        "amount": data.amount,
+        "description": f"Withdrawal request - {driver.get('currency_symbol', '$')}{data.amount:.2f}",
+        "status": "pending",
+        "created_at": datetime.utcnow()
+    })
     
     return {"message": "Withdrawal request submitted"}
 
@@ -920,7 +930,7 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     )
     
     # Move pending balance to available for driver
-    quote = await db.quotes.find_one({"job_id": job_id, "status": "accepted"})
+    quote = await db.quotes.find_one({"job_id": job_id, "status": {"$in": ["accepted", "paid"]}})
     if quote:
         commission = quote["amount"] * APP_COMMISSION_RATE
         driver_amount = quote["amount"] - commission
@@ -2175,6 +2185,17 @@ async def admin_approve_withdrawal(withdrawal_id: str, current_user: dict = Depe
     await db.users.update_one(
         {"_id": ObjectId(withdrawal["driver_id"])},
         {"$push": {"notifications": notification}}
+    )
+    
+    # Update withdrawal transaction status to approved
+    await db.transactions.update_many(
+        {
+            "driver_id": withdrawal["driver_id"],
+            "type": "withdrawal",
+            "amount": withdrawal["amount"],
+            "status": "pending"
+        },
+        {"$set": {"status": "approved", "description": f"Withdrawal approved - {currency_symbol}{withdrawal['amount']:.2f}"}}
     )
     
     return {"message": "Withdrawal approved"}
