@@ -38,6 +38,7 @@ export default function DriverDashboard() {
   const [vehicleFilter, setVehicleFilter] = useState('all');
   const [showLateReportModal, setShowLateReportModal] = useState(false);
   const [activeLateReport, setActiveLateReport] = useState<any>(null);
+  const lateReportShown = React.useRef(false);
 
   const loadData = async () => {
     try {
@@ -54,15 +55,20 @@ export default function DriverDashboard() {
       setMyJobs(myJobsRes.data);
       setNotifications(notifRes.data.notifications || []);
       
-      // Check for active late reports
-      try {
-        const lateRes = await driverAPI.getLateReports();
-        if (lateRes.data && lateRes.data.length > 0) {
-          setActiveLateReport(lateRes.data[0]);
-          setShowLateReportModal(true);
+      // Check for active late reports — only show modal once
+      if (!lateReportShown.current) {
+        try {
+          const lateRes = await driverAPI.getLateReports();
+          if (lateRes.data && lateRes.data.length > 0) {
+            lateReportShown.current = true;
+            setActiveLateReport(lateRes.data[0]);
+            setShowLateReportModal(true);
+            // Acknowledge immediately so it won't show again
+            try { await driverAPI.acknowledgeLateReport(lateRes.data[0].id); } catch(e) {}
+          }
+        } catch (e) {
+          console.log('Late reports check:', e);
         }
-      } catch (e) {
-        console.log('Late reports check:', e);
       }
     } catch (error) {
       console.error('Error loading data:', error);
@@ -431,11 +437,8 @@ export default function DriverDashboard() {
               {activeLateReport?.user_phone ? (
                 <TouchableOpacity
                   style={styles.lateCallBtn}
-                  onPress={async () => {
+                  onPress={() => {
                     Linking.openURL(`tel:${activeLateReport.user_phone}`);
-                    if (activeLateReport?.id) {
-                      try { await driverAPI.acknowledgeLateReport(activeLateReport.id); } catch(e) {}
-                    }
                     setShowLateReportModal(false);
                   }}
                   activeOpacity={0.7}
@@ -446,10 +449,7 @@ export default function DriverDashboard() {
               ) : null}
               <TouchableOpacity
                 style={styles.lateDetailsBtn}
-                onPress={async () => {
-                  if (activeLateReport?.id) {
-                    try { await driverAPI.acknowledgeLateReport(activeLateReport.id); } catch(e) {}
-                  }
+                onPress={() => {
                   setShowLateReportModal(false);
                   if (activeLateReport?.job_id) {
                     router.push(`/(driver)/job-details?id=${activeLateReport.job_id}`);
