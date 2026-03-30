@@ -547,6 +547,18 @@ export default function JobDetailsScreen() {
                     </TouchableOpacity>
                   )}
 
+                  {/* Call Driver Button */}
+                  {driver.phone && (
+                    <TouchableOpacity
+                      style={styles.callButton}
+                      onPress={() => Linking.openURL(`tel:${driver.phone}`)}
+                      activeOpacity={0.7}
+                    >
+                      <Feather name="phone-call" size={20} color={COLORS.white} />
+                      <Text style={styles.callButtonText}>Call Driver</Text>
+                    </TouchableOpacity>
+                  )}
+
                   {/* License Plate */}
                   {driver.license_plate && (
                     <View style={styles.driverDetailRow}>
@@ -1267,6 +1279,21 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.lightGray,
+  },
+  callButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    marginTop: 16,
+    gap: 10,
+  },
+  callButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
   },
   driverDetailIcon: {
     width: 40,

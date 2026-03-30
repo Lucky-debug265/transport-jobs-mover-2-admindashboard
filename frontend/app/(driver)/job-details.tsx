@@ -8,6 +8,7 @@ import {
   Alert,
   Image,
   TextInput,
+  Linking,
   RefreshControl,
 } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -396,6 +397,24 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
+        {/* Call Customer Button (after payment) */}
+        {job.payment_status === 'paid' && job.job_poster?.phone && (
+          <View style={styles.callSection}>
+            <Text style={styles.callSectionTitle}>Customer Contact</Text>
+            <Text style={styles.callSectionName}>
+              {job.job_poster.full_name} {job.job_poster.surname}
+            </Text>
+            <TouchableOpacity
+              style={styles.callButton}
+              onPress={() => Linking.openURL(`tel:${job.job_poster.phone}`)}
+              activeOpacity={0.7}
+            >
+              <Feather name="phone-call" size={20} color={COLORS.white} />
+              <Text style={styles.callButtonText}>Call Customer</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
         {/* Completed Message */}
         {job.status === 'completed' && isMyQuoteAccepted && (
           <View style={styles.completedMessage}>
@@ -684,5 +703,39 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.white,
     fontWeight: '500',
+  },
+  callSection: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radius,
+    padding: 16,
+    marginBottom: 16,
+    alignItems: 'center',
+  },
+  callSectionTitle: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 4,
+  },
+  callSectionName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 12,
+  },
+  callButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    paddingHorizontal: 32,
+    gap: 10,
+    width: '100%',
+  },
+  callButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
   },
 });

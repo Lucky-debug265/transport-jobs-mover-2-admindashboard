@@ -872,6 +872,16 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
                 "rating": assigned_driver.get("rating", 0),
             }
     
+    # Add job poster's contact info for the driver when paid
+    if job.get("payment_status") == "paid":
+        job_poster = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+        if job_poster:
+            job_data["job_poster"] = {
+                "full_name": job_poster.get("full_name"),
+                "surname": job_poster.get("surname"),
+                "phone": job_poster.get("phone"),
+            }
+    
     # Get chat messages if payment is made
     if job.get("payment_status") == "paid":
         messages = await db.messages.find({"job_id": job_id}).sort("created_at", 1).to_list(100)
