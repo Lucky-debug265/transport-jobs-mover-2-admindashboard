@@ -51,12 +51,20 @@ export const JobCard: React.FC<JobCardProps> = ({ job, onPress, showStatus = tru
           <MaterialCommunityIcons name={getVehicleIcon(job.vehicle_type) as any} size={18} color={COLORS.primary} />
           <Text style={styles.vehicleText}>{job.vehicle_type}</Text>
         </View>
-        {job.is_fragile && (
-          <View style={styles.fragileTag}>
-            <Feather name="alert-triangle" size={12} color={COLORS.warning} />
-            <Text style={styles.fragileText}>Fragile</Text>
-          </View>
-        )}
+        <View style={styles.footerTags}>
+          {job.reported_late && (
+            <View style={styles.lateTag}>
+              <Feather name="alert-circle" size={12} color={COLORS.danger} />
+              <Text style={styles.lateText}>Reported Late</Text>
+            </View>
+          )}
+          {job.is_fragile && (
+            <View style={styles.fragileTag}>
+              <Feather name="alert-triangle" size={12} color={COLORS.warning} />
+              <Text style={styles.fragileText}>Fragile</Text>
+            </View>
+          )}
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -134,6 +142,24 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: COLORS.lightGray,
+  },
+  footerTags: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  lateTag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.danger + '20',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  lateText: {
+    fontSize: 12,
+    color: COLORS.danger,
+    fontWeight: '600',
   },
   vehicleInfo: {
     flexDirection: 'row',

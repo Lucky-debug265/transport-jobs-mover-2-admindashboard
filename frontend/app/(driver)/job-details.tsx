@@ -397,13 +397,14 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
-        {/* Call Customer Button (after payment) */}
-        {job.payment_status === 'paid' && job.job_poster?.phone && (
+        {/* Call Customer Button (after payment or when reported late) */}
+        {(job.payment_status === 'paid' || job.reported_late) && job.job_poster?.phone && (
           <View style={styles.callSection}>
             <Text style={styles.callSectionTitle}>Customer Contact</Text>
             <Text style={styles.callSectionName}>
               {job.job_poster.full_name} {job.job_poster.surname}
             </Text>
+            <Text style={styles.callSectionPhone}>{job.job_poster.phone}</Text>
             <TouchableOpacity
               style={styles.callButton}
               onPress={() => Linking.openURL(`tel:${job.job_poster.phone}`)}
@@ -720,6 +721,11 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.black,
+    marginBottom: 4,
+  },
+  callSectionPhone: {
+    fontSize: 14,
+    color: COLORS.gray,
     marginBottom: 12,
   },
   callButton: {

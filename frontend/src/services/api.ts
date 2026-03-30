@@ -56,6 +56,8 @@ export const driverAPI = {
   getHistory: () => api.get('/driver/history'),
   requestWithdrawal: (amount: number) => api.post('/driver/withdrawal', { amount }),
   getTransactions: () => api.get('/driver/transactions'),
+  getLateReports: () => api.get('/driver/late-reports'),
+  acknowledgeLateReport: (reportId: string) => api.post(`/driver/late-reports/${reportId}/acknowledge`),
 };
 
 // Job APIs

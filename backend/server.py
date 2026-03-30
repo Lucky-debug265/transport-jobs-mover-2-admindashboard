@@ -619,6 +619,46 @@ async def get_available_jobs(current_user: dict = Depends(get_current_user)):
     
     return [serialize_doc(job) for job in jobs]
 
+
+@api_router.get("/driver/late-reports")
+async def get_driver_late_reports(current_user: dict = Depends(get_current_user)):
+    """Check if the driver has any active late reports that haven't been acknowledged."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can view this")
+    
+    # Find unacknowledged late reports for this driver
+    reports = await db.late_reports.find({
+        "driver_id": current_user["user_id"],
+        "acknowledged": {"$ne": True}
+    }).sort("created_at", -1).to_list(10)
+    
+    result = []
+    for report in reports:
+        # Get user contact info
+        user = await db.users.find_one({"_id": ObjectId(report["user_id"])})
+        result.append({
+            "id": str(report["_id"]),
+            "job_id": report["job_id"],
+            "user_name": report.get("user_name", "Unknown"),
+            "user_phone": user.get("phone", "") if user else "",
+            "created_at": report.get("created_at", "").isoformat() if report.get("created_at") else "",
+        })
+    
+    return result
+
+@api_router.post("/driver/late-reports/{report_id}/acknowledge")
+async def acknowledge_late_report(report_id: str, current_user: dict = Depends(get_current_user)):
+    """Mark a late report as acknowledged so the modal doesn't show again."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can do this")
+    
+    await db.late_reports.update_one(
+        {"_id": ObjectId(report_id), "driver_id": current_user["user_id"]},
+        {"$set": {"acknowledged": True}}
+    )
+    
+    return {"message": "Report acknowledged"}
+
 @api_router.get("/driver/my-jobs")
 async def get_driver_jobs(current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "driver":
@@ -872,8 +912,8 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
                 "rating": assigned_driver.get("rating", 0),
             }
     
-    # Add job poster's contact info for the driver when paid
-    if job.get("payment_status") == "paid":
+    # Add job poster's contact info for the driver when paid or reported late
+    if job.get("payment_status") == "paid" or job.get("reported_late"):
         job_poster = await db.users.find_one({"_id": ObjectId(job["user_id"])})
         if job_poster:
             job_data["job_poster"] = {
@@ -1019,12 +1059,20 @@ async def report_late_driver(job_id: str, current_user: dict = Depends(get_curre
     
     await db.late_reports.insert_one(report)
     
-    # Notify driver
+    # Mark job as reported late
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {"reported_late": True, "reported_late_at": datetime.utcnow()}}
+    )
+    
+    # Notify driver with user contact info
     notification = {
         "id": str(uuid.uuid4()),
         "type": "late_report",
-        "message": "You have been reported late for a job",
+        "message": "You have been reported late by the user. Contact the user immediately.",
         "job_id": job_id,
+        "user_name": f"{user['full_name']} {user['surname']}",
+        "user_phone": user.get("phone", ""),
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
@@ -1043,7 +1091,8 @@ async def report_late_driver(job_id: str, current_user: dict = Depends(get_curre
         "amount": amount,
         "currency_symbol": currency_symbol,
         "driver_name": f"{driver['full_name']} {driver['surname']}" if driver else "Unknown",
-        "driver_phone": driver.get("phone", "") if driver else ""
+        "driver_phone": driver.get("phone", "") if driver else "",
+        "reported_late_at": datetime.utcnow().isoformat()
     }
 
 

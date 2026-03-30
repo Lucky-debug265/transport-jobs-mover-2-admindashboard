@@ -9,6 +9,7 @@ import {
   Modal,
   Alert,
   Dimensions,
+  Linking,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -35,6 +36,8 @@ export default function DriverDashboard() {
   const [showMenu, setShowMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [vehicleFilter, setVehicleFilter] = useState('all');
+  const [showLateReportModal, setShowLateReportModal] = useState(false);
+  const [activeLateReport, setActiveLateReport] = useState<any>(null);
 
   const loadData = async () => {
     try {
@@ -50,6 +53,17 @@ export default function DriverDashboard() {
       setAvailableJobs(availableRes.data);
       setMyJobs(myJobsRes.data);
       setNotifications(notifRes.data.notifications || []);
+      
+      // Check for active late reports
+      try {
+        const lateRes = await driverAPI.getLateReports();
+        if (lateRes.data && lateRes.data.length > 0) {
+          setActiveLateReport(lateRes.data[0]);
+          setShowLateReportModal(true);
+        }
+      } catch (e) {
+        console.log('Late reports check:', e);
+      }
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
@@ -394,6 +408,60 @@ export default function DriverDashboard() {
               ))
             )}
           </ScrollView>
+        </View>
+      </Modal>
+
+      {/* Late Report Alert Modal */}
+      <Modal visible={showLateReportModal} transparent animationType="fade">
+        <View style={styles.lateOverlay}>
+          <View style={styles.lateModal}>
+            <View style={styles.lateIconCircle}>
+              <Feather name="alert-triangle" size={40} color={COLORS.danger} />
+            </View>
+            <Text style={styles.lateTitle}>Late Report</Text>
+            <Text style={styles.lateMessage}>
+              You have been reported late by the user. Contact the user immediately.
+            </Text>
+            {activeLateReport?.user_name && (
+              <Text style={styles.lateUserName}>
+                Customer: {activeLateReport.user_name}
+              </Text>
+            )}
+            <View style={styles.lateButtons}>
+              {activeLateReport?.user_phone ? (
+                <TouchableOpacity
+                  style={styles.lateCallBtn}
+                  onPress={async () => {
+                    Linking.openURL(`tel:${activeLateReport.user_phone}`);
+                    if (activeLateReport?.id) {
+                      try { await driverAPI.acknowledgeLateReport(activeLateReport.id); } catch(e) {}
+                    }
+                    setShowLateReportModal(false);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="phone-call" size={20} color={COLORS.white} />
+                  <Text style={styles.lateCallText}>Call User</Text>
+                </TouchableOpacity>
+              ) : null}
+              <TouchableOpacity
+                style={styles.lateDetailsBtn}
+                onPress={async () => {
+                  if (activeLateReport?.id) {
+                    try { await driverAPI.acknowledgeLateReport(activeLateReport.id); } catch(e) {}
+                  }
+                  setShowLateReportModal(false);
+                  if (activeLateReport?.job_id) {
+                    router.push(`/(driver)/job-details?id=${activeLateReport.job_id}`);
+                  }
+                }}
+                activeOpacity={0.7}
+              >
+                <Feather name="user" size={20} color={COLORS.primary} />
+                <Text style={styles.lateDetailsText}>See User Contact Details</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </View>
       </Modal>
     </View>
@@ -816,5 +884,81 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: COLORS.primary,
     marginLeft: 8,
+  },
+  lateOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  lateModal: {
+    backgroundColor: COLORS.white,
+    borderRadius: 20,
+    padding: 28,
+    width: '100%',
+    maxWidth: 360,
+    alignItems: 'center',
+  },
+  lateIconCircle: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: COLORS.danger + '15',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  lateTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.danger,
+    marginBottom: 12,
+  },
+  lateMessage: {
+    fontSize: 15,
+    color: COLORS.darkGray,
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 8,
+  },
+  lateUserName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.black,
+    marginBottom: 20,
+  },
+  lateButtons: {
+    width: '100%',
+    gap: 10,
+  },
+  lateCallBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  lateCallText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  lateDetailsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    gap: 10,
+  },
+  lateDetailsText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.primary,
   },
 });

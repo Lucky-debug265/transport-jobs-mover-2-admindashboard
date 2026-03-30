@@ -48,10 +48,15 @@ export default function JobDetailsScreen() {
   const [refundInfo, setRefundInfo] = useState({ amount: 0, currency_symbol: '$' });
   const [walletBalance, setWalletBalance] = useState(0);
   const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
+  const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
       setJob(response.data);
+      // Set reported_late_at from job data if available
+      if (response.data.reported_late_at) {
+        setReportedLateAt(response.data.reported_late_at);
+      }
       // Fetch wallet balance to check if user can pay with credits
       try {
         const walletRes = await userAPI.getWallet();
@@ -244,7 +249,8 @@ export default function JobDetailsScreen() {
 
   const handleReportLate = async () => {
     try {
-      await jobAPI.reportLate(id as string);
+      const response = await jobAPI.reportLate(id as string);
+      setReportedLateAt(response.data.reported_late_at || new Date().toISOString());
       setShowLateModal(true);
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to report late driver');
@@ -757,42 +763,42 @@ export default function JobDetailsScreen() {
               <Feather name="chevron-right" size={20} color={COLORS.gray} />
             </TouchableOpacity>
 
+            {/* 30-minute delay notice */}
+            <View style={styles.delayNotice}>
+              <Feather name="clock" size={16} color={COLORS.warning} />
+              <Text style={styles.delayNoticeText}>
+                Refund and accepting other quotes options will be available 30 minutes after reporting.
+              </Text>
+            </View>
+
             <TouchableOpacity
-              style={styles.lateOptionBtn}
+              style={[styles.lateOptionBtn, { opacity: 0.5 }]}
               onPress={handleLateRefund}
-              disabled={lateActionLoading}
+              disabled={true}
             >
               <View style={[styles.lateOptionIcon, { backgroundColor: COLORS.danger + '20' }]}>
                 <Feather name="dollar-sign" size={22} color={COLORS.danger} />
               </View>
               <View style={styles.lateOptionTextWrap}>
                 <Text style={styles.lateOptionTitle}>Request Refund</Text>
-                <Text style={styles.lateOptionDesc}>Amount credited to wallet, job deleted</Text>
+                <Text style={styles.lateOptionDesc}>Available after 30 minutes</Text>
               </View>
-              {lateActionLoading ? (
-                <ActivityIndicator size="small" color={COLORS.danger} />
-              ) : (
-                <Feather name="chevron-right" size={20} color={COLORS.gray} />
-              )}
+              <Feather name="lock" size={18} color={COLORS.gray} />
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.lateOptionBtn}
+              style={[styles.lateOptionBtn, { opacity: 0.5 }]}
               onPress={handleContinueQuotes}
-              disabled={lateActionLoading}
+              disabled={true}
             >
               <View style={[styles.lateOptionIcon, { backgroundColor: COLORS.primary + '20' }]}>
                 <Feather name="refresh-cw" size={22} color={COLORS.primary} />
               </View>
               <View style={styles.lateOptionTextWrap}>
                 <Text style={styles.lateOptionTitle}>Continue Getting Quotes</Text>
-                <Text style={styles.lateOptionDesc}>Reopen job for new driver quotes, amount credited to wallet</Text>
+                <Text style={styles.lateOptionDesc}>Available after 30 minutes</Text>
               </View>
-              {lateActionLoading ? (
-                <ActivityIndicator size="small" color={COLORS.primary} />
-              ) : (
-                <Feather name="chevron-right" size={20} color={COLORS.gray} />
-              )}
+              <Feather name="lock" size={18} color={COLORS.gray} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1395,6 +1401,21 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.gray,
+  },
+  delayNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.warning + '15',
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+  },
+  delayNoticeText: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.darkGray,
+    lineHeight: 18,
   },
   refundModal: {
     backgroundColor: COLORS.white,
