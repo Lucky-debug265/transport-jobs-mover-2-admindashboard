@@ -443,23 +443,26 @@ async def get_profile(current_user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="User not found")
     return serialize_doc(user)
 
+class ProfileUpdate(BaseModel):
+    full_name: Optional[str] = None
+    surname: Optional[str] = None
+    physical_address: Optional[str] = None
+    profile_photo: Optional[str] = None
+
 @api_router.put("/user/profile")
 async def update_profile(
-    full_name: Optional[str] = None,
-    surname: Optional[str] = None,
-    physical_address: Optional[str] = None,
-    profile_photo: Optional[str] = None,
+    data: ProfileUpdate,
     current_user: dict = Depends(get_current_user)
 ):
     update_data = {}
-    if full_name:
-        update_data["full_name"] = full_name
-    if surname:
-        update_data["surname"] = surname
-    if physical_address:
-        update_data["physical_address"] = physical_address
-    if profile_photo:
-        update_data["profile_photo"] = profile_photo
+    if data.full_name:
+        update_data["full_name"] = data.full_name
+    if data.surname:
+        update_data["surname"] = data.surname
+    if data.physical_address:
+        update_data["physical_address"] = data.physical_address
+    if data.profile_photo:
+        update_data["profile_photo"] = data.profile_photo
     
     if update_data:
         await db.users.update_one(

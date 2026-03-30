@@ -39,7 +39,7 @@ export const authAPI = {
 // User APIs
 export const userAPI = {
   getProfile: () => api.get('/user/profile'),
-  updateProfile: (data: any) => api.put('/user/profile', null, { params: data }),
+  updateProfile: (data: any) => api.put('/user/profile', data),
   getWallet: () => api.get('/user/wallet'),
   getNotifications: () => api.get('/user/notifications'),
   markNotificationsRead: (ids: string[]) => api.post('/user/notifications/mark-read', ids),
