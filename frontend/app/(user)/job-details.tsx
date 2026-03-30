@@ -22,7 +22,7 @@ import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from 
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { QuoteCard } from '../../src/components/QuoteCard';
-import { jobAPI, quoteAPI, paymentAPI, chatAPI } from '../../src/services/api';
+import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -46,10 +46,19 @@ export default function JobDetailsScreen() {
   const [lateActionLoading, setLateActionLoading] = useState(false);
   const [showRefundConfirm, setShowRefundConfirm] = useState(false);
   const [refundInfo, setRefundInfo] = useState({ amount: 0, currency_symbol: '$' });
+  const [walletBalance, setWalletBalance] = useState(0);
+  const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
       setJob(response.data);
+      // Fetch wallet balance to check if user can pay with credits
+      try {
+        const walletRes = await userAPI.getWallet();
+        setWalletBalance(walletRes.data.credits || 0);
+      } catch (e) {
+        console.log('Could not fetch wallet:', e);
+      }
     } catch (error) {
       console.error('Error loading job:', error);
       Alert.alert('Error', 'Failed to load job details');
@@ -158,6 +167,39 @@ export default function JobDetailsScreen() {
       setPaymentProcessing(false);
       Alert.alert('Error', error.response?.data?.detail || 'Failed to initialize payment');
     }
+  };
+
+  const handleWalletPayment = async () => {
+    const quoteAmount = acceptedQuote?.amount || 0;
+    const currencySymbol = job?.currency_symbol || '$';
+    
+    Alert.alert(
+      'Pay with Wallet',
+      `Use ${currencySymbol}${quoteAmount.toFixed(2)} from your wallet credit to pay for this job?\n\nWallet Balance: ${currencySymbol}${walletBalance.toFixed(2)}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Pay Now',
+          onPress: async () => {
+            setWalletPaymentLoading(true);
+            try {
+              const response = await paymentAPI.payWithWallet(id as string);
+              if (response.data.status === 'success') {
+                setPaymentSuccess(true);
+                setWalletBalance(response.data.remaining_credits || 0);
+                await loadJob();
+                setTimeout(() => setPaymentSuccess(false), 5000);
+                Alert.alert('Success', response.data.message);
+              }
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to pay with wallet');
+            } finally {
+              setWalletPaymentLoading(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const retryVerification = async (reference: string) => {
@@ -623,11 +665,37 @@ export default function JobDetailsScreen() {
           </View>
         )}
         {job.status === 'driver_assigned' && (
-          <Button
-            title={`Pay ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`}
-            onPress={handlePayment}
-            icon={<Feather name="credit-card" size={20} color={COLORS.white} />}
-          />
+          <View>
+            {walletBalance >= (acceptedQuote?.amount || 0) && (acceptedQuote?.amount || 0) > 0 && (
+              <TouchableOpacity
+                style={styles.walletPayButton}
+                onPress={handleWalletPayment}
+                disabled={walletPaymentLoading || paymentProcessing}
+                activeOpacity={0.7}
+              >
+                <View style={styles.walletPayContent}>
+                  <View style={styles.walletPayLeft}>
+                    <Feather name="credit-card" size={20} color={COLORS.white} />
+                    <View>
+                      <Text style={styles.walletPayTitle}>Pay with Wallet Credit</Text>
+                      <Text style={styles.walletPayBalance}>
+                        Balance: {job.currency_symbol}{walletBalance.toFixed(2)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.walletPayAmount}>
+                    {job.currency_symbol}{acceptedQuote?.amount?.toFixed(2)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+            <Button
+              title={`Pay with Paystack ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`}
+              onPress={handlePayment}
+              loading={paymentProcessing}
+              icon={<Feather name="external-link" size={20} color={COLORS.white} />}
+            />
+          </View>
         )}
         {job.status === 'paid' && (
           <View style={styles.footerButtons}>
@@ -1044,6 +1112,37 @@ const styles = StyleSheet.create({
   },
   footerButton: {
     flex: 1,
+  },
+  walletPayButton: {
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    padding: 16,
+    marginBottom: 10,
+  },
+  walletPayContent: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  walletPayLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  walletPayTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  walletPayBalance: {
+    fontSize: 12,
+    color: 'rgba(255,255,255,0.8)',
+    marginTop: 2,
+  },
+  walletPayAmount: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.white,
   },
   paymentOverlay: {
     position: 'absolute',

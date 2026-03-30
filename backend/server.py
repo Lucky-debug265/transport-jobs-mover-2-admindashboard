@@ -1384,6 +1384,127 @@ async def accept_quote(quote_id: str, current_user: dict = Depends(get_current_u
     
     return {"message": "Quote accepted. Please proceed to payment."}
 
+
+# ============== WALLET PAYMENT ENDPOINT ==============
+@api_router.post("/payment/wallet")
+async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_user)):
+    """Pay for a job using wallet credits instead of Paystack."""
+    if current_user["user_type"] != "user":
+        raise HTTPException(status_code=403, detail="Only users can pay")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job["user_id"] != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    
+    if not job.get("accepted_quote_id"):
+        raise HTTPException(status_code=400, detail="No quote accepted yet")
+    
+    if job.get("payment_status") == "paid":
+        raise HTTPException(status_code=400, detail="Job is already paid")
+    
+    quote = await db.quotes.find_one({"_id": ObjectId(job["accepted_quote_id"])})
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quote not found")
+    
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user_credits = user.get("credits", 0)
+    quote_amount = quote["amount"]
+    currency_symbol = user.get("currency_symbol", "$")
+    
+    if user_credits < quote_amount:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Insufficient wallet credits. You have {currency_symbol}{user_credits:.2f} but need {currency_symbol}{quote_amount:.2f}"
+        )
+    
+    # 1. Deduct credits from user
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$inc": {"credits": -quote_amount}}
+    )
+    
+    # 2. Update job status to paid
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {
+            "status": "paid",
+            "payment_status": "paid",
+            "payment_method": "wallet",
+            "paid_at": datetime.utcnow()
+        }}
+    )
+    
+    # 3. Update quote status
+    await db.quotes.update_one(
+        {"_id": quote["_id"]},
+        {"$set": {"status": "paid", "paid_at": datetime.utcnow()}}
+    )
+    
+    # 4. Calculate commission and add to driver pending balance
+    commission = quote_amount * APP_COMMISSION_RATE
+    driver_amount = quote_amount - commission
+    
+    await db.users.update_one(
+        {"_id": ObjectId(quote["driver_id"])},
+        {"$inc": {"pending_balance": driver_amount}}
+    )
+    
+    # 5. Add platform revenue
+    await db.platform_revenue.insert_one({
+        "job_id": str(job["_id"]),
+        "quote_id": str(quote["_id"]),
+        "commission": commission,
+        "payment_method": "wallet",
+        "created_at": datetime.utcnow()
+    })
+    
+    # 6. Add transaction record for driver
+    await db.transactions.insert_one({
+        "driver_id": quote["driver_id"],
+        "job_id": job_id,
+        "type": "earning",
+        "amount": driver_amount,
+        "description": f"Payment for job #{job_id[:8]} (wallet)",
+        "created_at": datetime.utcnow()
+    })
+    
+    # 7. Notify driver
+    driver_notification = {
+        "id": str(uuid.uuid4()),
+        "type": "payment_received",
+        "message": f"Payment confirmed! {currency_symbol}{driver_amount:.2f} added to pending balance (wallet payment)",
+        "job_id": job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(quote["driver_id"])},
+        {"$push": {"notifications": driver_notification}}
+    )
+    
+    # 8. Notify user
+    user_notification = {
+        "id": str(uuid.uuid4()),
+        "type": "wallet_payment",
+        "message": f"Paid {currency_symbol}{quote_amount:.2f} from wallet for your move",
+        "job_id": job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$push": {"notifications": user_notification}}
+    )
+    
+    return {
+        "status": "success",
+        "message": f"Paid {currency_symbol}{quote_amount:.2f} from wallet",
+        "remaining_credits": user_credits - quote_amount
+    }
+
 # ============== PAYMENT ENDPOINTS ==============
 @api_router.post("/payment/initialize")
 async def initialize_payment(job_id: str, current_user: dict = Depends(get_current_user)):

@@ -84,6 +84,7 @@ export const quoteAPI = {
 export const paymentAPI = {
   initialize: (jobId: string) => api.post('/payment/initialize', null, { params: { job_id: jobId } }),
   verify: (reference: string) => api.get(`/payment/verify/${reference}`),
+  payWithWallet: (jobId: string) => api.post('/payment/wallet', null, { params: { job_id: jobId } }),
 };
 
 // Chat APIs
