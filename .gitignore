@@ -77,7 +77,10 @@ agenthub/agents/youtube/db
 .cache/
 
 # Mobile development
-android-sdk/ -e 
+android-sdk/
+
+# Test credentials
+memory/test_credentials.md
 # Environment files
 *.env
 *.env.*

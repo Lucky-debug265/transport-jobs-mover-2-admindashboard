@@ -35,18 +35,18 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'mover_db')]
 
 # App configuration
-JWT_SECRET = "mover_secret_key_2025_very_secure"
+JWT_SECRET = os.environ.get("JWT_SECRET", "mover_secret_key_2025_very_secure")
 JWT_ALGORITHM = "HS256"
-PAYSTACK_SECRET_KEY = "sk_test_179baf14acfec610ad6957e561fcb7f04d872e52"
-PAYSTACK_PUBLIC_KEY = "pk_test_ca7925c4329ffdecdb59ad6d60e3540e7b5be015"
+PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
+PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 APP_COMMISSION_RATE = 0.08  # 8%
 
 # SMTP configuration
-SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
-SMTP_USERNAME = "moverinfo1@gmail.com"
-SMTP_PASSWORD = "QA96LYnQizfV@NY"
-SMTP_FROM_NAME = "Mover"
+SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "moverinfo1@gmail.com")
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "Mover")
 
 # Create the main app
 app = FastAPI(title="Mover API")
@@ -2353,7 +2353,7 @@ async def create_default_admin():
     if not existing:
         admin_doc = {
             "email": "moverinfo1@gmail.com",
-            "password": get_password_hash("QA96LYnQizfV@NY"),
+            "password": get_password_hash(os.environ.get("DEFAULT_ADMIN_PASSWORD", "ChangeMe123!")),
             "role": "full_access",
             "created_at": datetime.utcnow()
         }
@@ -2366,7 +2366,7 @@ app.include_router(api_router)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
-    allow_origins=["*"],
+    allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
     allow_methods=["*"],
     allow_headers=["*"],
 )
