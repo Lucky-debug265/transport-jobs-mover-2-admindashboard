@@ -10,7 +10,7 @@ import base64
 from datetime import datetime
 
 # Backend URL from environment
-BACKEND_URL = "https://fleet-admin-38.preview.emergentagent.com/api"
+BACKEND_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
 
 def test_driver_available_jobs_filtering():
     """Test the vehicle type filtering for driver available jobs endpoint."""

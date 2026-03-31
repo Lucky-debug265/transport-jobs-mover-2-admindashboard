@@ -7,7 +7,7 @@ import requests
 import json
 
 # Configuration
-BASE_URL = "https://fleet-admin-38.preview.emergentagent.com/api"
+BASE_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
 ADMIN_CREDENTIALS = {
     "email": "moverinfo1@gmail.com",
     "password": "QA96LYnQizfV@NY"

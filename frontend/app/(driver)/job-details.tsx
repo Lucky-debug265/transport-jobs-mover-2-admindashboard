@@ -334,6 +334,17 @@ export default function DriverJobDetailsScreen() {
             <Text style={styles.cardTitle}>
               {editingQuote ? 'Modify Quote' : 'Submit Quote'}
             </Text>
+
+            {/* Cancellation Policy Notice */}
+            {!editingQuote && (
+              <View style={styles.cancellationNotice}>
+                <Feather name="info" size={16} color={COLORS.warning} />
+                <Text style={styles.cancellationNoticeText}>
+                  Once assigned, you may cancel a job at any time — except within 2 days of the pickup date. Cancelling will automatically refund the customer and reopen the job for other drivers.
+                </Text>
+              </View>
+            )}
+
             <Input
               label={`Quote Amount (${job.currency_symbol})`}
               placeholder="Enter your quote"
@@ -808,6 +819,23 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.white,
+  },
+  cancellationNotice: {
+    flexDirection: 'row',
+    backgroundColor: COLORS.warning + '15',
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginBottom: 16,
+    gap: 10,
+    alignItems: 'flex-start',
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.warning,
+  },
+  cancellationNoticeText: {
+    flex: 1,
+    fontSize: 12.5,
+    color: COLORS.darkGray,
+    lineHeight: 18,
   },
   cancelJobBtn: {
     flexDirection: 'row',

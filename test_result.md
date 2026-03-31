@@ -526,9 +526,33 @@ metadata:
           agent: "testing"
           comment: "✅ PASS - Vehicle type filtering working perfectly! Comprehensive testing completed: 1) James (van driver) login successful, sees exactly 2 van jobs only. 2) Created new truck driver, completed verification and admin approval process. 3) Truck driver sees exactly 1 truck job only. 4) Cross-vehicle filtering confirmed - van drivers don't see truck jobs and vice versa. 5) Database verification shows 3 available jobs total: 2 van + 1 truck, with proper filtering applied. 6) Notification logic also filters by vehicle_type during job creation. All test scenarios passed - filtering implementation is correct and working as designed."
 
+  - task: "Driver Job Cancellation"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "POST /api/driver/jobs/{id}/cancel endpoint fully tested. Cancellation correctly: resets job to pending, refunds user credits, removes driver assignment, creates user notification, enforces 48-hour pickup date rule. Tested with curl - all scenarios pass."
+
+  - task: "Driver Quote Page Cancellation Notice"
+    implemented: true
+    working: true
+    file: "frontend/app/(driver)/job-details.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "Added cancellation policy notice banner to the Submit Quote section. Shows warning-styled info box: 'Once assigned, you may cancel a job at any time — except within 2 days of the pickup date.' Only shown when submitting new quote (not when editing). Styled with warning color border and info icon."
+
 test_plan:
   current_focus:
-    - "Driver Available Jobs - Vehicle Type Filtering"
+    - "Driver Job Cancellation - Complete"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"

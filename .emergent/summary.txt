@@ -1,69 +1,67 @@
-<analysis>**original_problem_statement:** 
-The user wants to build a comprehensive mobile application called Mover with a green theme (#16A34A). Roles include Admin, User, and Driver. Users post moving jobs, drivers quote on them, and users pay via Paystack. Admins manage drivers, users, fleets, refunds, and withdrawals. 
-*Recent Product Requirements added in this session:* 
-1. Introduction of Bakkie vehicle type with size options. 
-2. Complex Late Report resolution modal (Contact Driver, Request Refund to wallet, Reopen job for new quotes).
-3. Admin ability to Download All pending driver docs and view full verified driver details.
-4. Full-screen, chronologically sorted Notification modals with a Clear All function.
-5. Wallet Refund request form (user) flowing to an Admin Refunds management page.
-6. Drivers must exclusively see available jobs matching their registered vehicle type.
+<analysis>**original_problem_statement**: 
+The user is building a comprehensive mobile application called Mover with a green theme (#16A34A). The app facilitates moving jobs with three primary roles: Admin, User, and Driver. Users post jobs, drivers provide quotes, and users pay via Paystack or internal Wallet credits. Admins manage users, drivers, fleets, refunds, and withdrawals. 
+*Recent Product Requirements added:* 
+1. Interactive calendar picker for job creation.
+2. UI cleanup (remove specific buttons/icons, enforce 4-column service grid).
+3. Complex Wallet adjustments (automatic balance transfers upon job completion, full transaction history, admin withdrawal management).
+4. Pay with Wallet option for users with sufficient credits.
+5. In-app Call buttons (User-to-Driver and Driver-to-User).
+6. Advanced Late Report flow (immediate driver warning modal, red badges, 30-minute delay locks for user refunds).
+7. Full-screen pinch-to-zoom Image Viewer for all job and profile media.
+8. Driver Job Cancellation feature (refunds user, returns job to pending), with a notice on the quote submission page.
 
 **User's preferred language**: English
 *(INSTRUCTION: Respond to the user in English only)*
 
 **what currently exists?** 
-A highly functional, feature-rich MVP. The backend () is a massive FastAPI monolith handling complex state changes (auth, notifications, dynamic job routing, revenue calculation, fleet stats). The frontend is a React Native Expo application using . Features built include dynamic role-based dashboards, Paystack integration, granular vehicle selection (Vans, Trucks, Buses, Bakkies), in-app notifications, wallet/credit mechanics, and comprehensive admin panels.
+A highly functional, feature-rich MVP. The frontend is a React Native Expo application using . The backend () is a massive FastAPI monolith handling complex state changes (auth, notifications, dynamic job routing, revenue calculation, fleet stats). Integrations include Paystack, JWT Auth, and a custom internal wallet/credit system. The app now supports advanced media viewing, complex state-driven payment flows, and robust admin moderation tools.
 
 **Last working item**: 
-    - Last item agent was working: Updating the backend logic for the Driver's Available Jobs feed so drivers only see jobs that match their registered .
-    - Status: USER VERIFICATION PENDING / TESTING PENDING (Code was written and Expo restarted, but visual verification/testing was not performed before session ended).
+    - Last item agent was working: Implementing the Driver Job Cancellation feature. The agent successfully added the backend endpoint (), updated the frontend API service, and added the Cancel Job button to the driver's job details page. 
+    - Status: IN PROGRESS
     - Agent Testing Done: N
-    - Which testing method agent to use? manual testing by curl or screenshot tool (Login as a driver and check the available jobs feed to ensure only matching jobs appear).
+    - Which testing method agent to use? screenshot tool (To visually verify the UI changes) & manual testing via bash/backend to ensure cancellation refunds the user and resets the job status.
     - User Testing Done: N
 
 **All Pending/In progress Issue list**:
-  Issue 1: Verify Driver Job Filtering Logic (P0)
-     - Attempted fixes: The agent added  to the MongoDB query in .
-     - Next debug checklist: Check  line ~610. Test if a driver registered with a specific vehicle (e.g., 'van') only sees 'van' jobs. *Note: Check if  or  sub-types need to be factored into this filtering logic, as the current fix only filters by the parent .*
-     - Why fix this issue and what will be achieved with the fix? Ensures drivers aren't spammed with jobs they cannot physically fulfill, completing the user's latest request.
-     - Status: TESTING PENDING
-     - Is recurring issue? N
-     - Should Test frontend/backend/both after fix? Backend / Frontend
-
-  Issue 2: Ngrok/Expo Tunnel Disconnections (P1)
-     - Attempted fixes: N/A - The agent frequently encountered tunnel took too long to connect errors.
-     - Next debug checklist: Check . If tunnel is down, restart the expo service via expo: ERROR (not running)
-expo: started.
-     - Why fix this issue? Frontend preview and screenshot tools will fail if the tunnel is disconnected.
+  Issue 1: Complete Driver Job Cancellation UI (P0)
+     - Attempted fixes: The agent added the cancellation logic but was in the middle of fulfilling the second half of the user's prompt: *inform this to drivers on the submit quote page.*
+     - Next debug checklist: Go to . Find the submit quote section (lines ~290-340) and add a UI text notice informing the driver: You can cancel an assigned job at any time, but not within 2 days of the pickup date.
+     - Why fix this issue and what will be achieved with the fix? Completes the user's latest prompt.
      - Status: IN PROGRESS
-     - Is recurring issue? Y
-     - Should Test frontend/backend/both after fix? Frontend
+     - Is recurring issue? N
+     - Should Test frontend/backend/both after fix? Both
+     - Blocked on other issue: None
 
 **In progress Task List**:
-  Task 1: Verify Driver Job Matching Accuracy (P0)
-     - Where to resume: Log in as a driver using credentials or create a new test driver. View the available jobs dashboard. Cross-reference with jobs in the DB.
-     - What will be achieved with this? Closure on the final prompt of the session.
+  Task 1: Test Driver Cancellation Flow end-to-end (P0)
+     - Where to resume: Once the UI notice is added, log in as a driver, accept a job, have the user pay for it, and then click the Cancel Job button as the driver.
+     - What will be achieved with this? Verifies that the user gets refunded (wallet/credits) and the job goes back to pending status so other drivers can quote on it.
      - Status: TESTING PENDING
      - Should Test frontend/backend/both after fix? Both
-     - Blocked on something: None
+     - Blocked on something: Issue 1
 
 **Upcoming and Future Tasks**
   Upcoming Tasks:
-  - Validate Sub-Type Job Filtering (P1): Confirm with the user if a driver with a small_bakkie should be allowed to see jobs requesting a big_bakkie. Currently, the backend only filters by the broad  ('bakkie').
+  - Re-enable Withdrawal Time Limits (P1): The Mon/Tue/Thu 8am-5pm restriction for driver withdrawals was temporarily disabled in  for testing. Verify with the user if it should be turned back on.
   
   Future Tasks:
-  - Real-time Chat Implementation (P2): Chat works via standard API polling/calls. Ensure it meets the user's expectation of real-time (websockets).
-  - SMTP Credentials (P3): Emails silently fail in the backend because a valid Gmail App Password is required from the user.
+  - Real-time Chat Implementation (P2): Transition chat from API polling to WebSockets for true real-time functionality.
+  - SMTP Credentials Setup (P3): Emails currently fail silently in the backend because a valid Gmail App Password is required from the user.
+  - Monolith Refactoring (P4): Break down  (2,500+ lines) into separate route modules (, , etc.).
 
 **Completed work in this session**
-- Bakkie vehicle type added globally (Landing page, User Create Job, Driver Verification, Admin Fleet Overview).
-- Fixed Fleet Overview Bus counting logic (mapping to string IDs instead of integer strings).
-- Built Report Late modal (Contact Driver, Refund to Wallet, Reopen Job) with complex backend financial/status routing.
-- Built Download All (Pending Drivers) and View Details (Verified Drivers) functionalities on Admin panels.
-- Rebuilt Notification UI into full-screen modals, sorted by date, with functional Clear All and Mark All Read buttons.
-- Created Wallet Refund Request form (User) mapping directly to a new Refunds management screen (Admin).
-- Added KeyboardAvoidingView to Driver Profile banking section to prevent keyboard overlap.
-- Filtered available jobs by driver's registered vehicle type.
+- Verified Driver Job Filtering by Vehicle Type (backend & frontend).
+- Added  for Job Creation (disables past dates).
+- Cleaned up Landing Page & Dashboard UI (removed truck icons from logos, 4-column services grid).
+- Fixed Admin Accepted Quotes sorting (newest first).
+- Fixed critical Wallet Bug: Mark as completed now correctly moves  to  and logs transactions.
+- Passed Deployment Health Check: Moved JWT secrets and Paystack keys from hardcoded strings to  variables, added , configured CORS.
+- Built Pay with Wallet Credit feature: Users can pay for quotes using internal credits if balance is sufficient.
+- Fixed Profile Photo uploads: Changed payload from URL query parameters to JSON body to prevent Request-URI Too Long errors.
+- Built In-App Call functionality using  on job details pages.
+- Built Advanced Late Report Flow: Modals that show *only once* per session for drivers, red badges on job cards, and a 30-minute delay lock on user refund options.
+- Built Full-Screen Image Viewer: Reusable component with pinch-to-zoom for job photos, driver profiles, and vehicle photos.
 
 **Earlier issues found/mentioned but not fixed**
    Issue 1: SMTP Email Deliverability
@@ -73,79 +71,79 @@ expo: started.
    - Is recurring issue? Y (Requires user input: valid Gmail App Password).
 
 **Known issue recurrence from previous fork**
-  - Issue recurrence in previous fork: Expo/Ngrok Tunnel crashing ().
+  - Issue recurrence in previous fork: Ngrok/Expo tunnel disconnecting randomly ().
   - Recurrence count: 5+
-  - Status: IN PROGRESS (Mitigated by running expo: stopped
+  - Status: IN PROGRESS (Mitigated by running expo: ERROR (not running)
 expo: started).
 
 **Code Architecture**
 
 
 **Key Technical Concepts**
-- **Frontend:** React Native (Expo Router), Zustand, Axios, Expo Web Browser / Linking.
+- **Frontend:** React Native (Expo Router), Zustand, Axios, React Native Calendars, Expo Linking.
 - **Backend:** Python FastAPI, Motor (Async MongoDB), PyJWT for auth.
 - **Database:** MongoDB.
-- **Payments:** Paystack integration via URLs and callbacks. Custom internal wallet/credit logic for refunds.
+- **Payments:** Paystack integration & internal Wallet/Credit logic.
 
 **key DB schema**
-  - : {email, user_type, credits, pending_balance, vehicle_type, bakkie_size, bus_seats, notifications: []}
-  - : {user_id, status (pending/has_quote/paid/completed), assigned_driver_id, vehicle_type, bakkie_size, bus_seats}
-  - : {job_id, user_id, amount, reason, status, bank_details: {}}
+  - : {email, user_type, credits, pending_balance, available_balance}
+  - : {status, assigned_driver_id, payment_status, reported_late, reported_late_at}
+  - : {user_id, type (earning/withdrawal), amount, description, status}
+  - : {job_id, driver_id, user_name, acknowledged}
 
 **changes in tech stack**
-  - None.
+  - Added  to the frontend.
 
 **All files of reference**
-  -  (Heavily modified for new late-action endpoints, notification clearing, refund requests, and job filtering).
-  -  (Updated with Bakkie options and MaterialCommunityIcons).
-  -  (Contains new Late Report modal and refund logic).
-  -  &  (Updated with full-screen notification modals).
-  -  &  (Updated with detailed view modals and Download All functionality).
+  -  (Contains all backend logic; updated heavily).
+  -  (Currently being edited for Cancellation UI).
+  -  (Contains Wallet Pay, Late Modals, Call buttons, Image Viewer).
+  -  (Newly created reusable component).
+  -  (Contains the show-once Late Report modal logic).
 
 **Areas that need refactoring**: 
--  is now exceeding 2,300 lines. The monolith contains Auth, Jobs, Quotes, Admin routes, Notifications, and Payments. It urgently needs splitting into API routers (e.g., , ) if development continues.
+-  has grown massive. Route separation is highly recommended before deployment.
 
 **key api endpoints**
--  (Cancels job, credits user wallet, deducts platform revenue).
--  (Returns job to pending, credits user wallet).
--  (User submits bank details to withdraw wallet credits).
--  (Deletes all user notifications).
--  (Now filters by matching ).
+-  (Cancels job, refunds user to wallet, returns job to pending).
+-  (Processes payment using user's internal credits).
+-  (Fetches unacknowledged late reports for driver modal).
+-  (Marks late report as seen).
 
 **Critical Info for New Agent** 
 - **DO NOT alter  or .**
-- Admin login works through the standard  page (it detects admin roles and sets  in AsyncStorage).
--  components must be imported from . 
-- For downloads,  is currently preferred over  for appending auth tokens in query params.
+- Secrets are now properly loaded from  in the backend. If you need to test payments or auth, ensure the  file is intact.
+- The withdrawal time limits (Mon/Tue/Thu) in  are currently commented out to allow testing.
 
 **documents and test reports created in this job** 
-- None generated in this specific fork session.
+  -  (Updated with backend test results).
 
 **Last 10 User Messages and any pending HUMAN messages** 
-1. *User:* drivers must only see the available jobs according to their registered/chosen vehicle types. -> **PENDING VERIFICATION** (Agent implemented, needs testing)
-2. *User:* Make edit banking section scrollable on the driver side... -> COMPLETED
-3. *User:* add a request refund button on the users wallet page. once clicked, show the banking details form... refund request must go to admin side... -> COMPLETED
-4. *User:* clear all button on notification gives an error. fix error -> COMPLETED (Added missing Alert imports, switched DELETE to POST)
-5. *User:* all users and drivers must be able to view their notifications in full screen... Recent on top... clear all notifications button... -> COMPLETED
-6. *User:* The bus vehicle type must function the same as the bakkie vehicle type... options of the seats... -> COMPLETED (Fixed backend fleet counting logic)
-7. *User:* view button on the verifed drivers page is not working and download all button... is not there. fix these issues -> COMPLETED
-8. *User:* admins must be able to download all verification documents... when pressing view button=admins to see the drivers registered details... -> COMPLETED
-9. *User:* On the users side, when user has pressed report late driver button, give a modal with buttons options of contact driver, request refund and continue getting quotes... -> COMPLETED
-10. *User:* on the admin side, change the fleet overview icons also. The bakkie vehicle type must function the same as the other vehicles... -> COMPLETED
+1. *User:* on the create job page, calendar icon= on-click, show calendar... -> COMPLETED
+2. *User:* Remove im a driver button... remove truck icon on logo... Our services 4 columns -> COMPLETED
+3. *User:* accepted quotes page, latest jobs to be on top -> COMPLETED
+4. *User:* pending amount goes to available balance... when driver requests withdrawal show on admin side -> COMPLETED
+5. *User:* Disregard the withdrawal rule for drivers for today only -> COMPLETED
+6. *User:* pending amount does not go to available balance... show transaction history... -> COMPLETED (Fixed quote status bug).
+7. *User:* Call Deployer Agent and Run Health Check -> COMPLETED (Fixed all deployment blockers).
+8. *User:* button on the accepted quote where user can use credit in their wallet to pay driver -> COMPLETED
+9. *User:* Drivers cannot change profile photos -> COMPLETED (Fixed payload format).
+10. *User:* Create an in-app call button... If user reported late, add badge... 30 minute delay... clickable full screen pictures... -> COMPLETED
+11. *User:* Create a cancellation button on the driver’s side... inform this to drivers on the submit quote page... refund user automatically -> **IN PROGRESS** (Backend done, button added, missing the UI text notice on the quote submission page).
 
 **Project Health Check:**
-- **Broken:** Expo tunnel drops occasionally (needs supervisorctl restart).
-- **Mocked:** Emails (Backend prints to console, but SMTP requires real User App Password).
+- **Broken:** None currently known.
+- **Mocked:** Emails (Backend prints to console, requires real SMTP password).
 
 **3rd Party Integrations** 
   • Paystack (Payments) — requires User API Key.
   • SMTP Gmail (Email) — requires User App Password.
 
 **Testing status**
-  - Testing agent used after significant changes: NO (Agent relied entirely on  and  logs for this session).
+  - Testing agent used after significant changes: YES (Backend testing agent used initially).
   - Troubleshoot agent used after agent stuck in loop: NO
   - Test files created: None
-  - Known regressions: None explicitly known, but Job Filtering logic needs verification regarding sub-types.
+  - Known regressions: None.
 
 **Credentials to test flow:**
 - Admin:  / 
@@ -153,5 +151,4 @@ expo: started).
 - Test Driver:  / 
 
 **What agent forgot to execute**
-- The agent wrote the MongoDB query to filter jobs by  for drivers, but ended the task immediately without logging in as a driver to visually verify that the Available Jobs feed correctly excludes unmatched vehicle jobs. 
-- The agent did not consider whether  or  should strictly filter jobs as well, relying only on the parent .</analysis>
+- The agent was interrupted while fulfilling the most recent prompt. The backend for Driver Cancellation is written, and the Cancel Job button exists. However, the agent **forgot/was cut off before adding the text notice to the Submit Quote section** informing drivers about the 48-hour cancellation policy. You must complete this UI addition and test the full cancellation flow.</analysis>

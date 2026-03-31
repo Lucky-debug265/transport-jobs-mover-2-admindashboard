@@ -10,7 +10,7 @@ import time
 from datetime import datetime
 
 # Configuration
-BASE_URL = "https://fleet-admin-38.preview.emergentagent.com/api"
+BASE_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
 
 # Test data exactly as specified in the review request
 USER_DATA = {
