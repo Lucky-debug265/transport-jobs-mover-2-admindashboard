@@ -73,6 +73,7 @@ export const jobAPI = {
   lateActionReopen: (id: string) => api.post(`/jobs/${id}/late-action/reopen`),
   rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
   getHistory: () => api.get('/jobs/history/user'),
+  driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
 };
 
 // Quote APIs

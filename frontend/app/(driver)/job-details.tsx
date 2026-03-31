@@ -38,6 +38,7 @@ export default function DriverJobDetailsScreen() {
   const [chatMessage, setChatMessage] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
   const [editingQuote, setEditingQuote] = useState(false);
+  const [cancellingJob, setCancellingJob] = useState(false);
 
   const loadJob = async () => {
     try {
@@ -65,6 +66,44 @@ export default function DriverJobDetailsScreen() {
   const isMyQuoteAccepted = myQuote?.status === 'accepted' || myQuote?.status === 'paid' || myQuote?.status === 'completed';
   const canSubmitQuote = !myQuote && !job?.accepted_quote_id;
   const canChat = job?.payment_status === 'paid' && isMyQuoteAccepted && job?.status !== 'completed';
+
+
+  const handleCancelJob = () => {
+    // Check if pickup date is within 2 days
+    if (job?.pickup_date) {
+      const pickup = new Date(job.pickup_date);
+      const now = new Date();
+      const daysUntil = Math.ceil((pickup.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      if (daysUntil < 2) {
+        Alert.alert('Cannot Cancel', 'You cannot cancel a job within 2 days of the pickup date.');
+        return;
+      }
+    }
+
+    Alert.alert(
+      'Cancel Job',
+      'Are you sure you want to cancel this job? The user will be refunded automatically and the job will be reopened for other drivers.',
+      [
+        { text: 'No', style: 'cancel' },
+        {
+          text: 'Yes, Cancel Job',
+          style: 'destructive',
+          onPress: async () => {
+            setCancellingJob(true);
+            try {
+              const res = await jobAPI.driverCancel(id as string);
+              Alert.alert('Job Cancelled', res.data.message || 'Job cancelled successfully');
+              router.back();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to cancel job');
+            } finally {
+              setCancellingJob(false);
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const handleSubmitQuote = async () => {
     const amount = parseFloat(quoteAmount);
@@ -420,6 +459,21 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
+        {/* Cancel Job Button — only when assigned/paid and not completed */}
+        {isMyQuoteAccepted && job.status !== 'completed' && (
+          <TouchableOpacity
+            style={styles.cancelJobBtn}
+            onPress={handleCancelJob}
+            disabled={cancellingJob}
+            activeOpacity={0.7}
+          >
+            <Feather name="x-circle" size={20} color={COLORS.danger} />
+            <Text style={styles.cancelJobText}>
+              {cancellingJob ? 'Cancelling...' : 'Cancel Job'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
         {/* Completed Message */}
         {job.status === 'completed' && isMyQuoteAccepted && (
           <View style={styles.completedMessage}>
@@ -754,5 +808,21 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.white,
+  },
+  cancelJobBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: COLORS.danger,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    marginBottom: 16,
+    gap: 8,
+  },
+  cancelJobText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.danger,
   },
 });

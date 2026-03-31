@@ -1030,6 +1030,105 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     
     return {"message": "Job marked as completed"}
 
+# ============== DRIVER CANCEL JOB ENDPOINT ==============
+@api_router.post("/driver/jobs/{job_id}/cancel")
+async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_current_user)):
+    """Driver cancels an assigned/paid job. Not allowed within 2 days of pickup date."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can cancel")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job.get("assigned_driver_id") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You are not assigned to this job")
+    
+    if job["status"] not in ["driver_assigned", "paid"]:
+        raise HTTPException(status_code=400, detail="Job cannot be cancelled in its current status")
+    
+    # Check pickup date — cannot cancel within 2 days
+    try:
+        pickup_date = datetime.strptime(job["pickup_date"], "%Y-%m-%d")
+        days_until_pickup = (pickup_date - datetime.utcnow()).days
+        if days_until_pickup < 2:
+            raise HTTPException(
+                status_code=400, 
+                detail="Cannot cancel within 2 days of pickup date"
+            )
+    except (ValueError, KeyError):
+        pass  # If pickup_date is missing or malformed, allow cancellation
+    
+    user = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+    currency_symbol = user.get("currency_symbol", "$") if user else "$"
+    
+    # Find the accepted/paid quote
+    quote = await db.quotes.find_one({"job_id": job_id, "status": {"$in": ["accepted", "paid"]}})
+    refund_amount = 0
+    
+    if quote:
+        refund_amount = quote["amount"]
+        driver_amount = refund_amount - (refund_amount * APP_COMMISSION_RATE)
+        
+        # 1. Deduct from driver's pending balance
+        await db.users.update_one(
+            {"_id": ObjectId(current_user["user_id"])},
+            {"$inc": {"pending_balance": -driver_amount}}
+        )
+        
+        # 2. Refund user — add to credits
+        await db.users.update_one(
+            {"_id": ObjectId(job["user_id"])},
+            {"$inc": {"credits": refund_amount}}
+        )
+        
+        # 3. Cancel the quote
+        await db.quotes.update_one(
+            {"_id": quote["_id"]},
+            {"$set": {"status": "cancelled"}}
+        )
+        
+        # 4. Remove platform revenue for this job
+        await db.platform_revenue.delete_many({"job_id": job_id})
+        
+        # 5. Remove driver transaction for this job
+        await db.transactions.delete_many({"job_id": job_id, "driver_id": current_user["user_id"]})
+    
+    # 6. Reset job to pending — available for new quotes
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {
+            "status": "pending",
+            "payment_status": None,
+            "assigned_driver_id": None,
+            "accepted_quote_id": None,
+            "paid_at": None,
+            "reported_late": False,
+            "reported_late_at": None,
+        }}
+    )
+    
+    # 7. Notify user
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "driver_cancelled",
+        "message": f"Your driver has cancelled the job. {currency_symbol}{refund_amount:.2f} has been refunded to your wallet. The job is now open for new quotes.",
+        "job_id": job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(job["user_id"])},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {
+        "message": "Job cancelled successfully",
+        "refund_amount": refund_amount,
+        "currency_symbol": currency_symbol
+    }
+
+
 @api_router.post("/jobs/{job_id}/report-late")
 async def report_late_driver(job_id: str, current_user: dict = Depends(get_current_user)):
     job = await db.jobs.find_one({"_id": ObjectId(job_id)})
