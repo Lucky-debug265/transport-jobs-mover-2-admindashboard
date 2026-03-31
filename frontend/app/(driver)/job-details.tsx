@@ -20,6 +20,7 @@ import { Button } from '../../src/components/Button';
 import { Input } from '../../src/components/Input';
 import { jobAPI, quoteAPI, chatAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
+import { ImageViewer } from '../../src/components/ImageViewer';
 
 export default function DriverJobDetailsScreen() {
   const router = useRouter();
@@ -28,6 +29,7 @@ export default function DriverJobDetailsScreen() {
   const { user } = useAuthStore();
   
   const [job, setJob] = useState<any>(null);
+  const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [quoteAmount, setQuoteAmount] = useState('');
@@ -235,7 +237,9 @@ export default function DriverJobDetailsScreen() {
             <Text style={styles.cardTitle}>Photos</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {job.photos.map((photo: string, index: number) => (
-                <Image key={index} source={{ uri: photo }} style={styles.photo} />
+                <TouchableOpacity key={index} onPress={() => setViewerImage(photo)} activeOpacity={0.8}>
+                  <Image source={{ uri: photo }} style={styles.photo} />
+                </TouchableOpacity>
               ))}
             </ScrollView>
           </View>
@@ -426,6 +430,13 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Full Screen Image Viewer */}
+      <ImageViewer
+        visible={!!viewerImage}
+        imageUri={viewerImage || ''}
+        onClose={() => setViewerImage(null)}
+      />
     </View>
   );
 }

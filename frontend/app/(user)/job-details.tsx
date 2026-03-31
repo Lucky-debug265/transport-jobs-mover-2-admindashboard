@@ -24,6 +24,7 @@ import { Button } from '../../src/components/Button';
 import { QuoteCard } from '../../src/components/QuoteCard';
 import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
+import { ImageViewer } from '../../src/components/ImageViewer';
 import * as WebBrowser from 'expo-web-browser';
 
 export default function JobDetailsScreen() {
@@ -49,6 +50,7 @@ export default function JobDetailsScreen() {
   const [walletBalance, setWalletBalance] = useState(0);
   const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
   const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
+  const [viewerImage, setViewerImage] = useState<string | null>(null);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -477,7 +479,9 @@ export default function JobDetailsScreen() {
             <Text style={styles.cardTitle}>Photos</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {job.photos.map((photo: string, index: number) => (
-                <Image key={index} source={{ uri: photo }} style={styles.photo} />
+                <TouchableOpacity key={index} onPress={() => setViewerImage(photo)} activeOpacity={0.8}>
+                  <Image source={{ uri: photo }} style={styles.photo} />
+                </TouchableOpacity>
               ))}
             </ScrollView>
           </View>
@@ -514,7 +518,9 @@ export default function JobDetailsScreen() {
                   {/* Driver Profile Row */}
                   <View style={styles.driverProfileRow}>
                     {driver.profile_photo ? (
-                      <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} />
+                      <TouchableOpacity onPress={() => setViewerImage(driver.profile_photo)} activeOpacity={0.8}>
+                        <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} />
+                      </TouchableOpacity>
                     ) : (
                       <View style={styles.driverPhotoPlaceholder}>
                         <Feather name="user" size={36} color={COLORS.white} />
@@ -582,7 +588,9 @@ export default function JobDetailsScreen() {
                   {driver.vehicle_photo && (
                     <View style={styles.vehiclePhotoSection}>
                       <Text style={styles.vehiclePhotoLabel}>Vehicle Photo</Text>
-                      <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} />
+                      <TouchableOpacity onPress={() => setViewerImage(driver.vehicle_photo)} activeOpacity={0.8}>
+                        <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} />
+                      </TouchableOpacity>
                     </View>
                   )}
                 </View>
@@ -853,6 +861,13 @@ export default function JobDetailsScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Full Screen Image Viewer */}
+      <ImageViewer
+        visible={!!viewerImage}
+        imageUri={viewerImage || ''}
+        onClose={() => setViewerImage(null)}
+      />
     </View>
   );
 }
