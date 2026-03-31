@@ -17,17 +17,6 @@ import { adminAPI } from '../../src/services/api';
 
 type Tab = 'reports' | 'blocked';
 
-interface LateReport {
-  id: string;
-  driver_name: string;
-  user_name: string;
-  job_id: string;
-  pickup_date: string;
-  pickup_time: string;
-  status: string;
-  created_at: string;
-}
-
 interface Offender {
   driver_id: string;
   driver_name: string;
@@ -69,12 +58,10 @@ export default function LateReportsScreen() {
   const loadData = async () => {
     try {
       if (activeTab === 'reports') {
-        const [reportsRes, offendersRes, blockedRes] = await Promise.all([
-          adminAPI.getLateReports(),
+        const [offendersRes, blockedRes] = await Promise.all([
           adminAPI.getLateOffenders(),
           adminAPI.getLateBlockedDrivers(),
         ]);
-        setReports(reportsRes.data);
         setOffenders(offendersRes.data);
         setBlockedDrivers(blockedRes.data);
       } else {
@@ -228,7 +215,7 @@ export default function LateReportsScreen() {
           {activeTab === 'reports' ? (
             <>
               {/* Repeat Offenders Section */}
-              {offenders.length > 0 && (
+              {offenders.length > 0 ? (
                 <View style={styles.offendersSection}>
                   <View style={styles.offendersTitleRow}>
                     <Feather name="alert-octagon" size={18} color={COLORS.danger} />
@@ -299,63 +286,10 @@ export default function LateReportsScreen() {
                     </View>
                   ))}
                 </View>
-              )}
-
-              {/* All Late Reports */}
-              <Text style={styles.sectionTitle}>
-                All Late Reports ({reports.length})
-              </Text>
-
-              {reports.map((report, index) => (
-                <View key={report.id || index} style={styles.reportCard}>
-                  <View style={styles.reportHeader}>
-                    <View style={styles.driverIcon}>
-                      <Feather name="alert-triangle" size={20} color={COLORS.danger} />
-                    </View>
-                    <View style={styles.driverInfo}>
-                      <Text style={styles.driverName}>{report.driver_name}</Text>
-                      <Text style={styles.reportedBy}>Reported by: {report.user_name}</Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.statusBadge,
-                        {
-                          backgroundColor:
-                            report.status === 'resolved' ? COLORS.primary : COLORS.warning,
-                        },
-                      ]}
-                    >
-                      <Text style={styles.statusText}>
-                        {report.status === 'resolved' ? 'Resolved' : 'Pending'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.reportDetails}>
-                    <View style={styles.detailRow}>
-                      <Feather name="briefcase" size={14} color={COLORS.gray} />
-                      <Text style={styles.detailText}>Job #{report.job_id?.slice(0, 8)}</Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Feather name="calendar" size={14} color={COLORS.gray} />
-                      <Text style={styles.detailText}>
-                        Scheduled: {report.pickup_date} at {report.pickup_time}
-                      </Text>
-                    </View>
-                    <View style={styles.detailRow}>
-                      <Feather name="clock" size={14} color={COLORS.gray} />
-                      <Text style={styles.detailText}>
-                        Reported: {formatDate(report.created_at)}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              ))}
-
-              {reports.length === 0 && (
+              ) : (
                 <View style={styles.emptyState}>
                   <Feather name="check-circle" size={48} color={COLORS.lightGray} />
-                  <Text style={styles.emptyText}>No late reports</Text>
+                  <Text style={styles.emptyText}>No repeat offenders this month</Text>
                 </View>
               )}
             </>
@@ -620,71 +554,7 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
   },
 
-  // All Reports
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '600',
-    color: COLORS.black,
-    marginBottom: 12,
-  },
-  reportCard: {
-    backgroundColor: COLORS.white,
-    borderRadius: SIZES.radiusLg,
-    padding: 16,
-    marginBottom: 12,
-  },
-  reportHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 12,
-  },
-  driverIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: COLORS.danger + '20',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  driverInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  driverName: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: COLORS.black,
-  },
-  reportedBy: {
-    fontSize: 13,
-    color: COLORS.gray,
-    marginTop: 2,
-  },
-  statusBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    borderRadius: 12,
-  },
-  statusText: {
-    fontSize: 12,
-    color: COLORS.white,
-    fontWeight: '600',
-  },
-  reportDetails: {
-    backgroundColor: COLORS.background,
-    padding: 12,
-    borderRadius: SIZES.radius,
-    gap: 8,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  detailText: {
-    fontSize: 13,
-    color: COLORS.darkGray,
-  },
+  // All Reports (removed - keeping only offenders)
   emptyState: {
     alignItems: 'center',
     padding: 48,
