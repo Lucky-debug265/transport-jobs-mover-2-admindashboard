@@ -45,6 +45,7 @@ interface DashboardData {
 const SIDEBAR_ITEMS = [
   { icon: 'home', label: 'Dashboard', route: '/(admin)/dashboard' },
   { icon: 'trending-up', label: 'Platform Revenue', route: '/(admin)/revenue' },
+  { icon: 'play-circle', label: 'Jobs Started', route: '/(admin)/jobs-started' },
   { icon: 'users', label: 'Total Users', route: '/(admin)/users' },
   { icon: 'check-circle', label: 'Verified Drivers', route: '/(admin)/verified-drivers' },
   { icon: 'clock', label: 'Pending Drivers', route: '/(admin)/pending-drivers' },

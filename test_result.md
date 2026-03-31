@@ -562,9 +562,33 @@ metadata:
           agent: "main"
           comment: "Added cancellation policy notice banner to the Submit Quote section. Shows warning-styled info box: 'Once assigned, you may cancel a job at any time — except within 2 days of the pickup date.' Only shown when submitting new quote (not when editing). Styled with warning color border and info icon."
 
+  - task: "Driver Start Job API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - POST /api/driver/jobs/{job_id}/start endpoint working perfectly. Driver can start paid jobs (returns 'Job started successfully'), prevents starting already started jobs (400 'Job has already been started'), prevents non-drivers from starting jobs (403 'Only drivers can start jobs'), updates job_started=true field correctly, and sends notification to user ('Your driver has started the job! The move is now in progress.'). All security checks and business logic working correctly."
+
+  - task: "Admin Jobs Started API"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - GET /api/admin/jobs-started endpoint working perfectly. Admin can access endpoint (non-admin gets 403), returns array of active/recently completed jobs with all required fields: id, job_id_short, user_name, driver_name, amount_paid, currency_symbol, job_started, completed. Started jobs appear correctly with job_started=true. Response structure validated and all access controls working properly."
+
 test_plan:
   current_focus:
-    - "Driver Job Cancellation - Complete"
+    - "Jobs Started Feature - Complete"
   stuck_tasks: []
   test_all: false
   test_priority: "high_first"
@@ -588,3 +612,5 @@ agent_communication:
       message: "✅ VEHICLE TYPE FILTERING TESTING COMPLETE - Comprehensive testing of Driver Available Jobs filtering feature completed successfully. RESULTS: 1) James (van driver) login ✅ - sees exactly 2 van jobs only, 2) Created and verified new truck driver ✅ - sees exactly 1 truck job only, 3) Cross-vehicle filtering confirmed ✅ - van drivers don't see truck jobs and vice versa, 4) Database verification ✅ - 3 available jobs total (2 van + 1 truck) with proper filtering, 5) Notification logic ✅ - also filters by vehicle_type during job creation. ALL TEST SCENARIOS PASSED - Vehicle type filtering is working perfectly as designed. Sub-types (bakkie_size, bus_seats) correctly ignored - only parent vehicle_type matters for filtering."
     - agent: "testing"
       message: "✅ ADMIN REVENUE ENDPOINT TESTING COMPLETE - All 5 requested test scenarios passed successfully: 1) Admin login ✅ (moverinfo1@gmail.com/QA96LYnQizfV@NY), 2) Admin revenue endpoint access ✅ (GET /api/admin/revenue returns 200), 3) Response structure validation ✅ (contains total_revenue: 3832.0, countries array, transactions array), 4) Country data structure ✅ (South Africa with ZAR currency and R symbol), 5) Access control ✅ (non-admin users get 403 Forbidden). Revenue data shows 4 transactions totaling R3832 commission from South Africa. All required fields present in response: total_revenue, countries (with country/currency/currency_symbol/total_commission/transaction_count), transactions (with id/job_id/commission/country/currency/currency_symbol/payment_method/user_name/item_type/created_at). Security working correctly - regular users cannot access admin endpoint."
+    - agent: "testing"
+      message: "✅ JOBS STARTED FEATURE TESTING COMPLETE - Successfully tested both new Jobs Started endpoints with comprehensive test coverage: 1) POST /api/driver/jobs/{job_id}/start ✅ - Driver can start paid jobs (returns 'Job started successfully'), prevents starting already started jobs (400), prevents non-drivers from starting jobs (403), updates job_started=true field, sends user notification. 2) GET /api/admin/jobs-started ✅ - Admin can access endpoint (non-admin gets 403), returns array with all required fields (id, job_id_short, user_name, driver_name, amount_paid, currency_symbol, job_started, completed), started jobs appear with job_started=true. ALL 13 TEST SCENARIOS PASSED - Both endpoints working perfectly with proper security controls and business logic."

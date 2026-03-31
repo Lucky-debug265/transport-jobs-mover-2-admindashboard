@@ -74,6 +74,7 @@ export const jobAPI = {
   rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
   getHistory: () => api.get('/jobs/history/user'),
   driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
+  driverStart: (id: string) => api.post(`/driver/jobs/${id}/start`),
 };
 
 // Quote APIs
@@ -137,6 +138,7 @@ export const adminAPI = {
   getSuggestions: () => api.get('/admin/suggestions'),
   respondSuggestion: (id: string, response: string) => api.post(`/admin/suggestions/${id}/respond`, null, { params: { response } }),
   getRevenue: () => api.get('/admin/revenue'),
+  getJobsStarted: () => api.get('/admin/jobs-started'),
   getAdmins: () => api.get('/admin/admins'),
   createAdmin: (data: any) => api.post('/admin/admins', data),
   updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),

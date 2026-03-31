@@ -1030,6 +1030,52 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     
     return {"message": "Job marked as completed"}
 
+# ============== DRIVER START JOB ENDPOINT ==============
+@api_router.post("/driver/jobs/{job_id}/start")
+async def driver_start_job(job_id: str, current_user: dict = Depends(get_current_user)):
+    """Driver marks a paid job as started."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can start jobs")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    
+    if job.get("assigned_driver_id") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You are not assigned to this job")
+    
+    if job["status"] != "paid":
+        raise HTTPException(status_code=400, detail="Job must be in paid status to start")
+    
+    if job.get("job_started"):
+        raise HTTPException(status_code=400, detail="Job has already been started")
+    
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {
+            "job_started": True,
+            "job_started_at": datetime.utcnow()
+        }}
+    )
+    
+    # Notify user that driver has started the job
+    user_notification = {
+        "id": str(uuid.uuid4()),
+        "type": "job_started",
+        "message": "Your driver has started the job! The move is now in progress.",
+        "job_id": job_id,
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(job["user_id"])},
+        {"$push": {"notifications": user_notification}}
+    )
+    
+    return {"message": "Job started successfully"}
+
+
+
 # ============== DRIVER CANCEL JOB ENDPOINT ==============
 @api_router.post("/driver/jobs/{job_id}/cancel")
 async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_current_user)):
@@ -2235,6 +2281,66 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
         "countries": countries,
         "transactions": transactions,
     }
+
+
+@api_router.get("/admin/jobs-started")
+async def admin_jobs_started(current_user: dict = Depends(get_current_user)):
+    """Get all active/paid jobs for tracking. Excludes completed jobs older than 1 hour."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+    
+    # Fetch paid jobs (active) AND recently completed jobs (within 1 hour)
+    query = {
+        "$or": [
+            {"status": "paid"},
+            {"status": "completed", "completed_at": {"$gte": one_hour_ago}},
+        ]
+    }
+    
+    jobs = await db.jobs.find(query).sort("created_at", -1).to_list(500)
+    
+    result = []
+    for job in jobs:
+        job_data = serialize_doc(job)
+        
+        # Get user info
+        user = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+        user_name = f"{user.get('full_name', '')} {user.get('surname', '')}".strip() if user else "Unknown"
+        
+        # Get driver info
+        driver_name = "Unassigned"
+        if job.get("assigned_driver_id"):
+            driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+            if driver:
+                driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip()
+        
+        # Get accepted/paid quote for amount
+        quote = await db.quotes.find_one({"job_id": str(job["_id"]), "status": {"$in": ["accepted", "paid", "completed"]}})
+        amount_paid = quote["amount"] if quote else 0
+        
+        result.append({
+            "id": str(job["_id"]),
+            "job_id_short": str(job["_id"])[:8],
+            "user_name": user_name,
+            "driver_name": driver_name,
+            "amount_paid": amount_paid,
+            "currency_symbol": job.get("currency_symbol", "$"),
+            "currency": job.get("currency", "USD"),
+            "item_type": job.get("item_type", ""),
+            "status": job.get("status"),
+            "job_started": job.get("job_started", False),
+            "job_started_at": job.get("job_started_at", "").isoformat() if isinstance(job.get("job_started_at"), datetime) else job.get("job_started_at"),
+            "completed": job.get("status") == "completed",
+            "completed_at": job.get("completed_at", "").isoformat() if isinstance(job.get("completed_at"), datetime) else job.get("completed_at"),
+            "pickup_location": job.get("pickup_location", ""),
+            "dropoff_location": job.get("dropoff_location", ""),
+            "pickup_date": job.get("pickup_date", ""),
+        })
+    
+    return result
+
 
 
 

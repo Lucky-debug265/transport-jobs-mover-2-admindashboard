@@ -731,12 +731,20 @@ export default function JobDetailsScreen() {
               style={styles.footerButton}
               icon={<Feather name="check" size={20} color={COLORS.white} />}
             />
-            <Button
-              title="Report Late"
-              variant="danger"
-              onPress={handleReportLate}
-              style={styles.footerButton}
-            />
+            {!job.job_started && (
+              <Button
+                title="Report Late"
+                variant="danger"
+                onPress={handleReportLate}
+                style={styles.footerButton}
+              />
+            )}
+            {job.job_started && (
+              <View style={styles.jobStartedBanner}>
+                <Feather name="play-circle" size={16} color={COLORS.info} />
+                <Text style={styles.jobStartedBannerText}>Driver has started the job</Text>
+              </View>
+            )}
           </View>
         )}
       </View>
@@ -1145,6 +1153,21 @@ const styles = StyleSheet.create({
   },
   footerButton: {
     flex: 1,
+  },
+  jobStartedBanner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.info + '15',
+    borderRadius: SIZES.radius,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  jobStartedBannerText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: COLORS.info,
   },
   walletPayButton: {
     backgroundColor: COLORS.primary,

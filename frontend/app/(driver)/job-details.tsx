@@ -39,6 +39,7 @@ export default function DriverJobDetailsScreen() {
   const [sendingMessage, setSendingMessage] = useState(false);
   const [editingQuote, setEditingQuote] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
+  const [startingJob, setStartingJob] = useState(false);
 
   const loadJob = async () => {
     try {
@@ -98,6 +99,31 @@ export default function DriverJobDetailsScreen() {
               Alert.alert('Error', error.response?.data?.detail || 'Failed to cancel job');
             } finally {
               setCancellingJob(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const handleStartJob = () => {
+    Alert.alert(
+      'Start Job',
+      'Confirm that you are starting this job now. The customer will be notified.',
+      [
+        { text: 'Not Yet', style: 'cancel' },
+        {
+          text: 'Yes, Start Job',
+          onPress: async () => {
+            setStartingJob(true);
+            try {
+              await jobAPI.driverStart(id as string);
+              Alert.alert('Job Started', 'The customer has been notified that you have started the job.');
+              loadJob();
+            } catch (error: any) {
+              Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
+            } finally {
+              setStartingJob(false);
             }
           },
         },
@@ -448,6 +474,29 @@ export default function DriverJobDetailsScreen() {
                 Will be released after job completion.
               </Text>
             </View>
+          </View>
+        )}
+
+        {/* Start Job Button — visible when paid, not started, not completed */}
+        {myQuote?.status === 'paid' && !job.job_started && job.status !== 'completed' && (
+          <TouchableOpacity
+            style={styles.startJobBtn}
+            onPress={handleStartJob}
+            disabled={startingJob}
+            activeOpacity={0.7}
+          >
+            <Feather name="play-circle" size={22} color={COLORS.white} />
+            <Text style={styles.startJobText}>
+              {startingJob ? 'Starting...' : 'Start Job'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Job Started Confirmation */}
+        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
+          <View style={styles.startedConfirmation}>
+            <Feather name="play-circle" size={20} color={COLORS.info} />
+            <Text style={styles.startedText}>Job is in progress</Text>
           </View>
         )}
 
@@ -836,6 +885,36 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     color: COLORS.darkGray,
     lineHeight: 18,
+  },
+  startJobBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 16,
+    marginBottom: 12,
+    gap: 10,
+  },
+  startJobText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  startedConfirmation: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.info + '15',
+    borderRadius: SIZES.radius,
+    paddingVertical: 12,
+    marginBottom: 12,
+    gap: 8,
+  },
+  startedText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: COLORS.info,
   },
   cancelJobBtn: {
     flexDirection: 'row',
