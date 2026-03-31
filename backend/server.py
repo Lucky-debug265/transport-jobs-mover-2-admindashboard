@@ -2723,6 +2723,126 @@ async def admin_get_late_reports(current_user: dict = Depends(get_current_user))
     reports = await db.late_reports.find().sort("created_at", -1).to_list(1000)
     return [serialize_doc(r) for r in reports]
 
+@api_router.get("/admin/late-report-offenders")
+async def admin_late_report_offenders(current_user: dict = Depends(get_current_user)):
+    """Get drivers with 3+ late reports in the current month."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    # Current month window
+    now = datetime.utcnow()
+    month_start = datetime(now.year, now.month, 1)
+    
+    # Aggregate late reports by driver for this month
+    pipeline = [
+        {"$match": {"created_at": {"$gte": month_start}}},
+        {"$group": {
+            "_id": "$driver_id",
+            "count": {"$sum": 1},
+            "driver_name": {"$first": "$driver_name"},
+            "reports": {"$push": {
+                "job_id": "$job_id",
+                "user_name": "$user_name",
+                "pickup_date": "$pickup_date",
+                "created_at": "$created_at"
+            }}
+        }},
+        {"$match": {"count": {"$gte": 3}}},
+        {"$sort": {"count": -1}}
+    ]
+    
+    offenders = await db.late_reports.aggregate(pipeline).to_list(100)
+    
+    result = []
+    for o in offenders:
+        driver = await db.users.find_one({"_id": ObjectId(o["_id"])})
+        is_blocked = driver.get("is_blocked", False) if driver else False
+        block_reason = driver.get("block_reason", "") if driver else ""
+        result.append({
+            "driver_id": o["_id"],
+            "driver_name": o["driver_name"],
+            "report_count": o["count"],
+            "phone": driver.get("phone", "") if driver else "",
+            "email": driver.get("email", "") if driver else "",
+            "is_blocked": is_blocked,
+            "block_reason": block_reason,
+            "reports": [{
+                "job_id": r["job_id"],
+                "user_name": r["user_name"],
+                "pickup_date": r.get("pickup_date", ""),
+                "created_at": r["created_at"].isoformat() if isinstance(r["created_at"], datetime) else str(r["created_at"])
+            } for r in o["reports"]]
+        })
+    
+    return result
+
+@api_router.post("/admin/drivers/{driver_id}/block-late")
+async def admin_block_driver_late(driver_id: str, current_user: dict = Depends(get_current_user)):
+    """Block a driver for 2 weeks due to multiple late reports."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+    
+    if driver.get("is_blocked"):
+        raise HTTPException(status_code=400, detail="Driver is already blocked")
+    
+    blocked_until = datetime.utcnow() + timedelta(weeks=2)
+    
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {
+            "is_blocked": True,
+            "blocked_until": blocked_until,
+            "block_reason": "late_reports"
+        }}
+    )
+    
+    notification = {
+        "id": str(uuid.uuid4()),
+        "type": "account_blocked",
+        "message": "You have been blocked for two weeks due to multiple reports late on jobs. You will be unblocked after 2 weeks to receive jobs again.",
+        "created_at": datetime.utcnow().isoformat(),
+        "read": False
+    }
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$push": {"notifications": notification}}
+    )
+    
+    return {"message": f"Driver blocked for 2 weeks until {blocked_until.strftime('%Y-%m-%d %H:%M')}"}
+
+@api_router.get("/admin/late-blocked-drivers")
+async def admin_late_blocked_drivers(current_user: dict = Depends(get_current_user)):
+    """Get drivers currently blocked due to late reports."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    blocked_drivers = await db.users.find({
+        "is_blocked": True,
+        "block_reason": "late_reports"
+    }).to_list(100)
+    
+    result = []
+    for d in blocked_drivers:
+        # Count total late reports for this driver
+        report_count = await db.late_reports.count_documents({"driver_id": str(d["_id"])})
+        
+        result.append({
+            "driver_id": str(d["_id"]),
+            "driver_name": f"{d.get('full_name', '')} {d.get('surname', '')}".strip(),
+            "email": d.get("email", ""),
+            "phone": d.get("phone", ""),
+            "blocked_until": d.get("blocked_until").isoformat() if isinstance(d.get("blocked_until"), datetime) else str(d.get("blocked_until", "")),
+            "report_count": report_count,
+        })
+    
+    return result
+
+
+
 @api_router.get("/admin/suggestions")
 async def admin_get_suggestions(current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "admin":

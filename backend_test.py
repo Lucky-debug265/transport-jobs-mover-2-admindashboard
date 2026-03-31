@@ -1,218 +1,342 @@
 #!/usr/bin/env python3
 """
-Backend Test Script for Admin Revenue Endpoint
-Tests the GET /api/admin/revenue endpoint functionality and access control.
+Comprehensive Backend Test Suite for Late Reports & Driver Blocking Feature
+Tests all the specific endpoints requested for the Mover app including blocked driver login.
 """
 
 import requests
 import json
-from datetime import datetime
+import sys
+from datetime import datetime, timedelta
+import uuid
 
-# Backend URL from environment
+# Configuration
 BACKEND_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
 
-def test_admin_revenue_endpoint():
-    """Test the admin revenue endpoint functionality and access control."""
-    print("🚀 Testing Admin Revenue Endpoint")
-    print("=" * 60)
+# Test credentials from test_credentials.md
+ADMIN_CREDENTIALS = {
+    "email": "moverinfo1@gmail.com",
+    "password": "QA96LYnQizfV@NY"
+}
+
+DRIVER_CREDENTIALS = {
+    "email": "james@test.com", 
+    "password": "Test1234!"
+}
+
+USER_CREDENTIALS = {
+    "email": "sarah@test.com",
+    "password": "Test1234!"
+}
+
+class TestResults:
+    def __init__(self):
+        self.passed = 0
+        self.failed = 0
+        self.results = []
     
-    results = {
-        "admin_login": False,
-        "admin_revenue_access": False,
-        "revenue_response_structure": False,
-        "country_data_structure": False,
-        "transactions_structure": False,
-        "south_africa_zar_check": False,
-        "user_login": False,
-        "user_revenue_access_denied": False,
-        "non_admin_403_check": False
-    }
-    
-    # Test 1: Admin Login
-    print("\n1️⃣ Testing Admin Login...")
-    try:
-        response = requests.post(f"{BACKEND_URL}/auth/admin/login", json={
-            "email": "moverinfo1@gmail.com",
-            "password": "QA96LYnQizfV@NY"
+    def add_result(self, test_name, passed, message=""):
+        self.results.append({
+            "test": test_name,
+            "passed": passed,
+            "message": message
         })
-        print(f"   Status: {response.status_code}")
+        if passed:
+            self.passed += 1
+        else:
+            self.failed += 1
         
+        status = "✅ PASS" if passed else "❌ FAIL"
+        print(f"{status} - {test_name}: {message}")
+    
+    def summary(self):
+        total = self.passed + self.failed
+        print(f"\n=== TEST SUMMARY ===")
+        print(f"Total Tests: {total}")
+        print(f"Passed: {self.passed}")
+        print(f"Failed: {self.failed}")
+        print(f"Success Rate: {(self.passed/total*100):.1f}%" if total > 0 else "No tests run")
+        
+        if self.failed > 0:
+            print(f"\n=== FAILED TESTS ===")
+            for result in self.results:
+                if not result["passed"]:
+                    print(f"❌ {result['test']}: {result['message']}")
+
+def get_auth_token(credentials, endpoint="auth/login"):
+    """Get JWT token for authentication"""
+    try:
+        response = requests.post(f"{BACKEND_URL}/{endpoint}", json=credentials)
         if response.status_code == 200:
             data = response.json()
-            admin_token = data.get("token")
-            print(f"   ✅ Admin login successful")
-            print(f"   Token received: {'Yes' if admin_token else 'No'}")
-            results["admin_login"] = True
+            return data.get("token")
         else:
-            print(f"   ❌ Admin login failed: {response.text}")
-            return results
-            
+            print(f"Login failed: {response.status_code} - {response.text}")
+            return None
     except Exception as e:
-        print(f"   ❌ Admin login error: {e}")
+        print(f"Login error: {e}")
+        return None
+
+def test_late_reports_blocking():
+    """Test the Late Reports & Driver Blocking feature endpoints"""
+    results = TestResults()
+    
+    print("=== TESTING LATE REPORTS & DRIVER BLOCKING FEATURE ===\n")
+    
+    # Step 1: Get admin token
+    print("Step 1: Admin Authentication")
+    admin_token = get_auth_token(ADMIN_CREDENTIALS, "auth/admin/login")
+    if not admin_token:
+        results.add_result("Admin Login", False, "Failed to get admin token")
         return results
+    results.add_result("Admin Login", True, "Admin token obtained successfully")
     
-    # Test 2: Admin Revenue Endpoint Access
-    print("\n2️⃣ Testing Admin Revenue Endpoint Access...")
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    
+    # Step 2: Test GET /api/admin/late-report-offenders
+    print("\nStep 2: Testing Late Report Offenders Endpoint")
+    offenders_data = None
     try:
-        headers = {"Authorization": f"Bearer {admin_token}"}
-        response = requests.get(f"{BACKEND_URL}/admin/revenue", headers=headers)
-        print(f"   Status: {response.status_code}")
-        
+        response = requests.get(f"{BACKEND_URL}/admin/late-report-offenders", headers=admin_headers)
         if response.status_code == 200:
-            revenue_data = response.json()
-            print(f"   ✅ Admin revenue endpoint accessible")
-            results["admin_revenue_access"] = True
+            offenders_data = response.json()
+            results.add_result("Get Late Report Offenders", True, f"Retrieved {len(offenders_data)} offenders")
             
-            # Test 3: Response Structure Validation
-            print("\n3️⃣ Validating Response Structure...")
-            
-            # Check main structure
-            required_fields = ["total_revenue", "countries", "transactions"]
-            missing_fields = [field for field in required_fields if field not in revenue_data]
-            
-            if not missing_fields:
-                print(f"   ✅ All required fields present: {required_fields}")
-                results["revenue_response_structure"] = True
-                
-                # Check total_revenue is a number
-                total_revenue = revenue_data.get("total_revenue")
-                print(f"   Total Revenue: {total_revenue} (type: {type(total_revenue).__name__})")
-                
-                # Check countries array structure
-                countries = revenue_data.get("countries", [])
-                print(f"   Countries count: {len(countries)}")
-                
-                if countries:
-                    country_sample = countries[0]
-                    country_required_fields = ["country", "currency", "currency_symbol", "total_commission", "transaction_count"]
-                    country_missing = [field for field in country_required_fields if field not in country_sample]
+            # Verify response structure
+            if offenders_data:
+                offender = offenders_data[0]
+                required_fields = ["driver_id", "driver_name", "report_count", "is_blocked", "reports"]
+                missing_fields = [field for field in required_fields if field not in offender]
+                if missing_fields:
+                    results.add_result("Offenders Response Structure", False, f"Missing fields: {missing_fields}")
+                else:
+                    results.add_result("Offenders Response Structure", True, "All required fields present")
                     
-                    if not country_missing:
-                        print(f"   ✅ Country data structure valid")
-                        print(f"   Sample country: {country_sample}")
-                        results["country_data_structure"] = True
-                        
-                        # Test 4: South Africa ZAR Check
-                        print("\n4️⃣ Checking South Africa ZAR Currency...")
-                        south_africa_data = next((c for c in countries if c.get("country") == "South Africa"), None)
-                        
-                        if south_africa_data:
-                            currency = south_africa_data.get("currency")
-                            currency_symbol = south_africa_data.get("currency_symbol")
-                            print(f"   South Africa found - Currency: {currency}, Symbol: {currency_symbol}")
-                            
-                            if currency == "ZAR" and currency_symbol == "R":
-                                print(f"   ✅ South Africa has correct ZAR currency and R symbol")
-                                results["south_africa_zar_check"] = True
-                            else:
-                                print(f"   ❌ South Africa currency/symbol incorrect. Expected: ZAR/R, Got: {currency}/{currency_symbol}")
+                    # Check if report_count >= 3
+                    if offender["report_count"] >= 3:
+                        results.add_result("Offenders Report Count", True, f"Report count: {offender['report_count']} (>=3)")
+                    else:
+                        results.add_result("Offenders Report Count", False, f"Report count: {offender['report_count']} (<3)")
+                    
+                    # Verify reports array structure
+                    if offender["reports"]:
+                        report = offender["reports"][0]
+                        report_fields = ["job_id", "user_name", "pickup_date", "created_at"]
+                        missing_report_fields = [field for field in report_fields if field not in report]
+                        if missing_report_fields:
+                            results.add_result("Reports Array Structure", False, f"Missing report fields: {missing_report_fields}")
                         else:
-                            print(f"   ⚠️  South Africa not found in countries data")
-                            results["south_africa_zar_check"] = True  # Not an error if no SA data exists
+                            results.add_result("Reports Array Structure", True, "Reports array has all required fields")
                     else:
-                        print(f"   ❌ Country data missing fields: {country_missing}")
-                else:
-                    print(f"   ⚠️  No countries data available")
-                    results["country_data_structure"] = True  # Not an error if no data exists
-                
-                # Check transactions array structure
-                transactions = revenue_data.get("transactions", [])
-                print(f"   Transactions count: {len(transactions)}")
-                
-                if transactions:
-                    transaction_sample = transactions[0]
-                    transaction_required_fields = ["id", "job_id", "commission", "country", "currency", "currency_symbol", "payment_method", "user_name", "item_type", "created_at"]
-                    transaction_missing = [field for field in transaction_required_fields if field not in transaction_sample]
-                    
-                    if not transaction_missing:
-                        print(f"   ✅ Transaction data structure valid")
-                        print(f"   Sample transaction: {transaction_sample}")
-                        results["transactions_structure"] = True
-                    else:
-                        print(f"   ❌ Transaction data missing fields: {transaction_missing}")
-                else:
-                    print(f"   ⚠️  No transactions data available")
-                    results["transactions_structure"] = True  # Not an error if no data exists
-                    
+                        results.add_result("Reports Array Structure", True, "Reports array is empty (acceptable)")
             else:
-                print(f"   ❌ Response missing required fields: {missing_fields}")
+                results.add_result("Offenders Response Structure", True, "No offenders found (empty array)")
         else:
-            print(f"   ❌ Admin revenue endpoint failed: {response.text}")
-            
+            results.add_result("Get Late Report Offenders", False, f"Status: {response.status_code}, Response: {response.text}")
     except Exception as e:
-        print(f"   ❌ Admin revenue endpoint error: {e}")
+        results.add_result("Get Late Report Offenders", False, f"Exception: {e}")
     
-    # Test 5: Non-Admin Access Control
-    print("\n5️⃣ Testing Non-Admin Access Control...")
+    # Step 3: Test non-admin access to offenders endpoint
+    print("\nStep 3: Testing Non-Admin Access Control")
     try:
-        # Login as regular user
-        response = requests.post(f"{BACKEND_URL}/auth/login", json={
-            "email": "sarah@test.com",
-            "password": "Test1234!"
-        })
-        print(f"   User login status: {response.status_code}")
-        
-        if response.status_code == 200:
-            data = response.json()
-            user_token = data.get("token")
-            user_info = data.get("user", {})
-            print(f"   ✅ User login successful")
-            print(f"   User type: {user_info.get('user_type')}")
-            results["user_login"] = True
-            
-            # Try to access admin revenue endpoint with user token
-            headers = {"Authorization": f"Bearer {user_token}"}
-            response = requests.get(f"{BACKEND_URL}/admin/revenue", headers=headers)
-            print(f"   User revenue access status: {response.status_code}")
-            
+        user_token = get_auth_token(USER_CREDENTIALS)
+        if user_token:
+            user_headers = {"Authorization": f"Bearer {user_token}"}
+            response = requests.get(f"{BACKEND_URL}/admin/late-report-offenders", headers=user_headers)
             if response.status_code == 403:
-                print(f"   ✅ Non-admin access correctly denied (403)")
-                print(f"   Response: {response.text}")
-                results["user_revenue_access_denied"] = True
-                results["non_admin_403_check"] = True
+                results.add_result("Non-Admin Access Control", True, "403 Forbidden returned correctly")
             else:
-                print(f"   ❌ Non-admin access not properly denied. Status: {response.status_code}")
-                print(f"   Response: {response.text}")
+                results.add_result("Non-Admin Access Control", False, f"Expected 403, got {response.status_code}")
         else:
-            print(f"   ❌ User login failed: {response.text}")
-            
+            results.add_result("Non-Admin Access Control", False, "Could not get user token for testing")
     except Exception as e:
-        print(f"   ❌ Non-admin access control test error: {e}")
+        results.add_result("Non-Admin Access Control", False, f"Exception: {e}")
     
-    # Final Analysis
-    print("\n" + "=" * 60)
-    print("📊 FINAL ANALYSIS")
-    print("=" * 60)
+    # Step 4: Find james@test.com driver for testing
+    james_driver_id = None
+    james_driver_email = None
+    if offenders_data:
+        for offender in offenders_data:
+            if offender.get("email") == "james@test.com":
+                james_driver_id = offender["driver_id"]
+                james_driver_email = offender["email"]
+                print(f"Found james@test.com driver_id: {james_driver_id}")
+                break
     
-    print(f"✅ Admin Login: {'PASS' if results['admin_login'] else 'FAIL'}")
-    print(f"✅ Admin Revenue Access: {'PASS' if results['admin_revenue_access'] else 'FAIL'}")
-    print(f"✅ Response Structure: {'PASS' if results['revenue_response_structure'] else 'FAIL'}")
-    print(f"✅ Country Data Structure: {'PASS' if results['country_data_structure'] else 'FAIL'}")
-    print(f"✅ Transactions Structure: {'PASS' if results['transactions_structure'] else 'FAIL'}")
-    print(f"✅ South Africa ZAR Check: {'PASS' if results['south_africa_zar_check'] else 'FAIL'}")
-    print(f"✅ User Login: {'PASS' if results['user_login'] else 'FAIL'}")
-    print(f"✅ Non-Admin Access Denied: {'PASS' if results['user_revenue_access_denied'] else 'FAIL'}")
-    print(f"✅ 403 Status Check: {'PASS' if results['non_admin_403_check'] else 'FAIL'}")
+    if not james_driver_id:
+        # Use the first offender if james is not found
+        if offenders_data:
+            james_driver_id = offenders_data[0]["driver_id"]
+            james_driver_email = offenders_data[0].get("email", "unknown@test.com")
+            print(f"Using first offender driver_id: {james_driver_id}")
     
-    # Overall success check
-    all_tests_passed = all(results.values())
-    
-    print(f"\n🎯 ADMIN REVENUE ENDPOINT: {'✅ WORKING' if all_tests_passed else '❌ HAS ISSUES'}")
-    
-    if all_tests_passed:
-        print("\n🎉 SUCCESS: Admin revenue endpoint is working correctly!")
-        print("   - Admin can access the endpoint")
-        print("   - Response contains all required fields")
-        print("   - Country data is properly grouped")
-        print("   - South Africa has correct ZAR/R currency")
-        print("   - Non-admin users are properly denied access (403)")
+    # Step 5: Test POST /api/admin/drivers/{driver_id}/block-late
+    if james_driver_id:
+        print(f"\nStep 5: Testing Driver Blocking (driver_id: {james_driver_id})")
+        try:
+            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/block-late", headers=admin_headers)
+            if response.status_code == 200:
+                block_response = response.json()
+                message = block_response.get("message", "")
+                if "2 weeks" in message:
+                    results.add_result("Block Driver for Late Reports", True, f"Driver blocked: {message}")
+                else:
+                    results.add_result("Block Driver for Late Reports", False, f"Message doesn't mention 2 weeks: {message}")
+            else:
+                results.add_result("Block Driver for Late Reports", False, f"Status: {response.status_code}, Response: {response.text}")
+        except Exception as e:
+            results.add_result("Block Driver for Late Reports", False, f"Exception: {e}")
+        
+        # Step 6: Test blocking already blocked driver
+        print("\nStep 6: Testing Double Blocking Prevention")
+        try:
+            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/block-late", headers=admin_headers)
+            if response.status_code == 400:
+                error_response = response.json()
+                if "already blocked" in error_response.get("detail", "").lower():
+                    results.add_result("Prevent Double Blocking", True, "400 error returned for already blocked driver")
+                else:
+                    results.add_result("Prevent Double Blocking", False, f"Wrong error message: {error_response}")
+            else:
+                results.add_result("Prevent Double Blocking", False, f"Expected 400, got {response.status_code}")
+        except Exception as e:
+            results.add_result("Prevent Double Blocking", False, f"Exception: {e}")
     else:
-        print("\n⚠️  ISSUES FOUND:")
-        failed_tests = [test for test, passed in results.items() if not passed]
-        for test in failed_tests:
-            print(f"   - {test}")
+        results.add_result("Block Driver for Late Reports", False, "No driver_id available for blocking test")
+        results.add_result("Prevent Double Blocking", False, "No driver_id available for double blocking test")
+    
+    # Step 7: Test GET /api/admin/late-blocked-drivers
+    print("\nStep 7: Testing Late Blocked Drivers Endpoint")
+    try:
+        response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=admin_headers)
+        if response.status_code == 200:
+            blocked_drivers = response.json()
+            results.add_result("Get Late Blocked Drivers", True, f"Retrieved {len(blocked_drivers)} blocked drivers")
+            
+            # Verify response structure
+            if blocked_drivers:
+                driver = blocked_drivers[0]
+                required_fields = ["driver_id", "driver_name", "blocked_until", "report_count"]
+                missing_fields = [field for field in required_fields if field not in driver]
+                if missing_fields:
+                    results.add_result("Blocked Drivers Response Structure", False, f"Missing fields: {missing_fields}")
+                else:
+                    results.add_result("Blocked Drivers Response Structure", True, "All required fields present")
+                    
+                    # Check if the blocked driver is the one we just blocked
+                    if james_driver_id and driver["driver_id"] == james_driver_id:
+                        results.add_result("Blocked Driver Verification", True, "Previously blocked driver appears in list")
+                    else:
+                        results.add_result("Blocked Driver Verification", True, "Blocked drivers list populated")
+            else:
+                results.add_result("Blocked Drivers Response Structure", True, "No blocked drivers found (empty array)")
+        else:
+            results.add_result("Get Late Blocked Drivers", False, f"Status: {response.status_code}, Response: {response.text}")
+    except Exception as e:
+        results.add_result("Get Late Blocked Drivers", False, f"Exception: {e}")
+    
+    # Step 8: Test non-admin access to blocked drivers endpoint
+    print("\nStep 8: Testing Non-Admin Access to Blocked Drivers")
+    try:
+        user_token = get_auth_token(USER_CREDENTIALS)
+        if user_token:
+            user_headers = {"Authorization": f"Bearer {user_token}"}
+            response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=user_headers)
+            if response.status_code == 403:
+                results.add_result("Non-Admin Blocked Drivers Access", True, "403 Forbidden returned correctly")
+            else:
+                results.add_result("Non-Admin Blocked Drivers Access", False, f"Expected 403, got {response.status_code}")
+        else:
+            results.add_result("Non-Admin Blocked Drivers Access", False, "Could not get user token for testing")
+    except Exception as e:
+        results.add_result("Non-Admin Blocked Drivers Access", False, f"Exception: {e}")
+    
+    # Step 9: Test blocked driver login prevention
+    if james_driver_id and james_driver_email == "james@test.com":
+        print(f"\nStep 9: Testing Blocked Driver Login Prevention")
+        try:
+            # Try to login as the blocked driver
+            response = requests.post(f"{BACKEND_URL}/auth/login", json=DRIVER_CREDENTIALS)
+            if response.status_code == 403:
+                error_response = response.json()
+                if "blocked" in error_response.get("detail", "").lower():
+                    results.add_result("Blocked Driver Login Prevention", True, "403 error returned for blocked driver login")
+                else:
+                    results.add_result("Blocked Driver Login Prevention", False, f"Wrong error message: {error_response}")
+            elif response.status_code == 200:
+                results.add_result("Blocked Driver Login Prevention", False, "Blocked driver was able to login successfully")
+            else:
+                results.add_result("Blocked Driver Login Prevention", False, f"Unexpected status code: {response.status_code}")
+        except Exception as e:
+            results.add_result("Blocked Driver Login Prevention", False, f"Exception: {e}")
+    else:
+        results.add_result("Blocked Driver Login Prevention", False, "Cannot test - james@test.com not available for blocking")
+    
+    # Step 10: Test POST /api/admin/drivers/{driver_id}/unblock
+    if james_driver_id:
+        print(f"\nStep 10: Testing Driver Unblocking (driver_id: {james_driver_id})")
+        try:
+            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/unblock", headers=admin_headers)
+            if response.status_code == 200:
+                unblock_response = response.json()
+                message = unblock_response.get("message", "")
+                results.add_result("Unblock Driver", True, f"Driver unblocked: {message}")
+            else:
+                results.add_result("Unblock Driver", False, f"Status: {response.status_code}, Response: {response.text}")
+        except Exception as e:
+            results.add_result("Unblock Driver", False, f"Exception: {e}")
+        
+        # Step 11: Verify blocked drivers list is now empty (or doesn't contain our driver)
+        print("\nStep 11: Verifying Unblock Effect")
+        try:
+            response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=admin_headers)
+            if response.status_code == 200:
+                blocked_drivers = response.json()
+                blocked_driver_ids = [d["driver_id"] for d in blocked_drivers]
+                if james_driver_id not in blocked_driver_ids:
+                    results.add_result("Verify Unblock Effect", True, "Driver no longer appears in blocked drivers list")
+                else:
+                    results.add_result("Verify Unblock Effect", False, "Driver still appears in blocked drivers list")
+            else:
+                results.add_result("Verify Unblock Effect", False, f"Could not verify unblock: {response.status_code}")
+        except Exception as e:
+            results.add_result("Verify Unblock Effect", False, f"Exception: {e}")
+        
+        # Step 12: Test that unblocked driver can now login
+        if james_driver_email == "james@test.com":
+            print("\nStep 12: Testing Unblocked Driver Can Login")
+            try:
+                response = requests.post(f"{BACKEND_URL}/auth/login", json=DRIVER_CREDENTIALS)
+                if response.status_code == 200:
+                    login_response = response.json()
+                    if "token" in login_response:
+                        results.add_result("Unblocked Driver Login", True, "Unblocked driver can login successfully")
+                    else:
+                        results.add_result("Unblocked Driver Login", False, "Login successful but no token returned")
+                else:
+                    results.add_result("Unblocked Driver Login", False, f"Login failed: {response.status_code} - {response.text}")
+            except Exception as e:
+                results.add_result("Unblocked Driver Login", False, f"Exception: {e}")
+        else:
+            results.add_result("Unblocked Driver Login", False, "Cannot test - james@test.com not available")
+    else:
+        results.add_result("Unblock Driver", False, "No driver_id available for unblocking test")
+        results.add_result("Verify Unblock Effect", False, "No driver_id available for unblock verification")
+        results.add_result("Unblocked Driver Login", False, "No driver_id available for login test")
     
     return results
 
+def main():
+    """Run the late reports and driver blocking tests"""
+    print("Starting Comprehensive Late Reports & Driver Blocking Feature Tests...")
+    print(f"Backend URL: {BACKEND_URL}")
+    print(f"Test Time: {datetime.now().isoformat()}\n")
+    
+    results = test_late_reports_blocking()
+    results.summary()
+    
+    # Return appropriate exit code
+    return 0 if results.failed == 0 else 1
+
 if __name__ == "__main__":
-    test_admin_revenue_endpoint()
+    sys.exit(main())
