@@ -2166,6 +2166,78 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
         "pending_drivers": pending_drivers
     }
 
+@api_router.get("/admin/revenue")
+async def admin_revenue(current_user: dict = Depends(get_current_user)):
+    """Get detailed platform revenue breakdown by country with individual transactions."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    
+    revenue_docs = await db.platform_revenue.find().sort("created_at", -1).to_list(5000)
+    
+    # Build a map of job_id -> job for batch lookup
+    job_ids = list(set(doc.get("job_id") for doc in revenue_docs if doc.get("job_id")))
+    jobs_list = await db.jobs.find({"_id": {"$in": [ObjectId(jid) for jid in job_ids]}}).to_list(5000)
+    jobs_map = {str(j["_id"]): j for j in jobs_list}
+    
+    # Also need user info for job poster names
+    user_ids = list(set(j.get("user_id") for j in jobs_list if j.get("user_id")))
+    users_list = await db.users.find({"_id": {"$in": [ObjectId(uid) for uid in user_ids]}}).to_list(5000)
+    users_map = {str(u["_id"]): u for u in users_list}
+    
+    # Group by country
+    country_data = {}
+    transactions = []
+    total_revenue = 0
+    
+    for doc in revenue_docs:
+        commission = doc.get("commission", 0)
+        total_revenue += commission
+        
+        job = jobs_map.get(doc.get("job_id", ""), {})
+        country = job.get("country", "Unknown")
+        currency = job.get("currency", "USD")
+        currency_symbol = job.get("currency_symbol", "$")
+        
+        user = users_map.get(job.get("user_id", ""), {})
+        user_name = f"{user.get('full_name', '')} {user.get('surname', '')}".strip() or "Unknown"
+        
+        # Aggregate by country
+        if country not in country_data:
+            country_data[country] = {
+                "country": country,
+                "currency": currency,
+                "currency_symbol": currency_symbol,
+                "total_commission": 0,
+                "transaction_count": 0,
+            }
+        country_data[country]["total_commission"] += commission
+        country_data[country]["transaction_count"] += 1
+        
+        # Individual transaction
+        transactions.append({
+            "id": str(doc["_id"]),
+            "job_id": doc.get("job_id", ""),
+            "commission": commission,
+            "country": country,
+            "currency": currency,
+            "currency_symbol": currency_symbol,
+            "payment_method": doc.get("payment_method", "paystack"),
+            "user_name": user_name,
+            "item_type": job.get("item_type", ""),
+            "created_at": doc.get("created_at", datetime.utcnow()).isoformat(),
+        })
+    
+    # Sort countries by total commission descending
+    countries = sorted(country_data.values(), key=lambda c: c["total_commission"], reverse=True)
+    
+    return {
+        "total_revenue": total_revenue,
+        "countries": countries,
+        "transactions": transactions,
+    }
+
+
+
 @api_router.get("/admin/users")
 async def admin_get_users(
     country: Optional[str] = None,

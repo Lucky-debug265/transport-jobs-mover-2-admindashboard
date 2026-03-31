@@ -538,6 +538,18 @@ metadata:
           agent: "main"
           comment: "POST /api/driver/jobs/{id}/cancel endpoint fully tested. Cancellation correctly: resets job to pending, refunds user credits, removes driver assignment, creates user notification, enforces 48-hour pickup date rule. Tested with curl - all scenarios pass."
 
+  - task: "Admin Revenue Endpoint"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ PASS - Admin revenue endpoint (GET /api/admin/revenue) working perfectly. Admin login successful with credentials (moverinfo1@gmail.com/QA96LYnQizfV@NY). Response contains all required fields: total_revenue (3832.0), countries array with proper structure (country, currency, currency_symbol, total_commission, transaction_count), transactions array with complete details (id, job_id, commission, country, currency, currency_symbol, payment_method, user_name, item_type, created_at). South Africa data correctly shows ZAR currency with R symbol. Non-admin access properly denied with 403 status. All 9 test scenarios passed."
+
   - task: "Driver Quote Page Cancellation Notice"
     implemented: true
     working: true
@@ -574,3 +586,5 @@ agent_communication:
       message: "NEW: Driver available jobs vehicle type filtering verified. The GET /api/driver/available-jobs endpoint filters by driver's vehicle_type. Tested: James (van) sees 2 van jobs, does NOT see truck job. Notification logic also updated to filter by vehicle_type. Test this endpoint with multiple drivers: Login as james@test.com/Test1234! (van driver) - should only see van jobs. Create new test drivers for bus/bakkie to test cross-vehicle filtering. DB has 3 available jobs: 2 van, 1 truck."
     - agent: "testing"
       message: "✅ VEHICLE TYPE FILTERING TESTING COMPLETE - Comprehensive testing of Driver Available Jobs filtering feature completed successfully. RESULTS: 1) James (van driver) login ✅ - sees exactly 2 van jobs only, 2) Created and verified new truck driver ✅ - sees exactly 1 truck job only, 3) Cross-vehicle filtering confirmed ✅ - van drivers don't see truck jobs and vice versa, 4) Database verification ✅ - 3 available jobs total (2 van + 1 truck) with proper filtering, 5) Notification logic ✅ - also filters by vehicle_type during job creation. ALL TEST SCENARIOS PASSED - Vehicle type filtering is working perfectly as designed. Sub-types (bakkie_size, bus_seats) correctly ignored - only parent vehicle_type matters for filtering."
+    - agent: "testing"
+      message: "✅ ADMIN REVENUE ENDPOINT TESTING COMPLETE - All 5 requested test scenarios passed successfully: 1) Admin login ✅ (moverinfo1@gmail.com/QA96LYnQizfV@NY), 2) Admin revenue endpoint access ✅ (GET /api/admin/revenue returns 200), 3) Response structure validation ✅ (contains total_revenue: 3832.0, countries array, transactions array), 4) Country data structure ✅ (South Africa with ZAR currency and R symbol), 5) Access control ✅ (non-admin users get 403 Forbidden). Revenue data shows 4 transactions totaling R3832 commission from South Africa. All required fields present in response: total_revenue, countries (with country/currency/currency_symbol/total_commission/transaction_count), transactions (with id/job_id/commission/country/currency/currency_symbol/payment_method/user_name/item_type/created_at). Security working correctly - regular users cannot access admin endpoint."

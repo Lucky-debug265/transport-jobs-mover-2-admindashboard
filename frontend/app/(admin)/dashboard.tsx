@@ -44,6 +44,7 @@ interface DashboardData {
 
 const SIDEBAR_ITEMS = [
   { icon: 'home', label: 'Dashboard', route: '/(admin)/dashboard' },
+  { icon: 'trending-up', label: 'Platform Revenue', route: '/(admin)/revenue' },
   { icon: 'users', label: 'Total Users', route: '/(admin)/users' },
   { icon: 'check-circle', label: 'Verified Drivers', route: '/(admin)/verified-drivers' },
   { icon: 'clock', label: 'Pending Drivers', route: '/(admin)/pending-drivers' },
@@ -118,7 +119,11 @@ export default function AdminDashboard() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
       >
         {/* Revenue Card */}
-        <View style={styles.revenueCard}>
+        <TouchableOpacity
+          style={styles.revenueCard}
+          onPress={() => router.push('/(admin)/revenue')}
+          activeOpacity={0.8}
+        >
           <View style={styles.revenueIcon}>
             <Feather name="dollar-sign" size={32} color={COLORS.white} />
           </View>
@@ -126,7 +131,11 @@ export default function AdminDashboard() {
           <Text style={styles.revenueAmount}>
             ${data?.total_revenue?.toFixed(2) || '0.00'}
           </Text>
-        </View>
+          <View style={styles.revenueTap}>
+            <Text style={styles.revenueTapText}>Tap to view breakdown</Text>
+            <Feather name="chevron-right" size={14} color={COLORS.white} />
+          </View>
+        </TouchableOpacity>
 
         {/* Stats Grid */}
         <View style={styles.statsGrid}>
@@ -366,6 +375,17 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: COLORS.white,
     marginTop: 4,
+  },
+  revenueTap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 10,
+    gap: 4,
+    opacity: 0.75,
+  },
+  revenueTapText: {
+    fontSize: 12,
+    color: COLORS.white,
   },
   statsGrid: {
     flexDirection: 'row',

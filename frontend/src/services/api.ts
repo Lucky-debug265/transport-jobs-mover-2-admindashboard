@@ -136,6 +136,7 @@ export const adminAPI = {
   getLateReports: () => api.get('/admin/late-reports'),
   getSuggestions: () => api.get('/admin/suggestions'),
   respondSuggestion: (id: string, response: string) => api.post(`/admin/suggestions/${id}/respond`, null, { params: { response } }),
+  getRevenue: () => api.get('/admin/revenue'),
   getAdmins: () => api.get('/admin/admins'),
   createAdmin: (data: any) => api.post('/admin/admins', data),
   updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),
