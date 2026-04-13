@@ -133,7 +133,7 @@ export default function CreateJobScreen() {
       return;
     }
 
-    if (photos.length === 0) {
+    if (photos.length === 0 && formData.item_type !== 'people') {
       Alert.alert('Error', 'Please add at least one photo');
       return;
     }
@@ -501,7 +501,9 @@ export default function CreateJobScreen() {
 
         {/* Photos */}
         <View style={styles.photosSection}>
-          <Text style={styles.photosLabel}>Photos * (Max 3)</Text>
+          <Text style={styles.photosLabel}>
+            {formData.item_type === 'people' ? 'Photos (Optional, Max 3)' : 'Photos * (Max 3)'}
+          </Text>
           <View style={styles.photosGrid}>
             {photos.map((photo, index) => (
               <View key={index} style={styles.photoContainer}>
