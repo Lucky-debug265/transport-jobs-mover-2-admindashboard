@@ -212,6 +212,13 @@ class JobCreate(BaseModel):
     additional_info: Optional[str] = None
     is_fragile: bool = False
     photos: List[str] = []  # base64 encoded
+    # Bus / Small Vehicle specific fields
+    trip_type: Optional[str] = None  # short_trip, long_distance
+    number_of_people: Optional[str] = None
+    trip_direction: Optional[str] = None  # one_way, return
+    travel_days: Optional[str] = None
+    return_date: Optional[str] = None
+    special_requests: Optional[str] = None
 
 class JobUpdate(BaseModel):
     item_type: Optional[str] = None
@@ -801,6 +808,13 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
         "additional_info": data.additional_info,
         "is_fragile": data.is_fragile,
         "photos": data.photos,
+        # Bus / Small Vehicle fields
+        "trip_type": data.trip_type,
+        "number_of_people": data.number_of_people,
+        "trip_direction": data.trip_direction,
+        "travel_days": data.travel_days,
+        "return_date": data.return_date,
+        "special_requests": data.special_requests,
         "status": "pending",
         "country": user["country"],
         "province": user["province"],

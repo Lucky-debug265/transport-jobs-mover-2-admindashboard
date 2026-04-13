@@ -44,11 +44,21 @@ export default function CreateJobScreen() {
     bakkie_size: '',
     additional_info: '',
     is_fragile: false,
+    // Bus / Small Vehicle fields
+    trip_type: '',
+    number_of_people: '',
+    trip_direction: '',
+    travel_days: '',
+    return_date: '',
+    special_requests: '',
   });
   const [photos, setPhotos] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
+  const [showReturnCalendar, setShowReturnCalendar] = useState(false);
+
+  const isBusOrSmall = formData.vehicle_type === 'bus' || formData.vehicle_type === 'small_vehicle';
 
   // Get today's date in YYYY-MM-DD format for minDate
   const today = new Date();
@@ -321,6 +331,149 @@ export default function CreateJobScreen() {
           />
         )}
 
+        {/* Bus / Small Vehicle Extra Fields */}
+        {isBusOrSmall && (
+          <View style={styles.tripFieldsContainer}>
+            <View style={styles.tripFieldsHeader}>
+              <Feather name="navigation" size={16} color={COLORS.primary} />
+              <Text style={styles.tripFieldsTitle}>Trip Details</Text>
+            </View>
+
+            {/* Trip Type */}
+            <Dropdown
+              label="Trip Type *"
+              placeholder="Select trip type"
+              value={formData.trip_type}
+              options={[
+                { label: 'Short Trip', value: 'short_trip' },
+                { label: 'Long Distance Trip', value: 'long_distance' },
+              ]}
+              onSelect={(value) => setFormData({ ...formData, trip_type: value })}
+            />
+
+            {/* Number of People */}
+            <Input
+              label="Number of People *"
+              placeholder="How many passengers?"
+              value={formData.number_of_people}
+              onChangeText={(text) => setFormData({ ...formData, number_of_people: text.replace(/[^0-9]/g, '') })}
+              leftIcon="users"
+              keyboardType="numeric"
+            />
+
+            {/* Trip Direction */}
+            <Dropdown
+              label="Trip Direction *"
+              placeholder="Select trip direction"
+              value={formData.trip_direction}
+              options={[
+                { label: 'One Way Trip', value: 'one_way' },
+                { label: 'Return Trip', value: 'return' },
+              ]}
+              onSelect={(value) => setFormData({ ...formData, trip_direction: value, return_date: value === 'one_way' ? '' : formData.return_date })}
+            />
+
+            {/* Travel Days */}
+            <Input
+              label="How Many Days Traveling *"
+              placeholder="Number of days"
+              value={formData.travel_days}
+              onChangeText={(text) => setFormData({ ...formData, travel_days: text.replace(/[^0-9]/g, '') })}
+              leftIcon="sun"
+              keyboardType="numeric"
+            />
+
+            {/* Return Date (shown when return trip selected) */}
+            {formData.trip_direction === 'return' && (
+              <View>
+                <Text style={styles.fieldLabel}>Date of Return *</Text>
+                <TouchableOpacity
+                  style={styles.datePickerButton}
+                  onPress={() => setShowReturnCalendar(true)}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="calendar" size={20} color={COLORS.primary} />
+                  <Text style={[
+                    styles.datePickerText,
+                    !formData.return_date && styles.datePickerPlaceholder
+                  ]}>
+                    {formData.return_date || 'Select return date'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Special Requests */}
+            <Input
+              label="Special Requests (Optional)"
+              placeholder="Bring trailer (extra luggage space), wheelchair accessibility, etc..."
+              value={formData.special_requests}
+              onChangeText={(text) => setFormData({ ...formData, special_requests: text })}
+              multiline
+              numberOfLines={3}
+              style={{ height: 80, textAlignVertical: 'top' }}
+            />
+          </View>
+        )}
+
+        {/* Return Date Calendar Modal */}
+        <Modal
+          visible={showReturnCalendar}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowReturnCalendar(false)}
+        >
+          <TouchableOpacity
+            style={styles.calendarOverlay}
+            activeOpacity={1}
+            onPress={() => setShowReturnCalendar(false)}
+          >
+            <View style={styles.calendarContainer}>
+              <View style={styles.calendarHeader}>
+                <Text style={styles.calendarTitle}>Select Return Date</Text>
+                <TouchableOpacity onPress={() => setShowReturnCalendar(false)}>
+                  <Feather name="x" size={24} color={COLORS.darkGray} />
+                </TouchableOpacity>
+              </View>
+              <Calendar
+                minDate={formData.pickup_date || todayStr}
+                markedDates={
+                  formData.return_date
+                    ? {
+                        [formData.return_date]: {
+                          selected: true,
+                          selectedColor: COLORS.primary,
+                          selectedTextColor: '#FFFFFF',
+                        },
+                      }
+                    : {}
+                }
+                onDayPress={(day: any) => {
+                  setFormData({ ...formData, return_date: day.dateString });
+                  setShowReturnCalendar(false);
+                }}
+                theme={{
+                  backgroundColor: '#FFFFFF',
+                  calendarBackground: '#FFFFFF',
+                  todayTextColor: COLORS.primary,
+                  selectedDayBackgroundColor: COLORS.primary,
+                  selectedDayTextColor: '#FFFFFF',
+                  arrowColor: COLORS.primary,
+                  monthTextColor: COLORS.black,
+                  textDayFontSize: 15,
+                  textMonthFontSize: 16,
+                  textDayHeaderFontSize: 13,
+                  textDayFontWeight: '400',
+                  textMonthFontWeight: '600',
+                  textSectionTitleColor: COLORS.gray,
+                  dayTextColor: COLORS.black,
+                  textDisabledColor: '#D9D9D9',
+                }}
+              />
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
         {/* Additional Info */}
         <Input
           label="Additional Information"
@@ -493,6 +646,25 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: SIZES.radius,
     marginBottom: 16,
+  },
+  tripFieldsContainer: {
+    backgroundColor: COLORS.primary + '08',
+    borderRadius: SIZES.radiusLg,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.primary + '20',
+  },
+  tripFieldsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  tripFieldsTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.primary,
   },
   fragileText: {
     flex: 1,
