@@ -8,6 +8,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -58,9 +59,11 @@ export default function AdminLoginScreen() {
 
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <View style={styles.adminIcon}>
-              <Feather name="shield" size={32} color={COLORS.white} />
-            </View>
+            <Image
+              source={require('../../assets/mover-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
           </View>
           <Text style={styles.title}>Admin Portal</Text>
           <Text style={styles.subtitle}>Sign in to manage the platform</Text>
@@ -117,13 +120,10 @@ const styles = StyleSheet.create({
   logoContainer: {
     marginBottom: 24,
   },
-  adminIcon: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: COLORS.secondary,
-    alignItems: 'center',
-    justifyContent: 'center',
+  logoImage: {
+    width: 140,
+    height: 44,
+    borderRadius: 6,
   },
   title: {
     fontSize: 28,

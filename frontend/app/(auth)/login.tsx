@@ -8,6 +8,7 @@ import {
   Alert,
   KeyboardAvoidingView,
   Platform,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -80,8 +81,11 @@ export default function LoginScreen() {
 
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <Feather name="truck" size={32} color={COLORS.primary} />
-            <Text style={styles.logoText}>Mover</Text>
+            <Image
+              source={require('../../assets/mover-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
           </View>
           <Text style={styles.title}>Welcome Back</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
@@ -155,10 +159,10 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 24,
   },
-  logoText: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    color: COLORS.primary,
+  logoImage: {
+    width: 140,
+    height: 44,
+    borderRadius: 6,
   },
   title: {
     fontSize: 28,

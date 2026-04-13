@@ -43,7 +43,11 @@ export default function LandingPage() {
       {/* Hero Section */}
       <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
         <View style={styles.logoContainer}>
-          <Text style={styles.logoText}>Mover</Text>
+          <Image
+            source={require('../assets/mover-logo.png')}
+            style={styles.logoImage}
+            resizeMode="contain"
+          />
         </View>
         <Text style={styles.heroTitle}>Move Anything,{"\n"}Anywhere</Text>
         <Text style={styles.heroSubtitle}>
@@ -140,7 +144,11 @@ export default function LandingPage() {
       {/* Footer */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
         <View style={styles.footerLogo}>
-          <Text style={styles.footerLogoText}>Mover</Text>
+          <Image
+            source={require('../assets/mover-logo.png')}
+            style={styles.footerLogoImage}
+            resizeMode="contain"
+          />
         </View>
         <View style={styles.footerLinks}>
           <TouchableOpacity onPress={() => router.push('/terms')}>
@@ -175,10 +183,10 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 32,
   },
-  logoText: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: COLORS.white,
+  logoImage: {
+    width: 160,
+    height: 50,
+    borderRadius: 8,
   },
   heroTitle: {
     fontSize: 36,
@@ -353,10 +361,10 @@ const styles = StyleSheet.create({
     gap: 8,
     marginBottom: 16,
   },
-  footerLogoText: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: COLORS.primary,
+  footerLogoImage: {
+    width: 120,
+    height: 40,
+    borderRadius: 6,
   },
   footerLinks: {
     flexDirection: 'row',

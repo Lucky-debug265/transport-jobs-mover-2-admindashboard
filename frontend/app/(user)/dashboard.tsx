@@ -9,6 +9,7 @@ import {
   Modal,
   Alert,
   Dimensions,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -134,7 +135,11 @@ export default function UserDashboard() {
           <Feather name="menu" size={24} color={COLORS.white} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Mover</Text>
+          <Image
+            source={require('../../assets/mover-logo.png')}
+            style={styles.headerLogo}
+            resizeMode="contain"
+          />
         </View>
         <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>
           <Feather name="bell" size={24} color={COLORS.white} />
@@ -371,6 +376,11 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: 'bold',
     color: COLORS.white,
+  },
+  headerLogo: {
+    width: 120,
+    height: 36,
+    borderRadius: 6,
   },
   notifButton: {
     position: 'relative',

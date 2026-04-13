@@ -8,6 +8,7 @@ import {
   RefreshControl,
   Modal,
   Dimensions,
+  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -290,8 +291,11 @@ export default function AdminDashboard() {
           <View style={[styles.sidebarContainer, { paddingTop: insets.top + 20 }]}>
             <View style={styles.sidebarHeader}>
               <View style={styles.sidebarLogo}>
-                <Feather name="shield" size={32} color={COLORS.primary} />
-                <Text style={styles.sidebarLogoText}>Admin Panel</Text>
+                <Image
+                  source={require('../../assets/mover-logo.png')}
+                  style={styles.sidebarLogoImage}
+                  resizeMode="contain"
+                />
               </View>
               <TouchableOpacity onPress={() => setShowSidebar(false)}>
                 <Feather name="x" size={24} color={COLORS.black} />
@@ -537,10 +541,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  sidebarLogoText: {
-    fontSize: 18,
-    fontWeight: 'bold',
-    color: COLORS.black,
+  sidebarLogoImage: {
+    width: 120,
+    height: 38,
+    borderRadius: 6,
   },
   sidebarItems: {
     flex: 1,
