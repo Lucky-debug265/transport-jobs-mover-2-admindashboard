@@ -13,6 +13,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
@@ -81,11 +82,7 @@ export default function LoginScreen() {
 
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <Image
-              source={require('../../assets/mover-logo.png')}
-              style={styles.logoImage}
-              resizeMode="contain"
-            />
+            <Logo color={COLORS.primary} size="lg" />
           </View>
           <Text style={styles.title}>Welcome Back</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>

@@ -5,11 +5,11 @@ import {
   StyleSheet,
   ScrollView,
   TouchableOpacity,
-  Image,
   Dimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Logo } from '../src/components/Logo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES } from '../src/constants/theme';
 import { Button } from '../src/components/Button';
@@ -43,11 +43,7 @@ export default function LandingPage() {
       {/* Hero Section */}
       <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
         <View style={styles.logoContainer}>
-          <Image
-            source={require('../assets/mover-logo.png')}
-            style={styles.logoImage}
-            resizeMode="contain"
-          />
+          <Logo color="#FFFFFF" size="xl" />
         </View>
         <Text style={styles.heroTitle}>Move Anything,{"\n"}Anywhere</Text>
         <Text style={styles.heroSubtitle}>
@@ -144,11 +140,7 @@ export default function LandingPage() {
       {/* Footer */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
         <View style={styles.footerLogo}>
-          <Image
-            source={require('../assets/mover-logo.png')}
-            style={styles.footerLogoImage}
-            resizeMode="contain"
-          />
+          <Logo color={COLORS.primary} size="md" />
         </View>
         <View style={styles.footerLinks}>
           <TouchableOpacity onPress={() => router.push('/terms')}>

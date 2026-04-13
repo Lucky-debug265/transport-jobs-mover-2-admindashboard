@@ -15,6 +15,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { useAuthStore } from '../../src/store/authStore';
@@ -156,11 +157,7 @@ export default function DriverDashboard() {
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
           <View style={styles.headerCenter}>
-            <Image
-              source={require('../../assets/mover-logo.png')}
-              style={styles.headerLogo}
-              resizeMode="contain"
-            />
+            <Logo color="#FFFFFF" size="md" />
           </View>
         </View>
         
@@ -198,11 +195,7 @@ export default function DriverDashboard() {
           <Feather name="menu" size={24} color={COLORS.white} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-            <Image
-              source={require('../../assets/mover-logo.png')}
-              style={styles.headerLogo}
-              resizeMode="contain"
-            />
+            <Logo color="#FFFFFF" size="md" />
           </View>
         <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>
           <Feather name="bell" size={24} color={COLORS.white} />

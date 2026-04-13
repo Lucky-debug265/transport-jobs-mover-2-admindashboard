@@ -14,6 +14,7 @@ import {
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { Button } from '../../src/components/Button';
@@ -135,11 +136,7 @@ export default function UserDashboard() {
           <Feather name="menu" size={24} color={COLORS.white} />
         </TouchableOpacity>
         <View style={styles.headerCenter}>
-          <Image
-            source={require('../../assets/mover-logo.png')}
-            style={styles.headerLogo}
-            resizeMode="contain"
-          />
+          <Logo color="#FFFFFF" size="md" />
         </View>
         <TouchableOpacity onPress={() => setShowNotifications(true)} style={styles.notifButton}>
           <Feather name="bell" size={24} color={COLORS.white} />

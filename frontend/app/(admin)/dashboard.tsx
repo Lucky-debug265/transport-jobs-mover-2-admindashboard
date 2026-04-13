@@ -14,6 +14,7 @@ import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
 
@@ -291,11 +292,7 @@ export default function AdminDashboard() {
           <View style={[styles.sidebarContainer, { paddingTop: insets.top + 20 }]}>
             <View style={styles.sidebarHeader}>
               <View style={styles.sidebarLogo}>
-                <Image
-                  source={require('../../assets/mover-logo.png')}
-                  style={styles.sidebarLogoImage}
-                  resizeMode="contain"
-                />
+                <Logo color={COLORS.primary} size="md" />
               </View>
               <TouchableOpacity onPress={() => setShowSidebar(false)}>
                 <Feather name="x" size={24} color={COLORS.black} />
