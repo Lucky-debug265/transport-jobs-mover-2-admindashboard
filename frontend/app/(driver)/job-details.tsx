@@ -294,6 +294,62 @@ export default function DriverJobDetailsScreen() {
               <Text style={styles.additionalText}>{job.additional_info}</Text>
             </View>
           )}
+
+          {/* Trip Details (Bus / Small Vehicle) */}
+          {(job.trip_type || job.number_of_people || job.trip_direction) && (
+            <View style={styles.tripDetailsSection}>
+              <View style={styles.tripDetailsHeader}>
+                <Feather name="navigation" size={16} color={COLORS.primary} />
+                <Text style={styles.tripDetailsTitle}>Trip Details</Text>
+              </View>
+              <View style={styles.tripGrid}>
+                {job.trip_type && (
+                  <View style={styles.tripItem}>
+                    <Feather name="map" size={14} color={COLORS.gray} />
+                    <Text style={styles.tripItemLabel}>Trip Type</Text>
+                    <Text style={styles.tripItemValue}>
+                      {job.trip_type === 'short_trip' ? 'Short Trip' : 'Long Distance Trip'}
+                    </Text>
+                  </View>
+                )}
+                {job.number_of_people && (
+                  <View style={styles.tripItem}>
+                    <Feather name="users" size={14} color={COLORS.gray} />
+                    <Text style={styles.tripItemLabel}>People</Text>
+                    <Text style={styles.tripItemValue}>{job.number_of_people}</Text>
+                  </View>
+                )}
+                {job.trip_direction && (
+                  <View style={styles.tripItem}>
+                    <Feather name="repeat" size={14} color={COLORS.gray} />
+                    <Text style={styles.tripItemLabel}>Direction</Text>
+                    <Text style={styles.tripItemValue}>
+                      {job.trip_direction === 'one_way' ? 'One Way' : 'Return Trip'}
+                    </Text>
+                  </View>
+                )}
+                {job.travel_days && (
+                  <View style={styles.tripItem}>
+                    <Feather name="sun" size={14} color={COLORS.gray} />
+                    <Text style={styles.tripItemLabel}>Days</Text>
+                    <Text style={styles.tripItemValue}>{job.travel_days}</Text>
+                  </View>
+                )}
+              </View>
+              {job.return_date && (
+                <View style={styles.returnDateRow}>
+                  <Feather name="calendar" size={14} color={COLORS.primary} />
+                  <Text style={styles.returnDateText}>Return Date: {job.return_date}</Text>
+                </View>
+              )}
+              {job.special_requests && (
+                <View style={styles.specialRequestsBox}>
+                  <Text style={styles.specialRequestsLabel}>Special Requests</Text>
+                  <Text style={styles.specialRequestsText}>{job.special_requests}</Text>
+                </View>
+              )}
+            </View>
+          )}
         </View>
 
         {/* Photos */}
@@ -668,6 +724,76 @@ const styles = StyleSheet.create({
   additionalText: {
     fontSize: 14,
     color: COLORS.darkGray,
+  },
+  tripDetailsSection: {
+    marginTop: 12,
+    backgroundColor: COLORS.primary + '08',
+    borderRadius: SIZES.radius,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.primary + '20',
+  },
+  tripDetailsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  tripDetailsTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  tripGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  tripItem: {
+    width: '47%',
+    backgroundColor: COLORS.white,
+    borderRadius: 8,
+    padding: 10,
+    gap: 4,
+  },
+  tripItemLabel: {
+    fontSize: 11,
+    color: COLORS.gray,
+  },
+  tripItemValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  returnDateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+    backgroundColor: COLORS.white,
+    borderRadius: 8,
+    padding: 10,
+  },
+  returnDateText: {
+    fontSize: 13,
+    fontWeight: '500',
+    color: COLORS.primary,
+  },
+  specialRequestsBox: {
+    marginTop: 10,
+    backgroundColor: COLORS.white,
+    borderRadius: 8,
+    padding: 10,
+  },
+  specialRequestsLabel: {
+    fontSize: 11,
+    color: COLORS.gray,
+    marginBottom: 4,
+  },
+  specialRequestsText: {
+    fontSize: 13,
+    color: COLORS.darkGray,
+    lineHeight: 18,
   },
   cardTitle: {
     fontSize: 16,
