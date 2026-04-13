@@ -57,8 +57,20 @@ export default function CreateJobScreen() {
   const [gettingLocation, setGettingLocation] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showReturnCalendar, setShowReturnCalendar] = useState(false);
+  const [showTimePicker, setShowTimePicker] = useState(false);
+  const [selectedHour, setSelectedHour] = useState('08');
+  const [selectedMinute, setSelectedMinute] = useState('00');
+  const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>('AM');
 
   const isBusOrSmall = formData.vehicle_type === 'bus' || formData.vehicle_type === 'small_vehicle';
+
+  const HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
+  const MINUTES = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
+
+  const confirmTime = () => {
+    setFormData({ ...formData, pickup_time: `${selectedHour}:${selectedMinute} ${selectedPeriod}` });
+    setShowTimePicker(false);
+  };
 
   // Get today's date in YYYY-MM-DD format for minDate
   const today = new Date();
@@ -234,13 +246,20 @@ export default function CreateJobScreen() {
             </TouchableOpacity>
           </View>
           <View style={styles.halfInput}>
-            <Input
-              label="Time *"
-              placeholder="HH:MM"
-              value={formData.pickup_time}
-              onChangeText={(text) => setFormData({ ...formData, pickup_time: text })}
-              leftIcon="clock"
-            />
+            <Text style={styles.fieldLabel}>Time *</Text>
+            <TouchableOpacity
+              style={styles.datePickerButton}
+              onPress={() => setShowTimePicker(true)}
+              activeOpacity={0.7}
+            >
+              <Feather name="clock" size={20} color={COLORS.primary} />
+              <Text style={[
+                styles.datePickerText,
+                !formData.pickup_time && styles.datePickerPlaceholder
+              ]}>
+                {formData.pickup_time || 'Select time'}
+              </Text>
+            </TouchableOpacity>
           </View>
         </View>
 
@@ -298,6 +317,84 @@ export default function CreateJobScreen() {
                   textDisabledColor: '#D9D9D9',
                 }}
               />
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Time Picker Modal */}
+        <Modal
+          visible={showTimePicker}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowTimePicker(false)}
+        >
+          <TouchableOpacity
+            style={styles.calendarOverlay}
+            activeOpacity={1}
+            onPress={() => setShowTimePicker(false)}
+          >
+            <View style={styles.timePickerContainer} onStartShouldSetResponder={() => true}>
+              <View style={styles.calendarHeader}>
+                <Text style={styles.calendarTitle}>Select Time</Text>
+                <TouchableOpacity onPress={() => setShowTimePicker(false)}>
+                  <Feather name="x" size={24} color={COLORS.darkGray} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Preview */}
+              <View style={styles.timePreview}>
+                <Feather name="clock" size={20} color={COLORS.primary} />
+                <Text style={styles.timePreviewText}>{selectedHour}:{selectedMinute} {selectedPeriod}</Text>
+              </View>
+
+              {/* AM / PM Toggle */}
+              <View style={styles.periodRow}>
+                <TouchableOpacity
+                  style={[styles.periodBtn, selectedPeriod === 'AM' && styles.periodBtnActive]}
+                  onPress={() => setSelectedPeriod('AM')}
+                >
+                  <Text style={[styles.periodText, selectedPeriod === 'AM' && styles.periodTextActive]}>AM</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.periodBtn, selectedPeriod === 'PM' && styles.periodBtnActive]}
+                  onPress={() => setSelectedPeriod('PM')}
+                >
+                  <Text style={[styles.periodText, selectedPeriod === 'PM' && styles.periodTextActive]}>PM</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* Hours */}
+              <Text style={styles.timeLabel}>Hour</Text>
+              <View style={styles.timeGrid}>
+                {HOURS.map((h) => (
+                  <TouchableOpacity
+                    key={h}
+                    style={[styles.timeCell, selectedHour === h && styles.timeCellActive]}
+                    onPress={() => setSelectedHour(h)}
+                  >
+                    <Text style={[styles.timeCellText, selectedHour === h && styles.timeCellTextActive]}>{h}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Minutes */}
+              <Text style={styles.timeLabel}>Minute</Text>
+              <View style={styles.timeGrid}>
+                {MINUTES.map((m) => (
+                  <TouchableOpacity
+                    key={m}
+                    style={[styles.timeCell, selectedMinute === m && styles.timeCellActive]}
+                    onPress={() => setSelectedMinute(m)}
+                  >
+                    <Text style={[styles.timeCellText, selectedMinute === m && styles.timeCellTextActive]}>{m}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              {/* Confirm */}
+              <TouchableOpacity style={styles.timeConfirmBtn} onPress={confirmTime}>
+                <Text style={styles.timeConfirmText}>Confirm Time</Text>
+              </TouchableOpacity>
             </View>
           </TouchableOpacity>
         </Modal>
@@ -625,6 +722,100 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.25,
     shadowRadius: 12,
+  },
+  timePickerContainer: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 20,
+    width: '100%',
+    maxWidth: 380,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+  },
+  timePreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary + '10',
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    marginBottom: 16,
+  },
+  timePreviewText: {
+    fontSize: 28,
+    fontWeight: '700',
+    color: COLORS.primary,
+    letterSpacing: 1,
+  },
+  periodRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 16,
+  },
+  periodBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: SIZES.radius,
+    backgroundColor: COLORS.lightGray,
+    alignItems: 'center',
+  },
+  periodBtnActive: {
+    backgroundColor: COLORS.primary,
+  },
+  periodText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.gray,
+  },
+  periodTextActive: {
+    color: COLORS.white,
+  },
+  timeLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: COLORS.darkGray,
+    marginBottom: 8,
+  },
+  timeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 16,
+  },
+  timeCell: {
+    width: '14.5%',
+    paddingVertical: 10,
+    borderRadius: 8,
+    backgroundColor: COLORS.background,
+    alignItems: 'center',
+  },
+  timeCellActive: {
+    backgroundColor: COLORS.primary,
+  },
+  timeCellText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: COLORS.darkGray,
+  },
+  timeCellTextActive: {
+    color: COLORS.white,
+    fontWeight: '700',
+  },
+  timeConfirmBtn: {
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginTop: 4,
+  },
+  timeConfirmText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
   },
   calendarHeader: {
     flexDirection: 'row',
