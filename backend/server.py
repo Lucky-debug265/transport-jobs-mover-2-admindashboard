@@ -282,6 +282,15 @@ class DriverRating(BaseModel):
     rating: int  # 1-5
     comment: Optional[str] = None
 
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+    code: str
+    new_password: str
+
+
 # ============== AUTH ENDPOINTS ==============
 @api_router.post("/auth/register")
 async def register(data: UserRegister):
@@ -441,6 +450,77 @@ async def admin_login(data: UserLogin):
             "role": admin['role']
         }
     }
+
+
+@api_router.post("/auth/forgot-password")
+async def forgot_password(data: ForgotPasswordRequest):
+    """Send a 6-digit reset code to user's email."""
+    user = await db.users.find_one({"email": data.email.lower().strip()})
+    if not user:
+        # Don't reveal if email exists or not for security
+        return {"message": "If the email is registered, a reset code has been sent."}
+    
+    # Generate 6-digit code
+    import random
+    code = str(random.randint(100000, 999999))
+    expires_at = datetime.utcnow() + timedelta(minutes=15)
+    
+    # Store the reset code
+    await db.password_resets.delete_many({"email": data.email.lower().strip()})
+    await db.password_resets.insert_one({
+        "email": data.email.lower().strip(),
+        "code": code,
+        "expires_at": expires_at,
+        "created_at": datetime.utcnow()
+    })
+    
+    logger.info(f"Password reset code for {data.email}: {code}")
+    
+    # Try to send email (may fail silently if SMTP not configured)
+    asyncio.create_task(send_email(
+        data.email,
+        "Mover - Password Reset Code",
+        f"""
+        <h2>Password Reset</h2>
+        <p>Your password reset code is:</p>
+        <h1 style='color: #16A34A; letter-spacing: 4px;'>{code}</h1>
+        <p>This code expires in 15 minutes.</p>
+        <p>If you didn't request this, please ignore this email.</p>
+        """
+    ))
+    
+    return {"message": "If the email is registered, a reset code has been sent."}
+
+@api_router.post("/auth/reset-password")
+async def reset_password(data: ResetPasswordRequest):
+    """Verify reset code and set new password."""
+    reset_doc = await db.password_resets.find_one({
+        "email": data.email.lower().strip(),
+        "code": data.code
+    })
+    
+    if not reset_doc:
+        raise HTTPException(status_code=400, detail="Invalid reset code")
+    
+    if reset_doc["expires_at"] < datetime.utcnow():
+        await db.password_resets.delete_one({"_id": reset_doc["_id"]})
+        raise HTTPException(status_code=400, detail="Reset code has expired. Please request a new one.")
+    
+    if len(data.new_password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    
+    hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt())
+    
+    await db.users.update_one(
+        {"email": data.email.lower().strip()},
+        {"$set": {"password": hashed.decode('utf-8')}}
+    )
+    
+    # Clean up used code
+    await db.password_resets.delete_many({"email": data.email.lower().strip()})
+    
+    return {"message": "Password has been reset successfully. You can now sign in with your new password."}
+
 
 # ============== USER ENDPOINTS ==============
 @api_router.get("/user/profile")
