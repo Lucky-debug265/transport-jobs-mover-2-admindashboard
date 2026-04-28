@@ -76,7 +76,7 @@ export const jobAPI = {
   rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
   getHistory: () => api.get('/jobs/history/user'),
   driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
-  driverStart: (id: string) => api.post(`/driver/jobs/${id}/start`),
+  driverStart: (id: string, pickup_photos: string[]) => api.post(`/driver/jobs/${id}/start`, { pickup_photos }),
   getReviewPending: () => api.get('/jobs/review-pending'),
   markReviewPrompted: (id: string) => api.post(`/jobs/${id}/review-prompted`),
 };
@@ -147,6 +147,10 @@ export const adminAPI = {
   respondSuggestion: (id: string, response: string) => api.post(`/admin/suggestions/${id}/respond`, null, { params: { response } }),
   getRevenue: () => api.get('/admin/revenue'),
   getJobsStarted: () => api.get('/admin/jobs-started'),
+  getInProgress: () => api.get('/admin/in-progress'),
+  toggleCheckbox: (jobId: string, checkbox: 'pickup' | 'complete', value: boolean) =>
+    api.post(`/admin/jobs/${jobId}/toggle-checkbox`, { checkbox, value }),
+  getAuditLogs: (entity_id?: string) => api.get('/admin/audit-logs', { params: { entity_id } }),
   getAdmins: () => api.get('/admin/admins'),
   createAdmin: (data: any) => api.post('/admin/admins', data),
   updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),

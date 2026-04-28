@@ -10,7 +10,9 @@ import {
   TextInput,
   Linking,
   RefreshControl,
+  Modal,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,6 +42,8 @@ export default function DriverJobDetailsScreen() {
   const [editingQuote, setEditingQuote] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
+  const [showPickupPhotoModal, setShowPickupPhotoModal] = useState(false);
+  const [pickupPhotos, setPickupPhotos] = useState<string[]>([]);
 
   const loadJob = async () => {
     try {
@@ -107,28 +111,49 @@ export default function DriverJobDetailsScreen() {
   };
 
   const handleStartJob = () => {
-    Alert.alert(
-      'Start Job',
-      'Confirm that you are starting this job now. The customer will be notified.',
-      [
-        { text: 'Not Yet', style: 'cancel' },
-        {
-          text: 'Yes, Start Job',
-          onPress: async () => {
-            setStartingJob(true);
-            try {
-              await jobAPI.driverStart(id as string);
-              Alert.alert('Job Started', 'The customer has been notified that you have started the job.');
-              loadJob();
-            } catch (error: any) {
-              Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
-            } finally {
-              setStartingJob(false);
-            }
-          },
-        },
-      ]
-    );
+    // Open the photo upload modal — driver must upload 1-3 pickup photos before starting
+    setPickupPhotos([]);
+    setShowPickupPhotoModal(true);
+  };
+
+  const pickPickupPhoto = async () => {
+    if (pickupPhotos.length >= 3) {
+      Alert.alert('Limit Reached', 'Maximum 3 pickup photos');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.5,
+      base64: true,
+    });
+    if (!result.canceled && result.assets[0].base64) {
+      setPickupPhotos([...pickupPhotos, `data:image/jpeg;base64,${result.assets[0].base64}`]);
+    }
+  };
+
+  const removePickupPhoto = (index: number) => {
+    setPickupPhotos(pickupPhotos.filter((_, i) => i !== index));
+  };
+
+  const submitStartJob = async () => {
+    if (pickupPhotos.length < 1) {
+      Alert.alert('Photos Required', 'Please upload at least 1 pickup photo');
+      return;
+    }
+    setStartingJob(true);
+    try {
+      await jobAPI.driverStart(id as string, pickupPhotos);
+      setShowPickupPhotoModal(false);
+      setPickupPhotos([]);
+      Alert.alert('Job Started', 'The customer has been notified that you have started the job.');
+      loadJob();
+    } catch (error: any) {
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
+    } finally {
+      setStartingJob(false);
+    }
   };
 
   const handleSubmitQuote = async () => {
@@ -607,6 +632,76 @@ export default function DriverJobDetailsScreen() {
         imageUri={viewerImage || ''}
         onClose={() => setViewerImage(null)}
       />
+
+      {/* Pickup Photos Modal — required to start the job */}
+      <Modal
+        visible={showPickupPhotoModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => !startingJob && setShowPickupPhotoModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Pickup Photos</Text>
+              <TouchableOpacity
+                onPress={() => !startingJob && setShowPickupPhotoModal(false)}
+                disabled={startingJob}
+              >
+                <Feather name="x" size={24} color={COLORS.darkGray} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              Upload 1–3 photos of the items at pickup before starting the job.
+            </Text>
+
+            <View style={styles.photosRow}>
+              {pickupPhotos.map((uri, idx) => (
+                <View key={idx} style={styles.photoThumb}>
+                  <Image source={{ uri }} style={styles.photoThumbImg} />
+                  <TouchableOpacity
+                    style={styles.photoRemoveBtn}
+                    onPress={() => removePickupPhoto(idx)}
+                    disabled={startingJob}
+                  >
+                    <Feather name="x" size={14} color={COLORS.white} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {pickupPhotos.length < 3 && (
+                <TouchableOpacity
+                  style={styles.addPhotoBtn}
+                  onPress={pickPickupPhoto}
+                  disabled={startingJob}
+                >
+                  <Feather name="camera" size={26} color={COLORS.primary} />
+                  <Text style={styles.addPhotoText}>Add</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <Text style={styles.photoCountText}>
+              {pickupPhotos.length} of 3 photos uploaded
+            </Text>
+
+            <TouchableOpacity
+              style={[
+                styles.confirmStartBtn,
+                pickupPhotos.length < 1 && styles.confirmStartBtnDisabled,
+              ]}
+              onPress={submitStartJob}
+              disabled={startingJob || pickupPhotos.length < 1}
+              activeOpacity={0.8}
+            >
+              <Feather name="play-circle" size={20} color={COLORS.white} />
+              <Text style={styles.confirmStartText}>
+                {startingJob ? 'Starting...' : 'Confirm & Start Job'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1057,5 +1152,102 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: COLORS.danger,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: 32,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+  },
+  modalSubtitle: {
+    fontSize: 13,
+    color: COLORS.gray,
+    marginBottom: 16,
+    lineHeight: 18,
+  },
+  photosRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginBottom: 8,
+  },
+  photoThumb: {
+    width: 90,
+    height: 90,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  photoThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  photoRemoveBtn: {
+    position: 'absolute',
+    top: 4,
+    right: 4,
+    backgroundColor: COLORS.danger,
+    borderRadius: 12,
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addPhotoBtn: {
+    width: 90,
+    height: 90,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: COLORS.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  addPhotoText: {
+    fontSize: 12,
+    color: COLORS.primary,
+    fontWeight: '600',
+  },
+  photoCountText: {
+    fontSize: 12,
+    color: COLORS.gray,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  confirmStartBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    gap: 8,
+  },
+  confirmStartBtnDisabled: {
+    backgroundColor: COLORS.lightGray,
+  },
+  confirmStartText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.white,
   },
 });

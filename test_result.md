@@ -599,6 +599,37 @@ metadata:
           comment: "✅ PASS - Comprehensive testing of Late Reports & Driver Blocking feature completed successfully. ALL 16 TEST SCENARIOS PASSED: 1) GET /api/admin/late-report-offenders ✅ - Returns 3 offenders with report_count >=3, all required fields (driver_id, driver_name, report_count, is_blocked, reports array), proper access control (403 for non-admin). 2) POST /api/admin/drivers/{driver_id}/block-late ✅ - Blocks driver for 2 weeks, prevents double blocking (400 error), sends notification. 3) GET /api/admin/late-blocked-drivers ✅ - Returns blocked drivers with all required fields (driver_id, driver_name, blocked_until, report_count), proper access control. 4) POST /api/admin/drivers/{driver_id}/unblock ✅ - Unblocks driver successfully, removes from blocked list. 5) Blocked driver login prevention ✅ - Returns 403 error for blocked drivers, allows login after unblock. All endpoints working perfectly with proper security controls, data validation, and business logic. Feature is production-ready."
 
 backend:
+  - task: "In-Progress Jobs Tab + Pickup Photos + Admin Override (Phase 1)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Phase 1 of the In-Progress feature.
+            CHANGES:
+            1. POST /api/driver/jobs/{job_id}/start  — now REQUIRES body {"pickup_photos": [..]} with 1-3 base64 photos; returns 400 if missing/invalid. On success, sets pickup_checkbox=true, started_at=now, pickup_photos=[..], job_started=true.
+            2. POST /api/jobs/{job_id}/complete (existing) — now also sets complete_checkbox=true alongside status=completed.
+            3. NEW GET /api/admin/in-progress — returns all jobs with job_started=true AND (status in [paid,in_progress] OR completed within last 1 hour). Each item carries: pickup_checkbox, complete_checkbox, badge ("In Progress"/"Completed"), pickup_photos. Admin-only (403 otherwise).
+            4. NEW POST /api/admin/jobs/{job_id}/toggle-checkbox — body {"checkbox":"pickup"|"complete","value":bool}. Updates job, side-effect-flips status/started_at when appropriate, writes audit log entry to db.audit_logs.
+            5. NEW GET /api/admin/audit-logs?entity_id=... — returns audit log feed (most recent first).
+            TEST FOCUS:
+            - Driver start without photos → 400.
+            - Driver start with 1-3 photos → 200, pickup_checkbox/job_started/started_at/pickup_photos set in DB.
+            - Driver start with 4+ photos → 400.
+            - Admin GET /admin/in-progress → 200, returns job after start; pickup_checkbox=true, complete_checkbox=false, badge="In Progress".
+            - User POST /jobs/{id}/complete → flips status=completed AND complete_checkbox=true; admin endpoint shows badge="Completed" and remains visible until 1hr after completed_at.
+            - Admin toggle-checkbox pickup→true on a job not yet started: also sets job_started=true. Audit log entry created.
+            - Admin toggle-checkbox complete→true on a paid job: flips status=completed, completed_at set, audit logged.
+            - Non-admin tries any /admin endpoint → 403.
+        - working: true
+          agent: "testing"
+          comment: "✅ ALL 77 CHECKS PASS — Comprehensive Phase 1 backend test suite executed against /app/backend_test.py. Seeded 7 jobs in DB (paid/assigned to james, completed-30min, completed-2h, paid/unassigned) plus matching quotes, then exercised every endpoint. (1) POST /api/driver/jobs/{id}/start: empty payload → 400; empty pickup_photos array → 400; 4 photos → 400; non-driver (user) → 403; driver-not-assigned → 403; valid 1-photo POST → 200 with DB job_started=true, pickup_checkbox=true, started_at set as datetime, pickup_photos=[<dataURI>] persisted; second start on same job → 400 'already started'. 3-photo start also persists all 3 photos. (2) POST /api/jobs/{id}/complete: as user on a started+paid job → 200, DB shows status=completed, complete_checkbox=true, completed_at set. (3) GET /api/admin/in-progress: non-admin → 403; admin → 200 array. Job A (paid+started) shows badge='In Progress', pickup_checkbox=true, complete_checkbox=false, status=paid, amount_paid=1500, driver_name='James Mokoena', and all required fields (id, job_id_short, user_name, driver_name, amount_paid, currency_symbol, item_type, status, pickup_checkbox, complete_checkbox, badge, started_at, completed_at, pickup_location, dropoff_location, pickup_photos). Recently completed jobs (30min, just-completed) appear with badge='Completed' and complete_checkbox=true. Long-completed (2h ago) job correctly EXCLUDED. (4) POST /api/admin/jobs/{id}/toggle-checkbox: non-admin → 403; checkbox='other' → 400; value='yes' (string) → 400; valid pickup→true on not-started job → 200 with DB pickup_checkbox=true, side-effect job_started=true, started_at set; valid complete→true on paid job → 200 with DB complete_checkbox=true, status=completed, completed_at set. db.audit_logs entries verified: action='toggle_checkbox', entity='job', entity_id matches, details={checkbox, from:false, to:true}. (5) GET /api/admin/audit-logs: non-admin → 403; admin → 200 list sorted desc by created_at; each item carries id, actor_id, actor_name, actor_type, action, entity, entity_id, details, created_at; ?entity_id=<job> filter returns only matching entries. Cleanup removed all seeded data. Feature is production-ready."
+
   - task: "Re-enable Driver Withdrawal Time Limits (Mon/Tue/Thu 8am-5pm)"
     implemented: true
     working: true
@@ -646,12 +677,6 @@ agent_communication:
     - agent: "testing"
       message: "✅ STORE REVIEW PROMPT FRONTEND E2E COMPLETE — User and Driver modals both render the 'Enjoying Mover?' dialog with 'Rate Us' and 'Maybe Later' on dashboard load when an eligible completed-30min job exists. Both buttons dismiss the modal and trigger POST /api/jobs/{id}/review-prompted (verified by subsequent GET /api/jobs/review-pending no longer returning the seeded job). On web, 'Rate Us' falls through to Linking.openURL(store URL) which silently no-ops in preview — expected. Negative test (completed_at=10m) was inconclusive in our env because additional older completed jobs exist for sarah; backend correctly returns the next eligible one. Recommend main agent treat feature as PASS and move on."
 
-test_plan:
-  current_focus: []
-  stuck_tasks: []
-  test_all: false
-  test_priority: "high_first"
-
 agent_communication:
     - agent: "main"
       message: "Login fix applied: 1) Emails now trimmed+lowercased in both register and login. 2) Admin email on user login page now gives helpful message. 3) Theme changed to #16A34A. 4) Admin Login link added to login page. Please test all 3 login flows and take screenshots. Credentials: User=sarah@test.com/Test1234!, Driver=james@test.com/Test1234!, Admin=moverinfo1@gmail.com/QA96LYnQizfV@NY (admin login page). IMPORTANT: On the login page, type the credentials, do NOT paste. If login fails, try registering a new account first."
@@ -679,3 +704,11 @@ agent_communication:
       message: "❌ STORE REVIEW PROMPT — CRITICAL ROUTE-ORDER BUG FOUND. GET /api/jobs/review-pending always returns 500 'Internal Server Error'. ROOT CAUSE: In /app/backend/server.py the route GET /jobs/{job_id} is registered at line 967, BEFORE GET /jobs/review-pending at line 1137. FastAPI matches routes in declaration order, so the literal path 'review-pending' is captured by {job_id}, then the handler calls ObjectId('review-pending') and crashes with bson.errors.InvalidId (verified in /var/log/supervisor/backend.err.log). FIX: Move the @api_router.get('/jobs/review-pending') decorator/handler ABOVE the @api_router.get('/jobs/{job_id}') handler (e.g., place it before line 967). Also recommend adding any future literal /jobs/<word> GET routes above the param route. WHAT WORKS today: ✅ Auth required (401 without token, both endpoints). ✅ POST /api/jobs/{job_id}/review-prompted as user — 200 + DB user_review_prompted=true. ✅ POST as driver — 200 + DB driver_review_prompted=true. ✅ Per-role independence at DB level (user POST does not set driver flag). All POST scenarios pass. The 6 failing scenarios (1, 2, 4, 5a, 5c, 7) are blocked solely by the GET 500 — please retest GET after main agent reorders routes. Test script: /app/backend_test.py."
     - agent: "testing"
       message: "✅ STORE REVIEW PROMPT RETEST — Route-order fix verified, 17/17 scenarios PASS. Backend logs confirm GET /api/jobs/review-pending now returns 200 (previously 500). All requested scenarios pass: (1) GET review-pending as user returns the seeded job. (2) POST review-prompted as user → 200, subsequent GET excludes that job. (3) Same flow as driver (james) → 200, driver_review_prompted=true, subsequent GET excludes that job. (4) Per-role independence preserved at DB and API level. (5) Auth still required (401 without token on both endpoints). Feature production-ready. No further backend retesting required."
+    - agent: "testing"
+      message: "✅ IN-PROGRESS JOBS PHASE 1 — 77/77 backend checks PASS. Re-wrote /app/backend_test.py to seed 7 jobs in MongoDB (paid/assigned-to-james, just-completed, completed-30min, completed-2h, paid/unassigned) plus matching quotes, then ran end-to-end tests against the public REACT_APP_BACKEND_URL/api. Results per endpoint: (1) POST /driver/jobs/{id}/start — empty/missing pickup_photos → 400, >3 photos → 400, non-driver → 403, unassigned driver → 403, valid 1- and 3-photo POSTs → 200 with DB job_started=true, pickup_checkbox=true, started_at(datetime), pickup_photos persisted; double-start → 400. (2) POST /jobs/{id}/complete — sets status=completed, complete_checkbox=true, completed_at. (3) GET /admin/in-progress — non-admin 403; admin returns paid+started job with badge='In Progress' (pickup=true, complete=false), recent-completed job (≤1h) with badge='Completed', and correctly EXCLUDES jobs completed >1h ago. All required fields present. (4) POST /admin/jobs/{id}/toggle-checkbox — bad payloads (checkbox='other', value='yes') → 400; non-admin → 403; pickup→true side-effects job_started=true + started_at; complete→true side-effects status=completed + completed_at; each successful toggle inserts an audit log with action='toggle_checkbox', entity='job', details={checkbox, from, to}. (5) GET /admin/audit-logs — non-admin 403; admin returns sorted-desc list with all required fields (id, actor_id, actor_name, actor_type, action, entity, entity_id, details, created_at); ?entity_id filter works. Feature is production-ready. No changes needed."
+
+test_plan:
+  current_focus: []
+  stuck_tasks: []
+  test_all: false
+  test_priority: "high_first"

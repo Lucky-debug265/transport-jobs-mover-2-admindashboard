@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query, Body
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import HTMLResponse, StreamingResponse
 from dotenv import load_dotenv
@@ -1129,7 +1129,7 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     # Update job status
     await db.jobs.update_one(
         {"_id": ObjectId(job_id)},
-        {"$set": {"status": "completed", "completed_at": datetime.utcnow()}}
+        {"$set": {"status": "completed", "completed_at": datetime.utcnow(), "complete_checkbox": True}}
     )
     
     # Move pending balance to available for driver
@@ -1183,10 +1183,14 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
 
 # ============== DRIVER START JOB ENDPOINT ==============
 @api_router.post("/driver/jobs/{job_id}/start")
-async def driver_start_job(job_id: str, current_user: dict = Depends(get_current_user)):
-    """Driver marks a paid job as started."""
+async def driver_start_job(job_id: str, payload: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
+    """Driver marks a paid job as started. Requires 1-3 pickup photos (base64 strings)."""
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can start jobs")
+    
+    pickup_photos = payload.get("pickup_photos") or []
+    if not isinstance(pickup_photos, list) or len(pickup_photos) < 1 or len(pickup_photos) > 3:
+        raise HTTPException(status_code=400, detail="Please upload between 1 and 3 pickup photos")
     
     job = await db.jobs.find_one({"_id": ObjectId(job_id)})
     if not job:
@@ -1201,11 +1205,15 @@ async def driver_start_job(job_id: str, current_user: dict = Depends(get_current
     if job.get("job_started"):
         raise HTTPException(status_code=400, detail="Job has already been started")
     
+    now = datetime.utcnow()
     await db.jobs.update_one(
         {"_id": ObjectId(job_id)},
         {"$set": {
             "job_started": True,
-            "job_started_at": datetime.utcnow()
+            "job_started_at": now,
+            "started_at": now,
+            "pickup_photos": pickup_photos,
+            "pickup_checkbox": True,
         }}
     )
     
@@ -2493,6 +2501,151 @@ async def admin_jobs_started(current_user: dict = Depends(get_current_user)):
     return result
 
 
+
+# ============== ADMIN: IN-PROGRESS JOBS (Phase 1) ==============
+@api_router.get("/admin/in-progress")
+async def admin_in_progress(current_user: dict = Depends(get_current_user)):
+    """All in-progress jobs (job_started=True). Auto-removes completed jobs older than 1 hour."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+
+    query = {
+        "job_started": True,
+        "$or": [
+            {"status": {"$in": ["paid", "in_progress"]}},
+            {"status": "completed", "completed_at": {"$gte": one_hour_ago}},
+        ],
+    }
+
+    jobs = await db.jobs.find(query).sort("started_at", -1).to_list(500)
+
+    result = []
+    for job in jobs:
+        user = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+        user_name = f"{user.get('full_name', '')} {user.get('surname', '')}".strip() if user else "Unknown"
+
+        driver_name = "Unassigned"
+        if job.get("assigned_driver_id"):
+            driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+            if driver:
+                driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip()
+
+        quote = await db.quotes.find_one({"job_id": str(job["_id"]), "status": {"$in": ["accepted", "paid", "completed"]}})
+        amount_paid = quote["amount"] if quote else 0
+
+        is_completed = job.get("status") == "completed"
+        pickup_done = bool(job.get("pickup_checkbox", job.get("job_started", False)))
+        complete_done = bool(job.get("complete_checkbox", is_completed))
+        badge = "Completed" if is_completed else "In Progress"
+
+        result.append({
+            "id": str(job["_id"]),
+            "job_id_short": str(job["_id"])[:8],
+            "user_name": user_name,
+            "driver_name": driver_name,
+            "amount_paid": amount_paid,
+            "currency_symbol": job.get("currency_symbol", "$"),
+            "currency": job.get("currency", "USD"),
+            "item_type": job.get("item_type", ""),
+            "status": job.get("status"),
+            "pickup_checkbox": pickup_done,
+            "complete_checkbox": complete_done,
+            "badge": badge,
+            "started_at": job.get("started_at", "").isoformat() if isinstance(job.get("started_at"), datetime) else job.get("started_at"),
+            "completed_at": job.get("completed_at", "").isoformat() if isinstance(job.get("completed_at"), datetime) else job.get("completed_at"),
+            "pickup_location": job.get("pickup_location", ""),
+            "dropoff_location": job.get("dropoff_location", ""),
+            "pickup_photos": job.get("pickup_photos", []),
+        })
+
+    return result
+
+
+@api_router.post("/admin/jobs/{job_id}/toggle-checkbox")
+async def admin_toggle_checkbox(
+    job_id: str,
+    payload: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Admin override: tick/untick pickup_checkbox or complete_checkbox.
+    Body: {"checkbox": "pickup" | "complete", "value": true | false}. Audit-logged."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    checkbox = payload.get("checkbox")
+    value = payload.get("value")
+    if checkbox not in ("pickup", "complete") or not isinstance(value, bool):
+        raise HTTPException(status_code=400, detail="Invalid payload. Expected checkbox=pickup|complete and value=bool")
+
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    field = "pickup_checkbox" if checkbox == "pickup" else "complete_checkbox"
+    previous = bool(job.get(field, False))
+
+    update_doc = {field: value}
+    if checkbox == "complete" and value and job.get("status") != "completed":
+        update_doc["status"] = "completed"
+        update_doc["completed_at"] = datetime.utcnow()
+    if checkbox == "pickup" and value and not job.get("job_started"):
+        update_doc["job_started"] = True
+        update_doc["started_at"] = datetime.utcnow()
+        update_doc["job_started_at"] = datetime.utcnow()
+
+    await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_doc})
+
+    await db.audit_logs.insert_one({
+        "actor_id": current_user["user_id"],
+        "actor_type": "admin",
+        "action": "toggle_checkbox",
+        "entity": "job",
+        "entity_id": job_id,
+        "details": {"checkbox": checkbox, "from": previous, "to": value},
+        "created_at": datetime.utcnow(),
+    })
+
+    return {"message": "Checkbox updated", "checkbox": checkbox, "value": value}
+
+
+@api_router.get("/admin/audit-logs")
+async def admin_get_audit_logs(
+    entity_id: Optional[str] = None,
+    limit: int = 100,
+    current_user: dict = Depends(get_current_user),
+):
+    """Audit log feed (most recent first). Optional filter by entity_id (job)."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    query = {}
+    if entity_id:
+        query["entity_id"] = entity_id
+
+    logs = await db.audit_logs.find(query).sort("created_at", -1).to_list(min(max(limit, 1), 500))
+    out = []
+    for log in logs:
+        actor_name = "Unknown admin"
+        try:
+            admin = await db.admins.find_one({"_id": ObjectId(log.get("actor_id"))})
+            if admin:
+                actor_name = admin.get("email") or admin.get("full_name") or actor_name
+        except Exception:
+            pass
+        out.append({
+            "id": str(log["_id"]),
+            "actor_id": log.get("actor_id"),
+            "actor_name": actor_name,
+            "actor_type": log.get("actor_type"),
+            "action": log.get("action"),
+            "entity": log.get("entity"),
+            "entity_id": log.get("entity_id"),
+            "details": log.get("details", {}),
+            "created_at": log.get("created_at").isoformat() if isinstance(log.get("created_at"), datetime) else log.get("created_at"),
+        })
+    return out
 
 
 @api_router.get("/admin/users")
