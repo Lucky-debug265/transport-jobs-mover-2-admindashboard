@@ -1,0 +1,173 @@
+import React, { useState, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  Modal,
+  TouchableOpacity,
+  Platform,
+  Linking,
+} from 'react-native';
+import * as StoreReview from 'expo-store-review';
+import { Feather } from '@expo/vector-icons';
+import { COLORS, SIZES } from '../constants/theme';
+import { jobAPI } from '../services/api';
+
+const APP_STORE_URL = 'https://apps.apple.com/app/com.mover.app';
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.mover.app';
+
+export const ReviewPrompt: React.FC = () => {
+  const [visible, setVisible] = useState(false);
+  const [jobId, setJobId] = useState<string | null>(null);
+
+  useEffect(() => {
+    checkForReviewPrompt();
+  }, []);
+
+  const checkForReviewPrompt = async () => {
+    try {
+      const res = await jobAPI.getReviewPending();
+      if (res.data.job) {
+        setJobId(res.data.job.id);
+        setVisible(true);
+      }
+    } catch {
+      // Silently ignore
+    }
+  };
+
+  const dismiss = async () => {
+    setVisible(false);
+    if (jobId) {
+      try {
+        await jobAPI.markReviewPrompted(jobId);
+      } catch {
+        // Silently ignore
+      }
+    }
+  };
+
+  const handleRate = async () => {
+    if (jobId) {
+      try {
+        await jobAPI.markReviewPrompted(jobId);
+      } catch {
+        // Silently ignore
+      }
+    }
+    setVisible(false);
+
+    // Try native in-app review first
+    const canUseNative = await StoreReview.isAvailableAsync();
+    if (canUseNative) {
+      await StoreReview.requestReview();
+    } else {
+      // Fallback: open store page directly
+      const url = Platform.OS === 'ios' ? APP_STORE_URL : PLAY_STORE_URL;
+      Linking.openURL(url).catch(() => {});
+    }
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={dismiss}>
+      <View style={styles.overlay}>
+        <View style={styles.card}>
+          {/* Star icon */}
+          <View style={styles.iconCircle}>
+            <Feather name="star" size={32} color={COLORS.warning} />
+          </View>
+
+          <Text style={styles.title}>Enjoying Mover?</Text>
+          <Text style={styles.subtitle}>
+            Your job was completed successfully! If you had a great experience, we'd love your rating on the {Platform.OS === 'ios' ? 'App Store' : 'Play Store'}.
+          </Text>
+
+          {/* Stars row decoration */}
+          <View style={styles.starsRow}>
+            {[1, 2, 3, 4, 5].map((i) => (
+              <Feather key={i} name="star" size={28} color={COLORS.warning} />
+            ))}
+          </View>
+
+          <TouchableOpacity style={styles.rateBtn} onPress={handleRate} activeOpacity={0.8}>
+            <Feather name="thumbs-up" size={18} color={COLORS.white} />
+            <Text style={styles.rateBtnText}>Rate Us</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.laterBtn} onPress={dismiss} activeOpacity={0.7}>
+            <Text style={styles.laterText}>Maybe Later</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  card: {
+    backgroundColor: COLORS.white,
+    borderRadius: 20,
+    padding: 28,
+    width: '100%',
+    maxWidth: 340,
+    alignItems: 'center',
+  },
+  iconCircle: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.warning + '18',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  title: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: COLORS.black,
+    marginBottom: 8,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: COLORS.gray,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  starsRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 24,
+  },
+  rateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    width: '100%',
+    marginBottom: 10,
+  },
+  rateBtnText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  laterBtn: {
+    paddingVertical: 10,
+  },
+  laterText: {
+    fontSize: 14,
+    color: COLORS.gray,
+    fontWeight: '500',
+  },
+});

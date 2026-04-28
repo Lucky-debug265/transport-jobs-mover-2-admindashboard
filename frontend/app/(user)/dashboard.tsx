@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
+import { ReviewPrompt } from '../../src/components/ReviewPrompt';
 import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { Button } from '../../src/components/Button';
@@ -130,6 +131,7 @@ export default function UserDashboard() {
 
   return (
     <View style={styles.container}>
+      <ReviewPrompt />
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <TouchableOpacity onPress={() => setShowMenu(true)}>

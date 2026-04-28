@@ -77,6 +77,8 @@ export const jobAPI = {
   getHistory: () => api.get('/jobs/history/user'),
   driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
   driverStart: (id: string) => api.post(`/driver/jobs/${id}/start`),
+  getReviewPending: () => api.get('/jobs/review-pending'),
+  markReviewPrompted: (id: string) => api.post(`/jobs/${id}/review-prompted`),
 };
 
 // Quote APIs

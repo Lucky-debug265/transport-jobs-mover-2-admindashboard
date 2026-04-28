@@ -16,6 +16,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
+import { ReviewPrompt } from '../../src/components/ReviewPrompt';
 import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { useAuthStore } from '../../src/store/authStore';
@@ -189,6 +190,7 @@ export default function DriverDashboard() {
 
   return (
     <View style={styles.container}>
+      <ReviewPrompt />
       {/* Header */}
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <TouchableOpacity onPress={() => setShowMenu(true)}>

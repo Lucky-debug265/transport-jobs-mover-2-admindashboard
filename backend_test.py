@@ -1,342 +1,364 @@
-#!/usr/bin/env python3
 """
-Comprehensive Backend Test Suite for Late Reports & Driver Blocking Feature
-Tests all the specific endpoints requested for the Mover app including blocked driver login.
+Backend tests for Store Review Prompt endpoints:
+- GET  /api/jobs/review-pending
+- POST /api/jobs/{job_id}/review-prompted
 """
 
-import requests
-import json
 import sys
 from datetime import datetime, timedelta
-import uuid
+from pathlib import Path
 
-# Configuration
-BACKEND_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
+import requests
+from pymongo import MongoClient
 
-# Test credentials from test_credentials.md
-ADMIN_CREDENTIALS = {
-    "email": "moverinfo1@gmail.com",
-    "password": "QA96LYnQizfV@NY"
-}
 
-DRIVER_CREDENTIALS = {
-    "email": "james@test.com", 
-    "password": "Test1234!"
-}
+def _load_env_file(path: str) -> dict:
+    env: dict = {}
+    p = Path(path)
+    if not p.exists():
+        return env
+    for line in p.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        v = v.strip().strip('"').strip("'")
+        env[k.strip()] = v
+    return env
 
-USER_CREDENTIALS = {
-    "email": "sarah@test.com",
-    "password": "Test1234!"
-}
 
-class TestResults:
-    def __init__(self):
-        self.passed = 0
-        self.failed = 0
-        self.results = []
-    
-    def add_result(self, test_name, passed, message=""):
-        self.results.append({
-            "test": test_name,
-            "passed": passed,
-            "message": message
-        })
-        if passed:
-            self.passed += 1
-        else:
-            self.failed += 1
-        
-        status = "✅ PASS" if passed else "❌ FAIL"
-        print(f"{status} - {test_name}: {message}")
-    
-    def summary(self):
-        total = self.passed + self.failed
-        print(f"\n=== TEST SUMMARY ===")
-        print(f"Total Tests: {total}")
-        print(f"Passed: {self.passed}")
-        print(f"Failed: {self.failed}")
-        print(f"Success Rate: {(self.passed/total*100):.1f}%" if total > 0 else "No tests run")
-        
-        if self.failed > 0:
-            print(f"\n=== FAILED TESTS ===")
-            for result in self.results:
-                if not result["passed"]:
-                    print(f"❌ {result['test']}: {result['message']}")
+backend_env = _load_env_file("/app/backend/.env")
+frontend_env = _load_env_file("/app/frontend/.env")
 
-def get_auth_token(credentials, endpoint="auth/login"):
-    """Get JWT token for authentication"""
-    try:
-        response = requests.post(f"{BACKEND_URL}/{endpoint}", json=credentials)
-        if response.status_code == 200:
-            data = response.json()
-            return data.get("token")
-        else:
-            print(f"Login failed: {response.status_code} - {response.text}")
-            return None
-    except Exception as e:
-        print(f"Login error: {e}")
+BASE_URL = (frontend_env.get("EXPO_PUBLIC_BACKEND_URL") or "").rstrip("/")
+API = f"{BASE_URL}/api"
+MONGO_URI = backend_env.get("MONGODB_URI", "mongodb://localhost:27017")
+DB_NAME = backend_env.get("DB_NAME", "test_database")
+
+USER_EMAIL = "sarah@test.com"
+USER_PASSWORD = "Test1234!"
+DRIVER_EMAIL = "james@test.com"
+DRIVER_PASSWORD = "Test1234!"
+
+print(f"BASE_URL = {BASE_URL}")
+print(f"DB       = {DB_NAME}")
+
+mc = MongoClient(MONGO_URI)
+db = mc[DB_NAME]
+
+results = []
+
+
+def record(name, ok, msg=""):
+    results.append((name, ok, msg))
+    print(f"[{'PASS' if ok else 'FAIL'}] {name} - {msg}")
+
+
+def login(email, password):
+    r = requests.post(
+        f"{API}/auth/login", json={"email": email, "password": password}, timeout=30
+    )
+    if r.status_code != 200:
+        raise RuntimeError(f"Login failed for {email}: {r.status_code} {r.text}")
+    data = r.json()
+    return data["token"], data["user"]["id"]
+
+
+def auth_headers(tok):
+    return {"Authorization": f"Bearer {tok}", "Content-Type": "application/json"}
+
+
+# 1. Login both roles
+try:
+    user_token, user_id = login(USER_EMAIL, USER_PASSWORD)
+    record("Login user (sarah)", True, f"user_id={user_id}")
+except Exception as e:
+    record("Login user (sarah)", False, str(e))
+    sys.exit(1)
+
+try:
+    driver_token, driver_id = login(DRIVER_EMAIL, DRIVER_PASSWORD)
+    record("Login driver (james)", True, f"driver_id={driver_id}")
+except Exception as e:
+    record("Login driver (james)", False, str(e))
+    sys.exit(1)
+
+
+# 2. Auth required (no token)
+r = requests.get(f"{API}/jobs/review-pending", timeout=30)
+record(
+    "GET review-pending without auth -> 401/403",
+    r.status_code in (401, 403),
+    f"status={r.status_code}",
+)
+
+r = requests.post(f"{API}/jobs/000000000000000000000000/review-prompted", timeout=30)
+record(
+    "POST review-prompted without auth -> 401/403",
+    r.status_code in (401, 403),
+    f"status={r.status_code}",
+)
+
+
+# Scenario 1: GET review-pending baseline as user
+r = requests.get(f"{API}/jobs/review-pending", headers=auth_headers(user_token), timeout=30)
+print(f"[INFO] Baseline GET review-pending (user): {r.status_code} {r.text[:300]}")
+if r.status_code == 200:
+    body = r.json()
+    record(
+        "Scenario 1: GET review-pending as user (baseline)",
+        "job" in body,
+        f"job={body.get('job')}",
+    )
+else:
+    record(
+        "Scenario 1: GET review-pending as user (baseline)",
+        False,
+        f"{r.status_code}: {r.text[:200]}",
+    )
+
+
+def find_or_make_completed_user_job(uid):
+    j = db.jobs.find_one({"status": "completed", "user_id": uid})
+    if j:
+        return j
+    j = db.jobs.find_one({"user_id": uid})
+    if not j:
         return None
+    db.jobs.update_one(
+        {"_id": j["_id"]},
+        {"$set": {"status": "completed", "completed_at": datetime.utcnow()}},
+    )
+    return db.jobs.find_one({"_id": j["_id"]})
 
-def test_late_reports_blocking():
-    """Test the Late Reports & Driver Blocking feature endpoints"""
-    results = TestResults()
-    
-    print("=== TESTING LATE REPORTS & DRIVER BLOCKING FEATURE ===\n")
-    
-    # Step 1: Get admin token
-    print("Step 1: Admin Authentication")
-    admin_token = get_auth_token(ADMIN_CREDENTIALS, "auth/admin/login")
-    if not admin_token:
-        results.add_result("Admin Login", False, "Failed to get admin token")
-        return results
-    results.add_result("Admin Login", True, "Admin token obtained successfully")
-    
-    admin_headers = {"Authorization": f"Bearer {admin_token}"}
-    
-    # Step 2: Test GET /api/admin/late-report-offenders
-    print("\nStep 2: Testing Late Report Offenders Endpoint")
-    offenders_data = None
-    try:
-        response = requests.get(f"{BACKEND_URL}/admin/late-report-offenders", headers=admin_headers)
-        if response.status_code == 200:
-            offenders_data = response.json()
-            results.add_result("Get Late Report Offenders", True, f"Retrieved {len(offenders_data)} offenders")
-            
-            # Verify response structure
-            if offenders_data:
-                offender = offenders_data[0]
-                required_fields = ["driver_id", "driver_name", "report_count", "is_blocked", "reports"]
-                missing_fields = [field for field in required_fields if field not in offender]
-                if missing_fields:
-                    results.add_result("Offenders Response Structure", False, f"Missing fields: {missing_fields}")
-                else:
-                    results.add_result("Offenders Response Structure", True, "All required fields present")
-                    
-                    # Check if report_count >= 3
-                    if offender["report_count"] >= 3:
-                        results.add_result("Offenders Report Count", True, f"Report count: {offender['report_count']} (>=3)")
-                    else:
-                        results.add_result("Offenders Report Count", False, f"Report count: {offender['report_count']} (<3)")
-                    
-                    # Verify reports array structure
-                    if offender["reports"]:
-                        report = offender["reports"][0]
-                        report_fields = ["job_id", "user_name", "pickup_date", "created_at"]
-                        missing_report_fields = [field for field in report_fields if field not in report]
-                        if missing_report_fields:
-                            results.add_result("Reports Array Structure", False, f"Missing report fields: {missing_report_fields}")
-                        else:
-                            results.add_result("Reports Array Structure", True, "Reports array has all required fields")
-                    else:
-                        results.add_result("Reports Array Structure", True, "Reports array is empty (acceptable)")
-            else:
-                results.add_result("Offenders Response Structure", True, "No offenders found (empty array)")
-        else:
-            results.add_result("Get Late Report Offenders", False, f"Status: {response.status_code}, Response: {response.text}")
-    except Exception as e:
-        results.add_result("Get Late Report Offenders", False, f"Exception: {e}")
-    
-    # Step 3: Test non-admin access to offenders endpoint
-    print("\nStep 3: Testing Non-Admin Access Control")
-    try:
-        user_token = get_auth_token(USER_CREDENTIALS)
-        if user_token:
-            user_headers = {"Authorization": f"Bearer {user_token}"}
-            response = requests.get(f"{BACKEND_URL}/admin/late-report-offenders", headers=user_headers)
-            if response.status_code == 403:
-                results.add_result("Non-Admin Access Control", True, "403 Forbidden returned correctly")
-            else:
-                results.add_result("Non-Admin Access Control", False, f"Expected 403, got {response.status_code}")
-        else:
-            results.add_result("Non-Admin Access Control", False, "Could not get user token for testing")
-    except Exception as e:
-        results.add_result("Non-Admin Access Control", False, f"Exception: {e}")
-    
-    # Step 4: Find james@test.com driver for testing
-    james_driver_id = None
-    james_driver_email = None
-    if offenders_data:
-        for offender in offenders_data:
-            if offender.get("email") == "james@test.com":
-                james_driver_id = offender["driver_id"]
-                james_driver_email = offender["email"]
-                print(f"Found james@test.com driver_id: {james_driver_id}")
-                break
-    
-    if not james_driver_id:
-        # Use the first offender if james is not found
-        if offenders_data:
-            james_driver_id = offenders_data[0]["driver_id"]
-            james_driver_email = offenders_data[0].get("email", "unknown@test.com")
-            print(f"Using first offender driver_id: {james_driver_id}")
-    
-    # Step 5: Test POST /api/admin/drivers/{driver_id}/block-late
-    if james_driver_id:
-        print(f"\nStep 5: Testing Driver Blocking (driver_id: {james_driver_id})")
-        try:
-            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/block-late", headers=admin_headers)
-            if response.status_code == 200:
-                block_response = response.json()
-                message = block_response.get("message", "")
-                if "2 weeks" in message:
-                    results.add_result("Block Driver for Late Reports", True, f"Driver blocked: {message}")
-                else:
-                    results.add_result("Block Driver for Late Reports", False, f"Message doesn't mention 2 weeks: {message}")
-            else:
-                results.add_result("Block Driver for Late Reports", False, f"Status: {response.status_code}, Response: {response.text}")
-        except Exception as e:
-            results.add_result("Block Driver for Late Reports", False, f"Exception: {e}")
-        
-        # Step 6: Test blocking already blocked driver
-        print("\nStep 6: Testing Double Blocking Prevention")
-        try:
-            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/block-late", headers=admin_headers)
-            if response.status_code == 400:
-                error_response = response.json()
-                if "already blocked" in error_response.get("detail", "").lower():
-                    results.add_result("Prevent Double Blocking", True, "400 error returned for already blocked driver")
-                else:
-                    results.add_result("Prevent Double Blocking", False, f"Wrong error message: {error_response}")
-            else:
-                results.add_result("Prevent Double Blocking", False, f"Expected 400, got {response.status_code}")
-        except Exception as e:
-            results.add_result("Prevent Double Blocking", False, f"Exception: {e}")
-    else:
-        results.add_result("Block Driver for Late Reports", False, "No driver_id available for blocking test")
-        results.add_result("Prevent Double Blocking", False, "No driver_id available for double blocking test")
-    
-    # Step 7: Test GET /api/admin/late-blocked-drivers
-    print("\nStep 7: Testing Late Blocked Drivers Endpoint")
-    try:
-        response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=admin_headers)
-        if response.status_code == 200:
-            blocked_drivers = response.json()
-            results.add_result("Get Late Blocked Drivers", True, f"Retrieved {len(blocked_drivers)} blocked drivers")
-            
-            # Verify response structure
-            if blocked_drivers:
-                driver = blocked_drivers[0]
-                required_fields = ["driver_id", "driver_name", "blocked_until", "report_count"]
-                missing_fields = [field for field in required_fields if field not in driver]
-                if missing_fields:
-                    results.add_result("Blocked Drivers Response Structure", False, f"Missing fields: {missing_fields}")
-                else:
-                    results.add_result("Blocked Drivers Response Structure", True, "All required fields present")
-                    
-                    # Check if the blocked driver is the one we just blocked
-                    if james_driver_id and driver["driver_id"] == james_driver_id:
-                        results.add_result("Blocked Driver Verification", True, "Previously blocked driver appears in list")
-                    else:
-                        results.add_result("Blocked Driver Verification", True, "Blocked drivers list populated")
-            else:
-                results.add_result("Blocked Drivers Response Structure", True, "No blocked drivers found (empty array)")
-        else:
-            results.add_result("Get Late Blocked Drivers", False, f"Status: {response.status_code}, Response: {response.text}")
-    except Exception as e:
-        results.add_result("Get Late Blocked Drivers", False, f"Exception: {e}")
-    
-    # Step 8: Test non-admin access to blocked drivers endpoint
-    print("\nStep 8: Testing Non-Admin Access to Blocked Drivers")
-    try:
-        user_token = get_auth_token(USER_CREDENTIALS)
-        if user_token:
-            user_headers = {"Authorization": f"Bearer {user_token}"}
-            response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=user_headers)
-            if response.status_code == 403:
-                results.add_result("Non-Admin Blocked Drivers Access", True, "403 Forbidden returned correctly")
-            else:
-                results.add_result("Non-Admin Blocked Drivers Access", False, f"Expected 403, got {response.status_code}")
-        else:
-            results.add_result("Non-Admin Blocked Drivers Access", False, "Could not get user token for testing")
-    except Exception as e:
-        results.add_result("Non-Admin Blocked Drivers Access", False, f"Exception: {e}")
-    
-    # Step 9: Test blocked driver login prevention
-    if james_driver_id and james_driver_email == "james@test.com":
-        print(f"\nStep 9: Testing Blocked Driver Login Prevention")
-        try:
-            # Try to login as the blocked driver
-            response = requests.post(f"{BACKEND_URL}/auth/login", json=DRIVER_CREDENTIALS)
-            if response.status_code == 403:
-                error_response = response.json()
-                if "blocked" in error_response.get("detail", "").lower():
-                    results.add_result("Blocked Driver Login Prevention", True, "403 error returned for blocked driver login")
-                else:
-                    results.add_result("Blocked Driver Login Prevention", False, f"Wrong error message: {error_response}")
-            elif response.status_code == 200:
-                results.add_result("Blocked Driver Login Prevention", False, "Blocked driver was able to login successfully")
-            else:
-                results.add_result("Blocked Driver Login Prevention", False, f"Unexpected status code: {response.status_code}")
-        except Exception as e:
-            results.add_result("Blocked Driver Login Prevention", False, f"Exception: {e}")
-    else:
-        results.add_result("Blocked Driver Login Prevention", False, "Cannot test - james@test.com not available for blocking")
-    
-    # Step 10: Test POST /api/admin/drivers/{driver_id}/unblock
-    if james_driver_id:
-        print(f"\nStep 10: Testing Driver Unblocking (driver_id: {james_driver_id})")
-        try:
-            response = requests.post(f"{BACKEND_URL}/admin/drivers/{james_driver_id}/unblock", headers=admin_headers)
-            if response.status_code == 200:
-                unblock_response = response.json()
-                message = unblock_response.get("message", "")
-                results.add_result("Unblock Driver", True, f"Driver unblocked: {message}")
-            else:
-                results.add_result("Unblock Driver", False, f"Status: {response.status_code}, Response: {response.text}")
-        except Exception as e:
-            results.add_result("Unblock Driver", False, f"Exception: {e}")
-        
-        # Step 11: Verify blocked drivers list is now empty (or doesn't contain our driver)
-        print("\nStep 11: Verifying Unblock Effect")
-        try:
-            response = requests.get(f"{BACKEND_URL}/admin/late-blocked-drivers", headers=admin_headers)
-            if response.status_code == 200:
-                blocked_drivers = response.json()
-                blocked_driver_ids = [d["driver_id"] for d in blocked_drivers]
-                if james_driver_id not in blocked_driver_ids:
-                    results.add_result("Verify Unblock Effect", True, "Driver no longer appears in blocked drivers list")
-                else:
-                    results.add_result("Verify Unblock Effect", False, "Driver still appears in blocked drivers list")
-            else:
-                results.add_result("Verify Unblock Effect", False, f"Could not verify unblock: {response.status_code}")
-        except Exception as e:
-            results.add_result("Verify Unblock Effect", False, f"Exception: {e}")
-        
-        # Step 12: Test that unblocked driver can now login
-        if james_driver_email == "james@test.com":
-            print("\nStep 12: Testing Unblocked Driver Can Login")
-            try:
-                response = requests.post(f"{BACKEND_URL}/auth/login", json=DRIVER_CREDENTIALS)
-                if response.status_code == 200:
-                    login_response = response.json()
-                    if "token" in login_response:
-                        results.add_result("Unblocked Driver Login", True, "Unblocked driver can login successfully")
-                    else:
-                        results.add_result("Unblocked Driver Login", False, "Login successful but no token returned")
-                else:
-                    results.add_result("Unblocked Driver Login", False, f"Login failed: {response.status_code} - {response.text}")
-            except Exception as e:
-                results.add_result("Unblocked Driver Login", False, f"Exception: {e}")
-        else:
-            results.add_result("Unblocked Driver Login", False, "Cannot test - james@test.com not available")
-    else:
-        results.add_result("Unblock Driver", False, "No driver_id available for unblocking test")
-        results.add_result("Verify Unblock Effect", False, "No driver_id available for unblock verification")
-        results.add_result("Unblocked Driver Login", False, "No driver_id available for login test")
-    
-    return results
 
-def main():
-    """Run the late reports and driver blocking tests"""
-    print("Starting Comprehensive Late Reports & Driver Blocking Feature Tests...")
-    print(f"Backend URL: {BACKEND_URL}")
-    print(f"Test Time: {datetime.now().isoformat()}\n")
-    
-    results = test_late_reports_blocking()
-    results.summary()
-    
-    # Return appropriate exit code
-    return 0 if results.failed == 0 else 1
+user_job = find_or_make_completed_user_job(user_id)
+if not user_job:
+    record("Locate completed job for user", False, "no jobs in DB for sarah")
+else:
+    db.jobs.update_one(
+        {"_id": user_job["_id"]},
+        {
+            "$set": {
+                "status": "completed",
+                "completed_at": datetime.utcnow() - timedelta(minutes=45),
+            },
+            "$unset": {"user_review_prompted": "", "review_prompted": ""},
+        },
+    )
+    # Push other completed jobs for this user further back so this is the freshest
+    db.jobs.update_many(
+        {"user_id": user_id, "status": "completed", "_id": {"$ne": user_job["_id"]}},
+        {"$set": {"completed_at": datetime.utcnow() - timedelta(days=30)}},
+    )
+    user_job_id = str(user_job["_id"])
+    record("Locate completed job for user", True, f"job_id={user_job_id}")
 
-if __name__ == "__main__":
-    sys.exit(main())
+    # Scenario 2
+    r = requests.get(f"{API}/jobs/review-pending", headers=auth_headers(user_token), timeout=30)
+    body = r.json() if r.status_code == 200 else {}
+    print(f"[INFO] After seeding (user): {r.status_code} {body}")
+    job_obj = (body or {}).get("job") if isinstance(body, dict) else None
+    record(
+        "Scenario 2: GET returns seeded user job",
+        bool(r.status_code == 200 and job_obj and job_obj.get("id") == user_job_id),
+        f"got={job_obj}",
+    )
+
+    # Scenario 3: POST review-prompted
+    r = requests.post(
+        f"{API}/jobs/{user_job_id}/review-prompted",
+        headers=auth_headers(user_token),
+        timeout=30,
+    )
+    record(
+        "Scenario 3: POST review-prompted as user",
+        r.status_code == 200,
+        f"status={r.status_code} resp={r.text[:120]}",
+    )
+
+    refreshed = db.jobs.find_one({"_id": user_job["_id"]})
+    record(
+        "DB: user_review_prompted flag set",
+        bool(refreshed and refreshed.get("user_review_prompted") is True),
+        f"flag={refreshed.get('user_review_prompted') if refreshed else None}",
+    )
+
+    # Scenario 4: GET should not return same job
+    r = requests.get(f"{API}/jobs/review-pending", headers=auth_headers(user_token), timeout=30)
+    body = r.json() if r.status_code == 200 else {}
+    job_obj = (body or {}).get("job") if isinstance(body, dict) else None
+    record(
+        "Scenario 4: GET excludes already-prompted user job",
+        bool(r.status_code == 200 and (job_obj is None or job_obj.get("id") != user_job_id)),
+        f"got={job_obj}",
+    )
+
+
+# Driver flow
+def find_or_make_completed_driver_job(did):
+    j = db.jobs.find_one({"status": "completed", "assigned_driver_id": did})
+    if j:
+        return j
+    j = db.jobs.find_one({"assigned_driver_id": did})
+    if not j:
+        return None
+    db.jobs.update_one(
+        {"_id": j["_id"]},
+        {"$set": {"status": "completed", "completed_at": datetime.utcnow()}},
+    )
+    return db.jobs.find_one({"_id": j["_id"]})
+
+
+driver_job = find_or_make_completed_driver_job(driver_id)
+if not driver_job:
+    record("Locate completed job for driver", False, "no jobs assigned to james")
+else:
+    db.jobs.update_one(
+        {"_id": driver_job["_id"]},
+        {
+            "$set": {
+                "status": "completed",
+                "completed_at": datetime.utcnow() - timedelta(minutes=45),
+            },
+            "$unset": {"driver_review_prompted": "", "review_prompted": ""},
+        },
+    )
+    db.jobs.update_many(
+        {
+            "assigned_driver_id": driver_id,
+            "status": "completed",
+            "_id": {"$ne": driver_job["_id"]},
+        },
+        {"$set": {"completed_at": datetime.utcnow() - timedelta(days=30)}},
+    )
+    driver_job_id = str(driver_job["_id"])
+    record("Locate completed job for driver", True, f"job_id={driver_job_id}")
+
+    # 5a
+    r = requests.get(f"{API}/jobs/review-pending", headers=auth_headers(driver_token), timeout=30)
+    body = r.json() if r.status_code == 200 else {}
+    job_obj = (body or {}).get("job") if isinstance(body, dict) else None
+    record(
+        "Scenario 5a: GET review-pending as driver returns seeded job",
+        bool(r.status_code == 200 and job_obj and job_obj.get("id") == driver_job_id),
+        f"got={job_obj}",
+    )
+
+    # 5b
+    r = requests.post(
+        f"{API}/jobs/{driver_job_id}/review-prompted",
+        headers=auth_headers(driver_token),
+        timeout=30,
+    )
+    record(
+        "Scenario 5b: POST review-prompted as driver",
+        r.status_code == 200,
+        f"status={r.status_code} resp={r.text[:120]}",
+    )
+
+    refreshed = db.jobs.find_one({"_id": driver_job["_id"]})
+    record(
+        "DB: driver_review_prompted flag set",
+        bool(refreshed and refreshed.get("driver_review_prompted") is True),
+        f"flag={refreshed.get('driver_review_prompted') if refreshed else None}",
+    )
+
+    # 5c
+    r = requests.get(f"{API}/jobs/review-pending", headers=auth_headers(driver_token), timeout=30)
+    body = r.json() if r.status_code == 200 else {}
+    job_obj = (body or {}).get("job") if isinstance(body, dict) else None
+    record(
+        "Scenario 5c: GET excludes already-prompted driver job",
+        bool(
+            r.status_code == 200 and (job_obj is None or job_obj.get("id") != driver_job_id)
+        ),
+        f"got={job_obj}",
+    )
+
+
+# Per-role independence (Scenario 7)
+shared = db.jobs.find_one({"user_id": user_id, "assigned_driver_id": driver_id})
+if not shared:
+    j = db.jobs.find_one({"user_id": user_id})
+    if j:
+        db.jobs.update_one({"_id": j["_id"]}, {"$set": {"assigned_driver_id": driver_id}})
+        shared = db.jobs.find_one({"_id": j["_id"]})
+
+if not shared:
+    record("Scenario 7: per-role independence", False, "no shared job available")
+else:
+    shared_id = str(shared["_id"])
+    db.jobs.update_one(
+        {"_id": shared["_id"]},
+        {
+            "$set": {
+                "status": "completed",
+                "completed_at": datetime.utcnow() - timedelta(minutes=45),
+            },
+            "$unset": {
+                "user_review_prompted": "",
+                "driver_review_prompted": "",
+                "review_prompted": "",
+            },
+        },
+    )
+    db.jobs.update_many(
+        {"user_id": user_id, "status": "completed", "_id": {"$ne": shared["_id"]}},
+        {"$set": {"completed_at": datetime.utcnow() - timedelta(days=30)}},
+    )
+    db.jobs.update_many(
+        {
+            "assigned_driver_id": driver_id,
+            "status": "completed",
+            "_id": {"$ne": shared["_id"]},
+        },
+        {"$set": {"completed_at": datetime.utcnow() - timedelta(days=30)}},
+    )
+
+    r = requests.post(
+        f"{API}/jobs/{shared_id}/review-prompted",
+        headers=auth_headers(user_token),
+        timeout=30,
+    )
+    if r.status_code != 200:
+        record(
+            "Scenario 7: per-role independence (user POST)",
+            False,
+            f"{r.status_code}: {r.text[:200]}",
+        )
+    else:
+        r = requests.get(
+            f"{API}/jobs/review-pending", headers=auth_headers(driver_token), timeout=30
+        )
+        body = r.json() if r.status_code == 200 else {}
+        job_obj = (body or {}).get("job") if isinstance(body, dict) else None
+        record(
+            "Scenario 7: User-prompted does NOT block driver",
+            bool(r.status_code == 200 and job_obj and job_obj.get("id") == shared_id),
+            f"driver_sees={job_obj}",
+        )
+
+        refreshed = db.jobs.find_one({"_id": shared["_id"]})
+        record(
+            "DB: per-role flag independence",
+            bool(
+                refreshed
+                and refreshed.get("user_review_prompted") is True
+                and refreshed.get("driver_review_prompted") is not True
+            ),
+            (
+                f"user_flag={refreshed.get('user_review_prompted') if refreshed else None} "
+                f"driver_flag={refreshed.get('driver_review_prompted') if refreshed else None}"
+            ),
+        )
+
+
+print("\n========== SUMMARY ==========")
+passed = sum(1 for _, ok, _ in results if ok)
+failed = sum(1 for _, ok, _ in results if not ok)
+for name, ok, msg in results:
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name} :: {msg}")
+print(f"\nTotal: {passed} passed, {failed} failed")
+
+sys.exit(0 if failed == 0 else 1)
