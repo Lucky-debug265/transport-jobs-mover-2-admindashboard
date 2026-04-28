@@ -599,6 +599,18 @@ metadata:
           comment: "✅ PASS - Comprehensive testing of Late Reports & Driver Blocking feature completed successfully. ALL 16 TEST SCENARIOS PASSED: 1) GET /api/admin/late-report-offenders ✅ - Returns 3 offenders with report_count >=3, all required fields (driver_id, driver_name, report_count, is_blocked, reports array), proper access control (403 for non-admin). 2) POST /api/admin/drivers/{driver_id}/block-late ✅ - Blocks driver for 2 weeks, prevents double blocking (400 error), sends notification. 3) GET /api/admin/late-blocked-drivers ✅ - Returns blocked drivers with all required fields (driver_id, driver_name, blocked_until, report_count), proper access control. 4) POST /api/admin/drivers/{driver_id}/unblock ✅ - Unblocks driver successfully, removes from blocked list. 5) Blocked driver login prevention ✅ - Returns 403 error for blocked drivers, allows login after unblock. All endpoints working perfectly with proper security controls, data validation, and business logic. Feature is production-ready."
 
 backend:
+  - task: "Re-enable Driver Withdrawal Time Limits (Mon/Tue/Thu 8am-5pm)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "medium"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "main"
+          comment: "Re-enabled the previously commented-out time-window check in POST /api/driver/withdrawal. Drivers can now only request withdrawals on Mondays/Tuesdays/Thursdays between 08:00-17:00 UTC. Outside the window the API returns 400 with a clear message that the existing wallet UI surfaces via Alert. Frontend already shows the schedule hint."
+
   - task: "Store Review Prompt - 30 min after job completion"
     implemented: true
     working: true
