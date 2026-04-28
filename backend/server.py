@@ -1358,7 +1358,9 @@ async def driver_arrived_at_dropoff(job_id: str, payload: dict = Body(default={}
 # ============== DRIVER CANCEL JOB ENDPOINT ==============
 @api_router.post("/driver/jobs/{job_id}/cancel")
 async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_current_user)):
-    """Driver cancels an assigned/paid job. Not allowed within 2 days of pickup date."""
+    """Driver cancels an assigned/paid job. 
+    - If job NOT yet started: blocked within 2 days of pickup; otherwise resets to pending so other drivers can quote.
+    - If job ALREADY STARTED: mid-job cancellation. Job stays visible in admin In Progress tab for 24h with "Cancelled Mid-Job" badge. Refund customer per policy."""
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can cancel")
     
@@ -1372,74 +1374,96 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
     if job["status"] not in ["driver_assigned", "paid"]:
         raise HTTPException(status_code=400, detail="Job cannot be cancelled in its current status")
     
-    # Check pickup date — cannot cancel within 2 days
-    try:
-        pickup_date = datetime.strptime(job["pickup_date"], "%Y-%m-%d")
-        days_until_pickup = (pickup_date - datetime.utcnow()).days
-        if days_until_pickup < 2:
-            raise HTTPException(
-                status_code=400, 
-                detail="Cannot cancel within 2 days of pickup date"
-            )
-    except (ValueError, KeyError):
-        pass  # If pickup_date is missing or malformed, allow cancellation
+    is_mid_job = bool(job.get("job_started"))
+    
+    # Pre-pickup window: cannot cancel within 2 days of pickup (unless mid-job — driver may have an emergency mid-move)
+    if not is_mid_job:
+        try:
+            pickup_date = datetime.strptime(job["pickup_date"], "%Y-%m-%d")
+            days_until_pickup = (pickup_date - datetime.utcnow()).days
+            if days_until_pickup < 2:
+                raise HTTPException(
+                    status_code=400, 
+                    detail="Cannot cancel within 2 days of pickup date"
+                )
+        except (ValueError, KeyError):
+            pass
     
     user = await db.users.find_one({"_id": ObjectId(job["user_id"])})
     currency_symbol = user.get("currency_symbol", "$") if user else "$"
     
-    # Find the accepted/paid quote
     quote = await db.quotes.find_one({"job_id": job_id, "status": {"$in": ["accepted", "paid"]}})
     refund_amount = 0
     
     if quote:
         refund_amount = quote["amount"]
         driver_amount = refund_amount - (refund_amount * APP_COMMISSION_RATE)
-        
-        # 1. Deduct from driver's pending balance
         await db.users.update_one(
             {"_id": ObjectId(current_user["user_id"])},
             {"$inc": {"pending_balance": -driver_amount}}
         )
-        
-        # 2. Refund user — add to credits
         await db.users.update_one(
             {"_id": ObjectId(job["user_id"])},
             {"$inc": {"credits": refund_amount}}
         )
-        
-        # 3. Cancel the quote
         await db.quotes.update_one(
             {"_id": quote["_id"]},
             {"$set": {"status": "cancelled"}}
         )
-        
-        # 4. Remove platform revenue for this job
         await db.platform_revenue.delete_many({"job_id": job_id})
-        
-        # 5. Remove driver transaction for this job
         await db.transactions.delete_many({"job_id": job_id, "driver_id": current_user["user_id"]})
     
-    # 6. Reset job to pending — available for new quotes
-    await db.jobs.update_one(
-        {"_id": ObjectId(job_id)},
-        {"$set": {
-            "status": "pending",
-            "payment_status": None,
-            "assigned_driver_id": None,
-            "accepted_quote_id": None,
-            "paid_at": None,
-            "reported_late": False,
-            "reported_late_at": None,
-        }}
-    )
+    now = datetime.utcnow()
     
-    # 7. Notify user
+    if is_mid_job:
+        # Mid-job cancellation: keep visible in In Progress for 24h with badge
+        await db.jobs.update_one(
+            {"_id": ObjectId(job_id)},
+            {"$set": {
+                "status": "cancelled",
+                "cancelled_mid_job": True,
+                "cancelled_at": now,
+                "cancelled_by": "driver",
+            }}
+        )
+        await db.audit_logs.insert_one({
+            "actor_id": current_user["user_id"],
+            "actor_type": "driver",
+            "action": "cancel_mid_job",
+            "entity": "job",
+            "entity_id": job_id,
+            "details": {"refund_amount": refund_amount},
+            "created_at": now,
+        })
+        notif_msg = (
+            f"Your driver has cancelled the job mid-move. {currency_symbol}{refund_amount:.2f} "
+            f"has been refunded to your wallet. We're sorry for the inconvenience — please contact support if you need further assistance."
+        )
+    else:
+        # Pre-start cancel: reset to pending so the job can be re-quoted
+        await db.jobs.update_one(
+            {"_id": ObjectId(job_id)},
+            {"$set": {
+                "status": "pending",
+                "payment_status": None,
+                "assigned_driver_id": None,
+                "accepted_quote_id": None,
+                "paid_at": None,
+                "reported_late": False,
+                "reported_late_at": None,
+            }}
+        )
+        notif_msg = (
+            f"Your driver has cancelled the job. {currency_symbol}{refund_amount:.2f} "
+            f"has been refunded to your wallet. The job is now open for new quotes."
+        )
+    
     notification = {
         "id": str(uuid.uuid4()),
-        "type": "driver_cancelled",
-        "message": f"Your driver has cancelled the job. {currency_symbol}{refund_amount:.2f} has been refunded to your wallet. The job is now open for new quotes.",
+        "type": "driver_cancelled_mid_job" if is_mid_job else "driver_cancelled",
+        "message": notif_msg,
         "job_id": job_id,
-        "created_at": datetime.utcnow().isoformat(),
+        "created_at": now.isoformat(),
         "read": False
     }
     await db.users.update_one(
@@ -1450,7 +1474,8 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
     return {
         "message": "Job cancelled successfully",
         "refund_amount": refund_amount,
-        "currency_symbol": currency_symbol
+        "currency_symbol": currency_symbol,
+        "mid_job": is_mid_job,
     }
 
 
@@ -2630,13 +2655,34 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=403, detail="Admin access required")
 
     one_hour_ago = datetime.utcnow() - timedelta(hours=1)
+    twenty_four_hours_ago = datetime.utcnow() - timedelta(hours=24)
 
     query = {
-        "job_started": True,
-        "$or": [
-            {"status": {"$in": ["paid", "in_progress"]}},
-            {"status": "completed", "completed_at": {"$gte": one_hour_ago}},
-        ],
+        "$and": [
+            {
+                "$or": [
+                    # Currently in progress (started, not completed)
+                    {"job_started": True, "status": {"$in": ["paid", "in_progress"]}},
+                    # Recently completed AND no open dispute → keep visible 1h
+                    {
+                        "job_started": True,
+                        "status": "completed",
+                        "completed_at": {"$gte": one_hour_ago},
+                    },
+                    # Completed with open dispute → keep visible (no auto-removal)
+                    {
+                        "job_started": True,
+                        "status": "completed",
+                        "has_open_dispute": True,
+                    },
+                    # Cancelled mid-job within last 24h → keep visible 24h
+                    {
+                        "cancelled_mid_job": True,
+                        "cancelled_at": {"$gte": twenty_four_hours_ago},
+                    },
+                ]
+            }
+        ]
     }
 
     jobs = await db.jobs.find(query).sort("started_at", -1).to_list(500)
@@ -2652,13 +2698,23 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             if driver:
                 driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip()
 
-        quote = await db.quotes.find_one({"job_id": str(job["_id"]), "status": {"$in": ["accepted", "paid", "completed"]}})
+        quote = await db.quotes.find_one({"job_id": str(job["_id"]), "status": {"$in": ["accepted", "paid", "completed", "cancelled"]}})
         amount_paid = quote["amount"] if quote else 0
 
         is_completed = job.get("status") == "completed"
+        is_cancelled_mid = bool(job.get("cancelled_mid_job", False))
+        has_open_dispute = bool(job.get("has_open_dispute", False))
         pickup_done = bool(job.get("pickup_checkbox", job.get("job_started", False)))
         complete_done = bool(job.get("complete_checkbox", is_completed))
-        badge = "Completed" if is_completed else "In Progress"
+
+        if is_cancelled_mid:
+            badge = "Cancelled Mid-Job"
+        elif has_open_dispute:
+            badge = "Under Review"
+        elif is_completed:
+            badge = "Completed"
+        else:
+            badge = "In Progress"
 
         result.append({
             "id": str(job["_id"]),
@@ -2686,6 +2742,11 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             "not_started": bool(job.get("not_started", False)),
             "auto_completed": bool(job.get("auto_completed", False)),
             "gps_arrived_at": job.get("gps_arrived_at", "").isoformat() if isinstance(job.get("gps_arrived_at"), datetime) else job.get("gps_arrived_at"),
+            # Phase 3 fields
+            "cancelled_mid_job": bool(job.get("cancelled_mid_job", False)),
+            "cancelled_at": job.get("cancelled_at", "").isoformat() if isinstance(job.get("cancelled_at"), datetime) else job.get("cancelled_at"),
+            "cancelled_by": job.get("cancelled_by"),
+            "has_open_dispute": has_open_dispute,
         })
 
     return result
@@ -2776,7 +2837,216 @@ async def admin_get_audit_logs(
     return out
 
 
-@api_router.get("/admin/users")
+# ============== DISPUTES (Phase 3) ==============
+@api_router.post("/jobs/{job_id}/disputes")
+async def open_dispute(
+    job_id: str,
+    payload: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Open a dispute on a job. Either user or driver may open. Body: {description: str, photos?: [base64]}"""
+    if current_user["user_type"] not in ("user", "driver"):
+        raise HTTPException(status_code=403, detail="Only users or drivers may open disputes")
+
+    description = (payload.get("description") or "").strip()
+    if len(description) < 10:
+        raise HTTPException(status_code=400, detail="Please describe the issue (at least 10 characters)")
+    photos = payload.get("photos") or []
+    if not isinstance(photos, list) or len(photos) > 5:
+        raise HTTPException(status_code=400, detail="Maximum 5 photos allowed")
+
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    # Authorize: opener must be the user or the assigned driver
+    if current_user["user_type"] == "user" and job.get("user_id") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized for this job")
+    if current_user["user_type"] == "driver" and job.get("assigned_driver_id") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="Not authorized for this job")
+
+    # Disallow opening if job already has an open dispute
+    existing = await db.disputes.find_one({"job_id": job_id, "status": "open"})
+    if existing:
+        raise HTTPException(status_code=400, detail="A dispute is already open for this job")
+
+    now = datetime.utcnow()
+    doc = {
+        "job_id": job_id,
+        "opened_by_id": current_user["user_id"],
+        "opened_by_type": current_user["user_type"],
+        "description": description,
+        "photos": photos,
+        "status": "open",
+        "created_at": now,
+        "resolved_at": None,
+        "resolved_by": None,
+        "resolution_notes": None,
+    }
+    res = await db.disputes.insert_one(doc)
+
+    # Mark job has_open_dispute
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {"has_open_dispute": True, "last_dispute_id": str(res.inserted_id)}}
+    )
+
+    # Notify counterparty (the OTHER side)
+    if current_user["user_type"] == "user" and job.get("assigned_driver_id"):
+        try:
+            await db.users.update_one(
+                {"_id": ObjectId(job["assigned_driver_id"])},
+                {"$push": {"notifications": {
+                    "id": str(uuid.uuid4()),
+                    "type": "dispute_opened",
+                    "message": "A dispute has been opened on one of your jobs. Admin will review.",
+                    "job_id": job_id,
+                    "created_at": now.isoformat(),
+                    "read": False,
+                }}}
+            )
+        except Exception:
+            pass
+    elif current_user["user_type"] == "driver":
+        try:
+            await db.users.update_one(
+                {"_id": ObjectId(job["user_id"])},
+                {"$push": {"notifications": {
+                    "id": str(uuid.uuid4()),
+                    "type": "dispute_opened",
+                    "message": "A dispute has been opened on your job. Admin will review.",
+                    "job_id": job_id,
+                    "created_at": now.isoformat(),
+                    "read": False,
+                }}}
+            )
+        except Exception:
+            pass
+
+    return {"message": "Dispute opened", "id": str(res.inserted_id)}
+
+
+@api_router.get("/jobs/{job_id}/disputes")
+async def list_job_disputes(job_id: str, current_user: dict = Depends(get_current_user)):
+    """Get the dispute list for a job. User/driver involved, or admin."""
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    user_type = current_user["user_type"]
+    user_id = current_user["user_id"]
+    if user_type == "user" and job.get("user_id") != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    if user_type == "driver" and job.get("assigned_driver_id") != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    cursor = db.disputes.find({"job_id": job_id}).sort("created_at", -1)
+    out = []
+    async for d in cursor:
+        out.append({
+            "id": str(d["_id"]),
+            "job_id": d["job_id"],
+            "opened_by_type": d.get("opened_by_type"),
+            "description": d.get("description"),
+            "photos": d.get("photos", []),
+            "status": d.get("status"),
+            "created_at": d["created_at"].isoformat() if isinstance(d.get("created_at"), datetime) else d.get("created_at"),
+            "resolved_at": d["resolved_at"].isoformat() if isinstance(d.get("resolved_at"), datetime) else d.get("resolved_at"),
+            "resolution_notes": d.get("resolution_notes"),
+        })
+    return out
+
+
+@api_router.get("/admin/disputes")
+async def admin_list_disputes(
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Admin: list disputes (optional filter by status: open|resolved). Most recent first."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    query = {}
+    if status:
+        query["status"] = status
+    cursor = db.disputes.find(query).sort("created_at", -1)
+    out = []
+    async for d in cursor:
+        # enrich with opener and counterparty names
+        opener_name = "Unknown"
+        try:
+            opener = await db.users.find_one({"_id": ObjectId(d.get("opened_by_id"))})
+            if opener:
+                opener_name = f"{opener.get('full_name','')} {opener.get('surname','')}".strip()
+        except Exception:
+            pass
+        job = None
+        try:
+            job = await db.jobs.find_one({"_id": ObjectId(d.get("job_id"))})
+        except Exception:
+            pass
+        out.append({
+            "id": str(d["_id"]),
+            "job_id": d.get("job_id"),
+            "job_id_short": (d.get("job_id") or "")[:8],
+            "opened_by_id": d.get("opened_by_id"),
+            "opened_by_type": d.get("opened_by_type"),
+            "opened_by_name": opener_name,
+            "description": d.get("description"),
+            "photos": d.get("photos", []),
+            "status": d.get("status"),
+            "created_at": d["created_at"].isoformat() if isinstance(d.get("created_at"), datetime) else d.get("created_at"),
+            "resolved_at": d["resolved_at"].isoformat() if isinstance(d.get("resolved_at"), datetime) else d.get("resolved_at"),
+            "resolution_notes": d.get("resolution_notes"),
+            "job_status": job.get("status") if job else None,
+            "item_type": job.get("item_type") if job else None,
+        })
+    return out
+
+
+@api_router.post("/admin/disputes/{dispute_id}/resolve")
+async def admin_resolve_dispute(
+    dispute_id: str,
+    payload: dict = Body(default={}),
+    current_user: dict = Depends(get_current_user),
+):
+    """Admin closes a dispute. Body: {resolution_notes: str}"""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    notes = (payload.get("resolution_notes") or "").strip()
+
+    dispute = await db.disputes.find_one({"_id": ObjectId(dispute_id)})
+    if not dispute:
+        raise HTTPException(status_code=404, detail="Dispute not found")
+    if dispute.get("status") == "resolved":
+        raise HTTPException(status_code=400, detail="Dispute already resolved")
+
+    now = datetime.utcnow()
+    await db.disputes.update_one(
+        {"_id": ObjectId(dispute_id)},
+        {"$set": {"status": "resolved", "resolved_at": now, "resolved_by": current_user["user_id"], "resolution_notes": notes}}
+    )
+
+    # Clear has_open_dispute on the job IF no other open disputes remain
+    job_id = dispute.get("job_id")
+    other_open = await db.disputes.find_one({"job_id": job_id, "status": "open"})
+    if not other_open:
+        await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": {"has_open_dispute": False}})
+
+    # Audit
+    await db.audit_logs.insert_one({
+        "actor_id": current_user["user_id"],
+        "actor_type": "admin",
+        "action": "resolve_dispute",
+        "entity": "dispute",
+        "entity_id": dispute_id,
+        "details": {"job_id": job_id, "resolution_notes": notes},
+        "created_at": now,
+    })
+
+    return {"message": "Dispute resolved", "id": dispute_id}
+
+
+
 async def admin_get_users(
     country: Optional[str] = None,
     province: Optional[str] = None,

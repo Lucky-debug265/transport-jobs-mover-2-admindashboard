@@ -24,6 +24,7 @@ import { Input } from '../../src/components/Input';
 import { jobAPI, quoteAPI, chatAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
+import { ReportProblemModal } from '../../src/components/ReportProblemModal';
 
 export default function DriverJobDetailsScreen() {
   const router = useRouter();
@@ -46,6 +47,7 @@ export default function DriverJobDetailsScreen() {
   const [showPickupPhotoModal, setShowPickupPhotoModal] = useState(false);
   const [pickupPhotos, setPickupPhotos] = useState<string[]>([]);
   const [arriving, setArriving] = useState(false);
+  const [showReportProblem, setShowReportProblem] = useState(false);
 
   const captureGPS = async (): Promise<{ lat: number; lng: number } | null> => {
     try {
@@ -649,6 +651,25 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
+        {/* Report a Problem (driver side) — visible whenever job is paid/in-progress */}
+        {(job.status === 'paid' || job.job_started) && job.status !== 'completed' && isMyQuoteAccepted && (
+          job.has_open_dispute ? (
+            <View style={styles.disputeBanner}>
+              <Feather name="alert-circle" size={16} color={COLORS.warning} />
+              <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.reportProblemBtn}
+              onPress={() => setShowReportProblem(true)}
+              activeOpacity={0.7}
+            >
+              <Feather name="alert-triangle" size={16} color={COLORS.warning} />
+              <Text style={styles.reportProblemText}>Report a Problem</Text>
+            </TouchableOpacity>
+          )
+        )}
+
         {/* Call Customer Button (after payment or when reported late) */}
         {(job.payment_status === 'paid' || job.reported_late) && job.job_poster?.phone && (
           <View style={styles.callSection}>
@@ -770,6 +791,14 @@ export default function DriverJobDetailsScreen() {
           </View>
         </View>
       </Modal>
+
+      {/* Report a Problem modal */}
+      <ReportProblemModal
+        visible={showReportProblem}
+        onClose={() => setShowReportProblem(false)}
+        jobId={id as string}
+        onSuccess={loadJob}
+      />
     </View>
   );
 }
@@ -1236,6 +1265,35 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontWeight: '500',
     flex: 1,
+  },
+  reportProblemBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    gap: 6,
+    marginBottom: 12,
+  },
+  reportProblemText: {
+    fontSize: 13,
+    color: COLORS.warning,
+    fontWeight: '600',
+  },
+  disputeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.warning + '12',
+    borderRadius: SIZES.radius,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+    gap: 6,
+  },
+  disputeBannerText: {
+    fontSize: 12,
+    color: COLORS.warning,
+    fontWeight: '600',
   },
   cancelJobBtn: {
     flexDirection: 'row',

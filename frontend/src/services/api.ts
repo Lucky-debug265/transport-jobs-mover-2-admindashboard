@@ -80,6 +80,10 @@ export const jobAPI = {
     api.post(`/driver/jobs/${id}/start`, { pickup_photos, lat, lng }),
   driverArrived: (id: string, lat?: number, lng?: number) =>
     api.post(`/driver/jobs/${id}/arrived`, { lat, lng }),
+  // Disputes (Phase 3)
+  openDispute: (job_id: string, description: string, photos: string[] = []) =>
+    api.post(`/jobs/${job_id}/disputes`, { description, photos }),
+  getJobDisputes: (job_id: string) => api.get(`/jobs/${job_id}/disputes`),
   getReviewPending: () => api.get('/jobs/review-pending'),
   markReviewPrompted: (id: string) => api.post(`/jobs/${id}/review-prompted`),
 };
@@ -154,6 +158,10 @@ export const adminAPI = {
   toggleCheckbox: (jobId: string, checkbox: 'pickup' | 'complete', value: boolean) =>
     api.post(`/admin/jobs/${jobId}/toggle-checkbox`, { checkbox, value }),
   getAuditLogs: (entity_id?: string) => api.get('/admin/audit-logs', { params: { entity_id } }),
+  // Disputes (Phase 3)
+  getDisputes: (status?: 'open' | 'resolved') => api.get('/admin/disputes', { params: { status } }),
+  resolveDispute: (id: string, resolution_notes: string) =>
+    api.post(`/admin/disputes/${id}/resolve`, { resolution_notes }),
   getAdmins: () => api.get('/admin/admins'),
   createAdmin: (data: any) => api.post('/admin/admins', data),
   updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),

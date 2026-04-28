@@ -41,6 +41,10 @@ interface InProgressJob {
   not_started?: boolean;
   auto_completed?: boolean;
   gps_arrived_at?: string | null;
+  cancelled_mid_job?: boolean;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
+  has_open_dispute?: boolean;
 }
 
 const ITEM_TYPE_LABELS: Record<string, string> = {
@@ -167,6 +171,8 @@ export default function InProgressScreen() {
           ) : (
             jobs.map((job) => {
               const isCompleted = job.badge === 'Completed';
+              const isCancelledMid = job.badge === 'Cancelled Mid-Job';
+              const isUnderReview = job.badge === 'Under Review';
               return (
                 <View key={job.id} style={styles.card}>
                   <View style={styles.cardHeader}>
@@ -177,13 +183,25 @@ export default function InProgressScreen() {
                     <View
                       style={[
                         styles.badge,
-                        isCompleted ? styles.badgeCompleted : styles.badgeInProgress,
+                        isCancelledMid
+                          ? styles.badgeCancelled
+                          : isUnderReview
+                            ? styles.badgeUnderReview
+                            : isCompleted
+                              ? styles.badgeCompleted
+                              : styles.badgeInProgress,
                       ]}
                     >
                       <Text
                         style={[
                           styles.badgeText,
-                          isCompleted ? styles.badgeTextCompleted : styles.badgeTextInProgress,
+                          isCancelledMid
+                            ? styles.badgeTextCancelled
+                            : isUnderReview
+                              ? styles.badgeTextUnderReview
+                              : isCompleted
+                                ? styles.badgeTextCompleted
+                                : styles.badgeTextInProgress,
                         ]}
                       >
                         {job.badge}
@@ -346,9 +364,13 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
   badgeInProgress: { backgroundColor: COLORS.primary + '15' },
   badgeCompleted: { backgroundColor: COLORS.gray + '20' },
+  badgeCancelled: { backgroundColor: COLORS.danger + '15' },
+  badgeUnderReview: { backgroundColor: COLORS.warning + '20' },
   badgeText: { fontSize: 11, fontWeight: '700' },
   badgeTextInProgress: { color: COLORS.primary },
   badgeTextCompleted: { color: COLORS.darkGray },
+  badgeTextCancelled: { color: COLORS.danger },
+  badgeTextUnderReview: { color: COLORS.warning },
   flagsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

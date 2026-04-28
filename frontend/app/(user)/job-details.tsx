@@ -25,6 +25,7 @@ import { QuoteCard } from '../../src/components/QuoteCard';
 import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
+import { ReportProblemModal } from '../../src/components/ReportProblemModal';
 import * as WebBrowser from 'expo-web-browser';
 
 export default function JobDetailsScreen() {
@@ -51,6 +52,7 @@ export default function JobDetailsScreen() {
   const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
   const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
+  const [showReportProblem, setShowReportProblem] = useState(false);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -745,6 +747,21 @@ export default function JobDetailsScreen() {
                 <Text style={styles.jobStartedBannerText}>Driver has started the job</Text>
               </View>
             )}
+            {!job.has_open_dispute ? (
+              <TouchableOpacity
+                style={styles.reportProblemBtn}
+                onPress={() => setShowReportProblem(true)}
+                activeOpacity={0.7}
+              >
+                <Feather name="alert-triangle" size={16} color={COLORS.warning} />
+                <Text style={styles.reportProblemText}>Report a Problem</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.disputeBanner}>
+                <Feather name="alert-circle" size={16} color={COLORS.warning} />
+                <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
+              </View>
+            )}
           </View>
         )}
       </View>
@@ -875,6 +892,14 @@ export default function JobDetailsScreen() {
         visible={!!viewerImage}
         imageUri={viewerImage || ''}
         onClose={() => setViewerImage(null)}
+      />
+
+      {/* Report a Problem Modal */}
+      <ReportProblemModal
+        visible={showReportProblem}
+        onClose={() => setShowReportProblem(false)}
+        jobId={id as string}
+        onSuccess={loadJob}
       />
     </View>
   );
@@ -1168,6 +1193,35 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: COLORS.info,
+  },
+  reportProblemBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    gap: 6,
+    marginTop: 4,
+  },
+  reportProblemText: {
+    fontSize: 13,
+    color: COLORS.warning,
+    fontWeight: '600',
+  },
+  disputeBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.warning + '12',
+    borderRadius: SIZES.radius,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginTop: 4,
+    gap: 6,
+  },
+  disputeBannerText: {
+    fontSize: 12,
+    color: COLORS.warning,
+    fontWeight: '600',
   },
   walletPayButton: {
     backgroundColor: COLORS.primary,
