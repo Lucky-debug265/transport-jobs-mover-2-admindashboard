@@ -4,6 +4,10 @@ from fastapi.responses import HTMLResponse, StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 import os
 import logging
 import io
@@ -49,7 +53,10 @@ SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
 SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "Mover")
 
 # Create the main app
+limiter = Limiter(key_func=get_remote_address)
 app = FastAPI(title="Mover API")
+app.state.limiter = limiter
+app.add_middleware(SlowAPIMiddleware)
 api_router = APIRouter(prefix="/api")
 security = HTTPBearer(auto_error=False)
 
@@ -293,7 +300,8 @@ class ResetPasswordRequest(BaseModel):
 
 # ============== AUTH ENDPOINTS ==============
 @api_router.post("/auth/register")
-async def register(data: UserRegister):
+@limiter.limit("3/minute")
+async def register(request: Request, data: UserRegister):
     if not data.terms_accepted:
         raise HTTPException(status_code=400, detail="You must accept the terms and conditions")
     
@@ -378,7 +386,8 @@ async def register(data: UserRegister):
     }
 
 @api_router.post("/auth/login")
-async def login(data: UserLogin):
+@limiter.limit("5/minute")
+async def login(request: Request, data: UserLogin):
     email = data.email.strip().lower()
     password = data.password.strip()
     
@@ -426,7 +435,8 @@ async def login(data: UserLogin):
     }
 
 @api_router.post("/auth/admin/login")
-async def admin_login(data: UserLogin):
+@limiter.limit("3/minute")
+async def admin_login(request: Request, data: UserLogin):
     email = data.email.strip().lower()
     password = data.password.strip()
     
@@ -451,7 +461,8 @@ async def admin_login(data: UserLogin):
 
 
 @api_router.post("/auth/forgot-password")
-async def forgot_password(data: ForgotPasswordRequest):
+@limiter.limit("3/15minutes")
+async def forgot_password(request: Request, data: ForgotPasswordRequest):
     """Send a 6-digit reset code to user's email."""
     user = await db.users.find_one({"email": data.email.lower().strip()})
     if not user:
