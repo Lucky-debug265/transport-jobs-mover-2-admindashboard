@@ -964,9 +964,57 @@ async def get_user_jobs(
     jobs = await db.jobs.find(query).sort("created_at", -1).to_list(100)
     return [serialize_doc(job) for job in jobs]
 
+
+@api_router.get("/jobs/review-pending")
+async def get_review_pending_job(current_user: dict = Depends(get_current_user)):
+    """Get a job completed 30+ minutes ago that hasn't been review-prompted yet."""
+    thirty_min_ago = datetime.utcnow() - timedelta(minutes=30)
+
+    user_id = current_user["user_id"]
+    user_type = current_user["user_type"]
+
+    query = {
+        "status": "completed",
+        "completed_at": {"$lte": thirty_min_ago},
+    }
+
+    if user_type == "user":
+        query["user_id"] = user_id
+        query["user_review_prompted"] = {"$ne": True}
+    elif user_type == "driver":
+        query["assigned_driver_id"] = user_id
+        query["driver_review_prompted"] = {"$ne": True}
+    else:
+        return {"job": None}
+
+    job = await db.jobs.find_one(query, sort=[("completed_at", -1)])
+    if not job:
+        return {"job": None}
+
+    return {"job": {"id": str(job["_id"]), "item_type": job.get("item_type", "")}}
+
+
+@api_router.post("/jobs/{job_id}/review-prompted")
+async def mark_review_prompted(job_id: str, current_user: dict = Depends(get_current_user)):
+    """Mark a job as review-prompted for the current user type."""
+    user_type = current_user["user_type"]
+
+    update_field = "user_review_prompted" if user_type == "user" else "driver_review_prompted"
+
+    await db.jobs.update_one(
+        {"_id": ObjectId(job_id)},
+        {"$set": {update_field: True}}
+    )
+
+    return {"message": "Review prompted marked"}
+
+
 @api_router.get("/jobs/{job_id}")
 async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
-    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    try:
+        job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Job not found")
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     
@@ -1132,50 +1180,6 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
         })
     
     return {"message": "Job marked as completed"}
-
-
-@api_router.get("/jobs/review-pending")
-async def get_review_pending_job(current_user: dict = Depends(get_current_user)):
-    """Get a job completed 30+ minutes ago that hasn't been review-prompted yet."""
-    thirty_min_ago = datetime.utcnow() - timedelta(minutes=30)
-    
-    user_id = current_user["user_id"]
-    user_type = current_user["user_type"]
-    
-    query = {
-        "status": "completed",
-        "completed_at": {"$lte": thirty_min_ago},
-        "review_prompted": {"$ne": True},
-    }
-    
-    if user_type == "user":
-        query["user_id"] = user_id
-        query["user_review_prompted"] = {"$ne": True}
-    elif user_type == "driver":
-        query["assigned_driver_id"] = user_id
-        query["driver_review_prompted"] = {"$ne": True}
-    else:
-        return {"job": None}
-    
-    job = await db.jobs.find_one(query, sort=[("completed_at", -1)])
-    if not job:
-        return {"job": None}
-    
-    return {"job": {"id": str(job["_id"]), "item_type": job.get("item_type", "")}}
-
-@api_router.post("/jobs/{job_id}/review-prompted")
-async def mark_review_prompted(job_id: str, current_user: dict = Depends(get_current_user)):
-    """Mark a job as review-prompted for the current user type."""
-    user_type = current_user["user_type"]
-    
-    update_field = "user_review_prompted" if user_type == "user" else "driver_review_prompted"
-    
-    await db.jobs.update_one(
-        {"_id": ObjectId(job_id)},
-        {"$set": {update_field: True}}
-    )
-    
-    return {"message": "Review prompted marked"}
 
 
 # ============== DRIVER START JOB ENDPOINT ==============

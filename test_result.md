@@ -601,11 +601,11 @@ metadata:
 backend:
   - task: "Store Review Prompt - 30 min after job completion"
     implemented: true
-    working: false
+    working: true
     file: "backend/server.py"
-    stuck_count: 1
+    stuck_count: 0
     priority: "high"
-    needs_retesting: true
+    needs_retesting: false
     status_history:
         - working: "NA"
           agent: "main"
@@ -613,12 +613,13 @@ backend:
         - working: false
           agent: "testing"
           comment: "❌ CRITICAL ROUTE-ORDER BUG: GET /api/jobs/review-pending always returns 500 Internal Server Error because FastAPI's /jobs/{job_id} route (registered at line 967 in server.py) is declared BEFORE the new /jobs/review-pending route (line 1137). FastAPI matches in declaration order, so the literal string 'review-pending' is captured as job_id and the handler tries ObjectId('review-pending'), raising bson.errors.InvalidId (see backend.err.log). Therefore Scenarios 1, 2, 4, 5a, 5c, and 7 all fail at the GET step. WHAT WORKS: ✅ Auth check (401 without token for both GET and POST). ✅ POST /api/jobs/{job_id}/review-prompted as user — returns 200 and DB flag user_review_prompted=true. ✅ POST as driver — returns 200 and DB flag driver_review_prompted=true. ✅ Per-role flag independence at DB level (user POST sets only user flag, driver flag stays unset). FIX REQUIRED: Move the GET /jobs/review-pending route declaration ABOVE the GET /jobs/{job_id} route (e.g., place it before line 967). Same applies if any future literal /jobs/<word> GET routes are added. After main agent fixes ordering, please retest GET scenarios."
+        - working: true
+          agent: "testing"
+          comment: "✅ RETEST PASS — Route-order fix verified. /api/jobs/review-pending (line 968) and /api/jobs/{job_id}/review-prompted (line 997) are now declared BEFORE /api/jobs/{job_id} (line 1012). Re-ran full /app/backend_test.py harness: 17/17 scenarios PASS. Confirmed: (1) GET /api/jobs/review-pending as user returns 200 with seeded job (no more 500). (2) POST review-prompted as user → 200, DB user_review_prompted=true, subsequent GET excludes that job and returns the next eligible one. (3) Same flow as driver (james) → 200, driver_review_prompted=true, subsequent GET excludes that job. (4) Per-role independence preserved — user POST on shared job sets only user_review_prompted; driver still sees the job in GET review-pending and driver_review_prompted remains unset. (5) Auth still enforced — 401 without token on both GET and POST. Feature is production-ready."
 
 test_plan:
-  current_focus:
-    - "Store Review Prompt - 30 min after job completion"
-  stuck_tasks:
-    - "Store Review Prompt - 30 min after job completion"
+  current_focus: []
+  stuck_tasks: []
   test_all: false
   test_priority: "high_first"
 
@@ -647,3 +648,5 @@ agent_communication:
       message: "✅ LATE REPORTS & DRIVER BLOCKING TESTING COMPLETE - Comprehensive testing of Late Reports & Driver Blocking feature completed successfully with 100% pass rate (16/16 tests). ENDPOINTS TESTED: 1) GET /api/admin/late-report-offenders ✅ - Returns 3 offenders with 3+ late reports this month, all required fields (driver_id, driver_name, report_count, is_blocked, reports array), proper access control (403 for non-admin). 2) POST /api/admin/drivers/{driver_id}/block-late ✅ - Blocks driver for 2 weeks with proper message, prevents double blocking (400 'already blocked'), sends notification. 3) GET /api/admin/late-blocked-drivers ✅ - Returns blocked drivers with all required fields (driver_id, driver_name, blocked_until, report_count), proper access control. 4) POST /api/admin/drivers/{driver_id}/unblock ✅ - Unblocks driver successfully, removes from blocked list. 5) Blocked driver login prevention ✅ - Returns 403 'Account blocked until [date]' for blocked drivers, allows login after unblock. All security controls, data validation, and business logic working perfectly. Feature is production-ready."
     - agent: "testing"
       message: "❌ STORE REVIEW PROMPT — CRITICAL ROUTE-ORDER BUG FOUND. GET /api/jobs/review-pending always returns 500 'Internal Server Error'. ROOT CAUSE: In /app/backend/server.py the route GET /jobs/{job_id} is registered at line 967, BEFORE GET /jobs/review-pending at line 1137. FastAPI matches routes in declaration order, so the literal path 'review-pending' is captured by {job_id}, then the handler calls ObjectId('review-pending') and crashes with bson.errors.InvalidId (verified in /var/log/supervisor/backend.err.log). FIX: Move the @api_router.get('/jobs/review-pending') decorator/handler ABOVE the @api_router.get('/jobs/{job_id}') handler (e.g., place it before line 967). Also recommend adding any future literal /jobs/<word> GET routes above the param route. WHAT WORKS today: ✅ Auth required (401 without token, both endpoints). ✅ POST /api/jobs/{job_id}/review-prompted as user — 200 + DB user_review_prompted=true. ✅ POST as driver — 200 + DB driver_review_prompted=true. ✅ Per-role independence at DB level (user POST does not set driver flag). All POST scenarios pass. The 6 failing scenarios (1, 2, 4, 5a, 5c, 7) are blocked solely by the GET 500 — please retest GET after main agent reorders routes. Test script: /app/backend_test.py."
+    - agent: "testing"
+      message: "✅ STORE REVIEW PROMPT RETEST — Route-order fix verified, 17/17 scenarios PASS. Backend logs confirm GET /api/jobs/review-pending now returns 200 (previously 500). All requested scenarios pass: (1) GET review-pending as user returns the seeded job. (2) POST review-prompted as user → 200, subsequent GET excludes that job. (3) Same flow as driver (james) → 200, driver_review_prompted=true, subsequent GET excludes that job. (4) Per-role independence preserved at DB and API level. (5) Auth still required (401 without token on both endpoints). Feature production-ready. No further backend retesting required."
