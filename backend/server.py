@@ -430,12 +430,10 @@ async def admin_login(data: UserLogin):
     email = data.email.strip().lower()
     password = data.password.strip()
     
+    email = email.lower().strip()
     logger.info(f"Admin login attempt for email: {email}")
     
     admin = await db.admins.find_one({"email": email})
-    if not admin:
-        # Try case-insensitive search
-        admin = await db.admins.find_one({"email": {"$regex": f"^{email}$", "$options": "i"}})
     
     if not admin or not verify_password(password, admin['password']):
         raise HTTPException(status_code=401, detail="Invalid admin credentials")
