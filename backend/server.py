@@ -35,7 +35,7 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'mover_db')]
 
 # App configuration
-JWT_SECRET = os.environ.get("JWT_SECRET", "mover_secret_key_2025_very_secure")
+JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
 PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
@@ -3027,7 +3027,7 @@ async def create_default_admin():
     if not existing:
         admin_doc = {
             "email": "moverinfo1@gmail.com",
-            "password": get_password_hash(os.environ.get("DEFAULT_ADMIN_PASSWORD", "ChangeMe123!")),
+            "password": get_password_hash(os.environ["DEFAULT_ADMIN_PASSWORD"]),
             "role": "full_access",
             "created_at": datetime.utcnow()
         }

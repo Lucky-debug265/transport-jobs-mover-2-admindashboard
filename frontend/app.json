@@ -47,7 +47,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#16A34A"
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true
