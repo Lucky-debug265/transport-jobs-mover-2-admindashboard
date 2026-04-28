@@ -25,10 +25,12 @@ import hashlib
 import base64
 from bson import ObjectId
 import json
+import math
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import asyncio
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -65,6 +67,46 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 # ============== HELPER FUNCTIONS ==============
+# GPS / Geocoding settings (Phase 2)
+GPS_TOLERANCE_M = 200  # meters
+NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_HEADERS = {"User-Agent": "Mover-App/1.0 (support@mover.app)"}
+_geocode_cache: dict = {}
+
+
+async def geocode_address(address: str) -> Optional[dict]:
+    """Convert a text address to {lat, lng} via OpenStreetMap Nominatim. Cached in-memory."""
+    if not address or not isinstance(address, str):
+        return None
+    key = address.strip().lower()
+    if key in _geocode_cache:
+        return _geocode_cache[key]
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers=NOMINATIM_HEADERS) as client:
+            r = await client.get(NOMINATIM_URL, params={"q": address, "format": "json", "limit": 1})
+            if r.status_code == 200:
+                data = r.json()
+                if data and isinstance(data, list):
+                    coords = {"lat": float(data[0]["lat"]), "lng": float(data[0]["lon"])}
+                    _geocode_cache[key] = coords
+                    return coords
+    except Exception as e:
+        logger.warning(f"Geocoding failed for '{address}': {e}")
+    _geocode_cache[key] = None
+    return None
+
+
+def haversine_distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    """Great-circle distance in meters between two GPS points."""
+    R = 6371000.0  # Earth radius in meters
+    phi1 = math.radians(lat1)
+    phi2 = math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lng2 - lng1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * R * math.asin(math.sqrt(a))
+
+
 def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
@@ -1126,65 +1168,61 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     if job["status"] != "paid":
         raise HTTPException(status_code=400, detail="Job must be paid first")
     
-    # Update job status
-    await db.jobs.update_one(
-        {"_id": ObjectId(job_id)},
-        {"$set": {"status": "completed", "completed_at": datetime.utcnow(), "complete_checkbox": True}}
-    )
+    await _complete_job_internal(job_id, source="user")
+    return {"message": "Job marked as completed"}
+
+
+async def _complete_job_internal(job_id: str, source: str = "user"):
+    """Mark job complete, move balances, notify driver, write transaction. source = user|auto|admin."""
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job or job.get("status") == "completed":
+        return False
+    
+    now = datetime.utcnow()
+    update = {"status": "completed", "completed_at": now, "complete_checkbox": True}
+    if source == "auto":
+        update["auto_completed"] = True
+    await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update})
     
     # Move pending balance to available for driver
     quote = await db.quotes.find_one({"job_id": job_id, "status": {"$in": ["accepted", "paid"]}})
     if quote:
         commission = quote["amount"] * APP_COMMISSION_RATE
         driver_amount = quote["amount"] - commission
-        
         await db.users.update_one(
             {"_id": ObjectId(quote["driver_id"])},
-            {
-                "$inc": {
-                    "pending_balance": -driver_amount,
-                    "available_balance": driver_amount,
-                    "total_revenue": driver_amount
-                }
-            }
+            {"$inc": {"pending_balance": -driver_amount, "available_balance": driver_amount, "total_revenue": driver_amount}}
         )
-        
-        await db.quotes.update_one(
-            {"_id": quote["_id"]},
-            {"$set": {"status": "completed"}}
-        )
+        await db.quotes.update_one({"_id": quote["_id"]}, {"$set": {"status": "completed"}})
         
         # Notify driver
-        notification = {
-            "id": str(uuid.uuid4()),
-            "type": "job_completed",
-            "message": "Job has been marked complete. Payment released to available balance",
-            "job_id": job_id,
-            "created_at": datetime.utcnow().isoformat(),
-            "read": False
-        }
         await db.users.update_one(
             {"_id": ObjectId(quote["driver_id"])},
-            {"$push": {"notifications": notification}}
+            {"$push": {"notifications": {
+                "id": str(uuid.uuid4()),
+                "type": "job_completed",
+                "message": "Job has been marked complete. Payment released to available balance" + (" (auto-completed)." if source == "auto" else "."),
+                "job_id": job_id,
+                "created_at": now.isoformat(),
+                "read": False,
+            }}}
         )
-        
-        # Add transaction record
+        # Transaction
         await db.transactions.insert_one({
             "driver_id": quote["driver_id"],
             "job_id": job_id,
             "type": "earning",
             "amount": driver_amount,
-            "description": f"Payment for job #{job_id[:8]}",
-            "created_at": datetime.utcnow()
+            "description": f"Payment for job #{job_id[:8]}" + (" (auto-completed)" if source == "auto" else ""),
+            "created_at": now,
         })
-    
-    return {"message": "Job marked as completed"}
+    return True
 
 
 # ============== DRIVER START JOB ENDPOINT ==============
 @api_router.post("/driver/jobs/{job_id}/start")
 async def driver_start_job(job_id: str, payload: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
-    """Driver marks a paid job as started. Requires 1-3 pickup photos (base64 strings)."""
+    """Driver marks a paid job as started. Requires 1-3 pickup photos (base64). Optional GPS lat/lng compared to pickup address; mismatch >200m is allowed but flagged."""
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can start jobs")
     
@@ -1206,16 +1244,49 @@ async def driver_start_job(job_id: str, payload: dict = Body(default={}), curren
         raise HTTPException(status_code=400, detail="Job has already been started")
     
     now = datetime.utcnow()
-    await db.jobs.update_one(
-        {"_id": ObjectId(job_id)},
-        {"$set": {
-            "job_started": True,
-            "job_started_at": now,
-            "started_at": now,
-            "pickup_photos": pickup_photos,
-            "pickup_checkbox": True,
-        }}
-    )
+    update_doc = {
+        "job_started": True,
+        "job_started_at": now,
+        "started_at": now,
+        "pickup_photos": pickup_photos,
+        "pickup_checkbox": True,
+        "not_started": False,  # clear flag if it was set
+    }
+    
+    # GPS verification (optional but encouraged)
+    driver_lat = payload.get("lat")
+    driver_lng = payload.get("lng")
+    if isinstance(driver_lat, (int, float)) and isinstance(driver_lng, (int, float)):
+        update_doc["start_gps"] = {"lat": float(driver_lat), "lng": float(driver_lng), "captured_at": now}
+        # Geocode pickup_location and compute distance
+        pickup_addr = job.get("pickup_location", "")
+        pickup_coords = await geocode_address(pickup_addr)
+        if pickup_coords:
+            distance_m = haversine_distance_m(
+                float(driver_lat), float(driver_lng), pickup_coords["lat"], pickup_coords["lng"]
+            )
+            update_doc["start_gps_distance_m"] = round(distance_m, 1)
+            if distance_m > GPS_TOLERANCE_M:
+                update_doc["gps_mismatch_at_start"] = True
+                # audit log
+                await db.audit_logs.insert_one({
+                    "actor_id": current_user["user_id"],
+                    "actor_type": "driver",
+                    "action": "gps_mismatch_at_start",
+                    "entity": "job",
+                    "entity_id": job_id,
+                    "details": {
+                        "distance_m": round(distance_m, 1),
+                        "tolerance_m": GPS_TOLERANCE_M,
+                        "driver_gps": {"lat": float(driver_lat), "lng": float(driver_lng)},
+                        "pickup_gps": pickup_coords,
+                    },
+                    "created_at": now,
+                })
+            else:
+                update_doc["gps_mismatch_at_start"] = False
+    
+    await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_doc})
     
     # Notify user that driver has started the job
     user_notification = {
@@ -1231,7 +1302,56 @@ async def driver_start_job(job_id: str, payload: dict = Body(default={}), curren
         {"$push": {"notifications": user_notification}}
     )
     
-    return {"message": "Job started successfully"}
+    return {"message": "Job started successfully", "gps_mismatch": update_doc.get("gps_mismatch_at_start", False)}
+
+
+@api_router.post("/driver/jobs/{job_id}/arrived")
+async def driver_arrived_at_dropoff(job_id: str, payload: dict = Body(default={}), current_user: dict = Depends(get_current_user)):
+    """Driver marks arrival at dropoff. Captures GPS, starts the 3-hour auto-complete timer."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can mark arrival")
+    
+    job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("assigned_driver_id") != current_user["user_id"]:
+        raise HTTPException(status_code=403, detail="You are not assigned to this job")
+    if not job.get("job_started"):
+        raise HTTPException(status_code=400, detail="Job must be started first")
+    if job.get("status") == "completed":
+        raise HTTPException(status_code=400, detail="Job already completed")
+    if job.get("gps_arrived_at"):
+        raise HTTPException(status_code=400, detail="Arrival already marked")
+    
+    now = datetime.utcnow()
+    update_doc = {"gps_arrived_at": now}
+    driver_lat = payload.get("lat")
+    driver_lng = payload.get("lng")
+    if isinstance(driver_lat, (int, float)) and isinstance(driver_lng, (int, float)):
+        update_doc["arrival_gps"] = {"lat": float(driver_lat), "lng": float(driver_lng), "captured_at": now}
+        dropoff_addr = job.get("dropoff_location", "")
+        dropoff_coords = await geocode_address(dropoff_addr)
+        if dropoff_coords:
+            distance_m = haversine_distance_m(
+                float(driver_lat), float(driver_lng), dropoff_coords["lat"], dropoff_coords["lng"]
+            )
+            update_doc["arrival_gps_distance_m"] = round(distance_m, 1)
+            update_doc["gps_mismatch_at_arrival"] = distance_m > GPS_TOLERANCE_M
+    
+    await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_doc})
+    
+    # Notify customer
+    notif = {
+        "id": str(uuid.uuid4()),
+        "type": "driver_arrived",
+        "message": "Your driver has arrived at the dropoff location. Please confirm completion within 3 hours.",
+        "job_id": job_id,
+        "created_at": now.isoformat(),
+        "read": False,
+    }
+    await db.users.update_one({"_id": ObjectId(job["user_id"])}, {"$push": {"notifications": notif}})
+    
+    return {"message": "Arrival marked", "gps_arrived_at": now.isoformat()}
 
 
 
@@ -2558,6 +2678,14 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             "pickup_location": job.get("pickup_location", ""),
             "dropoff_location": job.get("dropoff_location", ""),
             "pickup_photos": job.get("pickup_photos", []),
+            # Phase 2 GPS / scheduler flags
+            "gps_mismatch_at_start": bool(job.get("gps_mismatch_at_start", False)),
+            "gps_mismatch_at_arrival": bool(job.get("gps_mismatch_at_arrival", False)),
+            "start_gps_distance_m": job.get("start_gps_distance_m"),
+            "arrival_gps_distance_m": job.get("arrival_gps_distance_m"),
+            "not_started": bool(job.get("not_started", False)),
+            "auto_completed": bool(job.get("auto_completed", False)),
+            "gps_arrived_at": job.get("gps_arrived_at", "").isoformat() if isinstance(job.get("gps_arrived_at"), datetime) else job.get("gps_arrived_at"),
         })
 
     return result
@@ -3244,6 +3372,116 @@ async def create_default_admin():
         await db.admins.insert_one(admin_doc)
         logger.info("Default admin created")
 
+
+# ============== PHASE 2: BACKGROUND SCHEDULER ==============
+scheduler = AsyncIOScheduler(timezone="UTC")
+
+async def check_not_started_jobs():
+    """Every 5 min: flag jobs where pickup_date+pickup_time + 30min < now AND job_started=false."""
+    try:
+        now = datetime.utcnow()
+        threshold = now - timedelta(minutes=30)
+        # Find paid jobs not started yet, with pickup_date+pickup_time
+        candidates = await db.jobs.find({
+            "status": "paid",
+            "job_started": {"$ne": True},
+            "not_started": {"$ne": True},
+        }).to_list(500)
+        for job in candidates:
+            pickup_date = job.get("pickup_date")
+            pickup_time = job.get("pickup_time")
+            if not pickup_date or not pickup_time:
+                continue
+            try:
+                pickup_dt = datetime.fromisoformat(f"{pickup_date}T{pickup_time}")
+            except Exception:
+                continue
+            if pickup_dt > threshold:
+                continue  # not yet 30 min past pickup
+            # Flag and notify driver
+            await db.jobs.update_one({"_id": job["_id"]}, {"$set": {"not_started": True, "not_started_at": now}})
+            driver_id = job.get("assigned_driver_id")
+            if driver_id:
+                try:
+                    await db.users.update_one(
+                        {"_id": ObjectId(driver_id)},
+                        {"$push": {"notifications": {
+                            "id": str(uuid.uuid4()),
+                            "type": "start_reminder",
+                            "message": "Reminder: You have not started a paid job that was scheduled to begin 30+ minutes ago. Please start the job or contact support.",
+                            "job_id": str(job["_id"]),
+                            "created_at": now.isoformat(),
+                            "read": False,
+                        }}}
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to notify driver {driver_id} for not-started: {e}")
+            await db.audit_logs.insert_one({
+                "actor_id": "system",
+                "actor_type": "system",
+                "action": "flag_not_started",
+                "entity": "job",
+                "entity_id": str(job["_id"]),
+                "details": {"pickup_dt": pickup_dt.isoformat(), "now": now.isoformat()},
+                "created_at": now,
+            })
+            logger.info(f"Flagged job {job['_id']} as not_started")
+    except Exception as e:
+        logger.exception(f"check_not_started_jobs failed: {e}")
+
+
+async def check_auto_complete_jobs():
+    """Every 5 min: auto-complete jobs where gps_arrived_at + 3h < now AND status != completed."""
+    try:
+        now = datetime.utcnow()
+        threshold = now - timedelta(hours=3)
+        candidates = await db.jobs.find({
+            "status": {"$ne": "completed"},
+            "gps_arrived_at": {"$lte": threshold, "$exists": True, "$ne": None},
+        }).to_list(500)
+        for job in candidates:
+            job_id = str(job["_id"])
+            success = await _complete_job_internal(job_id, source="auto")
+            if success:
+                # Notify customer to confirm
+                try:
+                    await db.users.update_one(
+                        {"_id": ObjectId(job["user_id"])},
+                        {"$push": {"notifications": {
+                            "id": str(uuid.uuid4()),
+                            "type": "auto_completed",
+                            "message": "Your job was auto-completed because the driver arrived 3+ hours ago. Please confirm and rate the move.",
+                            "job_id": job_id,
+                            "created_at": now.isoformat(),
+                            "read": False,
+                        }}}
+                    )
+                except Exception as e:
+                    logger.warning(f"Failed to notify user for auto-complete: {e}")
+                await db.audit_logs.insert_one({
+                    "actor_id": "system",
+                    "actor_type": "system",
+                    "action": "auto_complete",
+                    "entity": "job",
+                    "entity_id": job_id,
+                    "details": {"gps_arrived_at": job.get("gps_arrived_at").isoformat() if isinstance(job.get("gps_arrived_at"), datetime) else job.get("gps_arrived_at"), "now": now.isoformat()},
+                    "created_at": now,
+                })
+                logger.info(f"Auto-completed job {job_id}")
+    except Exception as e:
+        logger.exception(f"check_auto_complete_jobs failed: {e}")
+
+
+@app.on_event("startup")
+async def start_scheduler():
+    """Phase 2: launch background scheduler for reminder & auto-complete jobs (every 5 min)."""
+    if scheduler.running:
+        return
+    scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
+    scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
+    scheduler.start()
+    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min interval)")
+
 # Include router and middleware
 app.include_router(api_router)
 
@@ -3257,4 +3495,9 @@ app.add_middleware(
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
+    try:
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
+    except Exception:
+        pass
     client.close()

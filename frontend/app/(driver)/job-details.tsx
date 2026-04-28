@@ -13,6 +13,7 @@ import {
   Modal,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as Location from 'expo-location';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -44,6 +45,18 @@ export default function DriverJobDetailsScreen() {
   const [startingJob, setStartingJob] = useState(false);
   const [showPickupPhotoModal, setShowPickupPhotoModal] = useState(false);
   const [pickupPhotos, setPickupPhotos] = useState<string[]>([]);
+  const [arriving, setArriving] = useState(false);
+
+  const captureGPS = async (): Promise<{ lat: number; lng: number } | null> => {
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') return null;
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      return { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    } catch {
+      return null;
+    }
+  };
 
   const loadJob = async () => {
     try {
@@ -144,16 +157,46 @@ export default function DriverJobDetailsScreen() {
     }
     setStartingJob(true);
     try {
-      await jobAPI.driverStart(id as string, pickupPhotos);
+      const gps = await captureGPS();
+      const res = await jobAPI.driverStart(id as string, pickupPhotos, gps?.lat, gps?.lng);
       setShowPickupPhotoModal(false);
       setPickupPhotos([]);
-      Alert.alert('Job Started', 'The customer has been notified that you have started the job.');
+      const mismatchMsg = res.data?.gps_mismatch
+        ? '\n\n⚠️ Note: Your GPS shows you may not be at the pickup address. This has been flagged for admin review.'
+        : '';
+      Alert.alert('Job Started', 'The customer has been notified that you have started the job.' + mismatchMsg);
       loadJob();
     } catch (error: any) {
       Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
     } finally {
       setStartingJob(false);
     }
+  };
+
+  const handleArrived = () => {
+    Alert.alert(
+      'Mark Arrived at Dropoff',
+      'Confirm you have arrived at the dropoff location. This starts a 3-hour window for the customer to confirm completion.',
+      [
+        { text: 'Not Yet', style: 'cancel' },
+        {
+          text: 'Yes, I\'ve Arrived',
+          onPress: async () => {
+            setArriving(true);
+            try {
+              const gps = await captureGPS();
+              await jobAPI.driverArrived(id as string, gps?.lat, gps?.lng);
+              Alert.alert('Arrival Logged', 'Customer has been notified. They have 3 hours to confirm completion.');
+              loadJob();
+            } catch (e: any) {
+              Alert.alert('Error', e.response?.data?.detail || 'Failed to mark arrival');
+            } finally {
+              setArriving(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleSubmitQuote = async () => {
@@ -578,6 +621,31 @@ export default function DriverJobDetailsScreen() {
           <View style={styles.startedConfirmation}>
             <Feather name="play-circle" size={20} color={COLORS.info} />
             <Text style={styles.startedText}>Job is in progress</Text>
+          </View>
+        )}
+
+        {/* Arrived at Dropoff Button — visible after start, before completion, before arrival logged */}
+        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && !job.gps_arrived_at && (
+          <TouchableOpacity
+            style={styles.arrivedBtn}
+            onPress={handleArrived}
+            disabled={arriving}
+            activeOpacity={0.7}
+          >
+            <Feather name="map-pin" size={20} color={COLORS.white} />
+            <Text style={styles.arrivedBtnText}>
+              {arriving ? 'Logging arrival...' : 'I\'ve Arrived at Dropoff'}
+            </Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Arrival logged confirmation */}
+        {job.gps_arrived_at && job.status !== 'completed' && (
+          <View style={styles.arrivedBanner}>
+            <Feather name="check-circle" size={18} color={COLORS.primary} />
+            <Text style={styles.arrivedBannerText}>
+              Arrival logged · waiting for customer to confirm completion
+            </Text>
           </View>
         )}
 
@@ -1136,6 +1204,38 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: COLORS.info,
+  },
+  arrivedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.warning,
+    borderRadius: SIZES.radius,
+    paddingVertical: 14,
+    marginBottom: 12,
+    gap: 8,
+  },
+  arrivedBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  arrivedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.primary + '12',
+    borderRadius: SIZES.radius,
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    marginBottom: 12,
+    gap: 8,
+  },
+  arrivedBannerText: {
+    fontSize: 13,
+    color: COLORS.primary,
+    fontWeight: '500',
+    flex: 1,
   },
   cancelJobBtn: {
     flexDirection: 'row',

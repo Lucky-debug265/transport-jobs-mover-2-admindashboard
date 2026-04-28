@@ -34,6 +34,13 @@ interface InProgressJob {
   pickup_location: string;
   dropoff_location: string;
   pickup_photos: string[];
+  gps_mismatch_at_start?: boolean;
+  gps_mismatch_at_arrival?: boolean;
+  start_gps_distance_m?: number | null;
+  arrival_gps_distance_m?: number | null;
+  not_started?: boolean;
+  auto_completed?: boolean;
+  gps_arrived_at?: string | null;
 }
 
 const ITEM_TYPE_LABELS: Record<string, string> = {
@@ -184,6 +191,40 @@ export default function InProgressScreen() {
                     </View>
                   </View>
 
+                  {/* Phase 2 flag badges */}
+                  {(job.gps_mismatch_at_start || job.gps_mismatch_at_arrival || job.not_started || job.auto_completed) && (
+                    <View style={styles.flagsRow}>
+                      {job.not_started && (
+                        <View style={[styles.flagBadge, styles.flagDanger]}>
+                          <Feather name="alert-triangle" size={11} color={COLORS.white} />
+                          <Text style={styles.flagText}>Not Started</Text>
+                        </View>
+                      )}
+                      {job.gps_mismatch_at_start && (
+                        <View style={[styles.flagBadge, styles.flagWarning]}>
+                          <Feather name="map-pin" size={11} color={COLORS.white} />
+                          <Text style={styles.flagText}>
+                            GPS mismatch at start{job.start_gps_distance_m ? ` (${Math.round(job.start_gps_distance_m)}m)` : ''}
+                          </Text>
+                        </View>
+                      )}
+                      {job.gps_mismatch_at_arrival && (
+                        <View style={[styles.flagBadge, styles.flagWarning]}>
+                          <Feather name="map-pin" size={11} color={COLORS.white} />
+                          <Text style={styles.flagText}>
+                            GPS mismatch at dropoff{job.arrival_gps_distance_m ? ` (${Math.round(job.arrival_gps_distance_m)}m)` : ''}
+                          </Text>
+                        </View>
+                      )}
+                      {job.auto_completed && (
+                        <View style={[styles.flagBadge, styles.flagInfo]}>
+                          <Feather name="clock" size={11} color={COLORS.white} />
+                          <Text style={styles.flagText}>Auto-completed</Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
+
                   <View style={styles.row}>
                     <Feather name="user" size={14} color={COLORS.gray} />
                     <Text style={styles.rowLabel}>Customer:</Text>
@@ -308,6 +349,29 @@ const styles = StyleSheet.create({
   badgeText: { fontSize: 11, fontWeight: '700' },
   badgeTextInProgress: { color: COLORS.primary },
   badgeTextCompleted: { color: COLORS.darkGray },
+  flagsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 8,
+    marginBottom: 4,
+  },
+  flagBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  flagDanger: { backgroundColor: COLORS.danger },
+  flagWarning: { backgroundColor: COLORS.warning },
+  flagInfo: { backgroundColor: COLORS.info },
+  flagText: {
+    color: COLORS.white,
+    fontSize: 10,
+    fontWeight: '700',
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 3 },
   rowLabel: { fontSize: 12, color: COLORS.gray, fontWeight: '500' },
   rowValue: { fontSize: 13, color: COLORS.black, fontWeight: '500', flex: 1 },

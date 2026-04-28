@@ -76,7 +76,10 @@ export const jobAPI = {
   rate: (id: string, data: any) => api.post(`/jobs/${id}/rate`, data),
   getHistory: () => api.get('/jobs/history/user'),
   driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
-  driverStart: (id: string, pickup_photos: string[]) => api.post(`/driver/jobs/${id}/start`, { pickup_photos }),
+  driverStart: (id: string, pickup_photos: string[], lat?: number, lng?: number) =>
+    api.post(`/driver/jobs/${id}/start`, { pickup_photos, lat, lng }),
+  driverArrived: (id: string, lat?: number, lng?: number) =>
+    api.post(`/driver/jobs/${id}/arrived`, { lat, lng }),
   getReviewPending: () => api.get('/jobs/review-pending'),
   markReviewPrompted: (id: string) => api.post(`/jobs/${id}/review-prompted`),
 };
