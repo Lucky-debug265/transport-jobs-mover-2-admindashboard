@@ -637,7 +637,17 @@ export default function JobDetailsScreen() {
           </View>
         )}
 
-        {/* Report a Problem (after chat) */}
+        {/* Payment Success Message */}
+        {job.payment_status === 'paid' && job.status !== 'completed' && (
+          <View style={styles.paymentMessage}>
+            <Feather name="check-circle" size={20} color={COLORS.primary} />
+            <Text style={styles.paymentMessageText}>
+              Payment is successful and is kept in the app until the job is marked as completed
+            </Text>
+          </View>
+        )}
+
+        {/* Report a Problem (after payment-success banner) */}
         {(job.payment_status === 'paid' || job.status === 'paid') && (
           <View style={styles.reportProblemSection}>
             {!job.has_open_dispute ? (
@@ -655,16 +665,6 @@ export default function JobDetailsScreen() {
                 <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
               </View>
             )}
-          </View>
-        )}
-
-        {/* Payment Success Message */}
-        {job.payment_status === 'paid' && job.status !== 'completed' && (
-          <View style={styles.paymentMessage}>
-            <Feather name="check-circle" size={20} color={COLORS.primary} />
-            <Text style={styles.paymentMessageText}>
-              Payment is successful and is kept in the app until the job is marked as completed
-            </Text>
           </View>
         )}
 
