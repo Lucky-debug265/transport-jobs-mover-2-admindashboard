@@ -726,42 +726,50 @@ export default function JobDetailsScreen() {
           </View>
         )}
         {job.status === 'paid' && (
-          <View style={styles.footerButtons}>
-            <Button
-              title="Mark Complete"
-              onPress={handleMarkComplete}
-              style={styles.footerButton}
-              icon={<Feather name="check" size={20} color={COLORS.white} />}
-            />
-            {!job.job_started && (
+          <View>
+            <View style={styles.actionRow}>
               <Button
-                title="Report Late"
-                variant="danger"
-                onPress={handleReportLate}
-                style={styles.footerButton}
+                title="Mark Complete"
+                onPress={handleMarkComplete}
+                style={styles.fullWidthBtn}
+                icon={<Feather name="check" size={20} color={COLORS.white} />}
               />
+            </View>
+            {!job.job_started && (
+              <View style={styles.actionRow}>
+                <Button
+                  title="Report Late"
+                  variant="danger"
+                  onPress={handleReportLate}
+                  style={styles.fullWidthBtn}
+                />
+              </View>
             )}
             {job.job_started && (
-              <View style={styles.jobStartedBanner}>
-                <Feather name="play-circle" size={16} color={COLORS.info} />
-                <Text style={styles.jobStartedBannerText}>Driver has started the job</Text>
+              <View style={styles.actionRow}>
+                <View style={styles.jobStartedBanner}>
+                  <Feather name="play-circle" size={16} color={COLORS.info} />
+                  <Text style={styles.jobStartedBannerText}>Driver has started the job</Text>
+                </View>
               </View>
             )}
-            {!job.has_open_dispute ? (
-              <TouchableOpacity
-                style={styles.reportProblemBtn}
-                onPress={() => setShowReportProblem(true)}
-                activeOpacity={0.7}
-              >
-                <Feather name="alert-triangle" size={16} color={COLORS.warning} />
-                <Text style={styles.reportProblemText}>Report a Problem</Text>
-              </TouchableOpacity>
-            ) : (
-              <View style={styles.disputeBanner}>
-                <Feather name="alert-circle" size={16} color={COLORS.warning} />
-                <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
-              </View>
-            )}
+            <View style={styles.actionRow}>
+              {!job.has_open_dispute ? (
+                <TouchableOpacity
+                  style={styles.reportProblemBtn}
+                  onPress={() => setShowReportProblem(true)}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="alert-triangle" size={18} color={COLORS.warning} />
+                  <Text style={styles.reportProblemText}>Report a Problem</Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.disputeBanner}>
+                  <Feather name="alert-circle" size={16} color={COLORS.warning} />
+                  <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
+                </View>
+              )}
+            </View>
           </View>
         )}
       </View>
@@ -1178,6 +1186,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   footerButton: {
+    width: '100%',
+    alignSelf: 'stretch',
+  },
+  actionRow: {
+    width: '100%',
+    marginBottom: 10,
+  },
+  fullWidthBtn: {
     width: '100%',
     alignSelf: 'stretch',
   },
