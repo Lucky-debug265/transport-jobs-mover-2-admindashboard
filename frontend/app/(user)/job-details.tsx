@@ -1173,14 +1173,13 @@ const styles = StyleSheet.create({
     borderTopColor: COLORS.lightGray,
   },
   footerButtons: {
-    flexDirection: 'row',
-    gap: 12,
+    flexDirection: 'column',
+    gap: 10,
   },
   footerButton: {
-    flex: 1,
+    width: '100%',
   },
   jobStartedBanner: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
