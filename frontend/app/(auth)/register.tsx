@@ -21,6 +21,7 @@ import { Button } from '../../src/components/Button';
 import { Dropdown } from '../../src/components/Dropdown';
 import { useAuthStore } from '../../src/store/authStore';
 import { dataAPI } from '../../src/services/api';
+import { DRIVER_TERMS, CUSTOMER_TERMS } from '../../src/constants/legal';
 
 export default function RegisterScreen() {
   const router = useRouter();
@@ -279,44 +280,20 @@ export default function RegisterScreen() {
       <Modal visible={showTerms} animationType="slide">
         <View style={[styles.termsModal, { paddingTop: insets.top + 20 }]}>
           <View style={styles.termsHeader}>
-            <Text style={styles.termsTitle}>Terms & Conditions</Text>
+            <Text style={styles.termsTitle}>
+              {userType === 'driver' ? 'Driver Terms & Conditions' : 'Customer Terms & Conditions'}
+            </Text>
             <TouchableOpacity onPress={() => setShowTerms(false)}>
               <Feather name="x" size={24} color={COLORS.black} />
             </TouchableOpacity>
           </View>
           <ScrollView style={styles.termsContent}>
             <Text style={styles.termsBody}>
-              Welcome to Mover! By using our platform, you agree to the following terms:\n\n
-              1. SERVICE AGREEMENT\n
-              Mover connects users who need moving services with independent drivers. We act as an intermediary and are not responsible for the actual moving services.\n\n
-              2. USER RESPONSIBILITIES\n
-              - Provide accurate job details\n
-              - Ensure items are properly packed\n
-              - Be present at pickup and drop-off\n
-              - Pay for accepted quotes promptly\n\n
-              3. DRIVER RESPONSIBILITIES\n
-              - Maintain valid licenses and permits\n
-              - Arrive on time for scheduled jobs\n
-              - Handle items with care\n
-              - Maintain proper insurance\n\n
-              4. PAYMENTS\n
-              - 8% commission is charged on all completed jobs\n
-              - Payments are held until job completion\n
-              - Refunds are processed within 7-14 business days\n\n
-              5. CANCELLATIONS\n
-              - Users can cancel pending jobs without penalty\n
-              - Late cancellations may incur fees\n\n
-              6. DISPUTES\n
-              - Report issues within 24 hours\n
-              - We will mediate disputes fairly\n\n
-              7. PRIVACY\n
-              - We protect your personal information\n
-              - Driver details shared only after payment\n\n
-              By continuing, you accept these terms.
+              {userType === 'driver' ? DRIVER_TERMS : CUSTOMER_TERMS}
             </Text>
           </ScrollView>
           <Button
-            title="I Accept"
+            title="I Accept & Continue"
             onPress={() => {
               setTermsAccepted(true);
               setShowTerms(false);
