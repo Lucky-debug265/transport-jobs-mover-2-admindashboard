@@ -637,6 +637,27 @@ export default function JobDetailsScreen() {
           </View>
         )}
 
+        {/* Report a Problem (after chat) */}
+        {(job.payment_status === 'paid' || job.status === 'paid') && (
+          <View style={styles.reportProblemSection}>
+            {!job.has_open_dispute ? (
+              <TouchableOpacity
+                style={styles.reportProblemBtn}
+                onPress={() => setShowReportProblem(true)}
+                activeOpacity={0.7}
+              >
+                <Feather name="alert-triangle" size={18} color={COLORS.warning} />
+                <Text style={styles.reportProblemText}>Report a Problem</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.disputeBanner}>
+                <Feather name="alert-circle" size={16} color={COLORS.warning} />
+                <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Payment Success Message */}
         {job.payment_status === 'paid' && job.status !== 'completed' && (
           <View style={styles.paymentMessage}>
@@ -753,23 +774,6 @@ export default function JobDetailsScreen() {
                 </View>
               </View>
             )}
-            <View style={styles.actionRow}>
-              {!job.has_open_dispute ? (
-                <TouchableOpacity
-                  style={styles.reportProblemBtn}
-                  onPress={() => setShowReportProblem(true)}
-                  activeOpacity={0.7}
-                >
-                  <Feather name="alert-triangle" size={18} color={COLORS.warning} />
-                  <Text style={styles.reportProblemText}>Report a Problem</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={styles.disputeBanner}>
-                  <Feather name="alert-circle" size={16} color={COLORS.warning} />
-                  <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
-                </View>
-              )}
-            </View>
           </View>
         )}
       </View>
@@ -1211,6 +1215,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: COLORS.info,
+  },
+  reportProblemSection: {
+    paddingHorizontal: 16,
+    marginTop: 8,
+    marginBottom: 8,
   },
   reportProblemBtn: {
     flexDirection: 'row',

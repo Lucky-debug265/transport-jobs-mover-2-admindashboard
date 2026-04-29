@@ -589,6 +589,27 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
+        {/* Report a Problem (after chat) */}
+        {(job.status === 'paid' || job.job_started) && job.status !== 'completed' && isMyQuoteAccepted && (
+          <View style={styles.reportProblemSection}>
+            {!job.has_open_dispute ? (
+              <TouchableOpacity
+                style={styles.reportProblemBtn}
+                onPress={() => setShowReportProblem(true)}
+                activeOpacity={0.7}
+              >
+                <Feather name="alert-triangle" size={18} color={COLORS.warning} />
+                <Text style={styles.reportProblemText}>Report a Problem</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.disputeBanner}>
+                <Feather name="alert-circle" size={16} color={COLORS.warning} />
+                <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Payment Confirmation */}
         {myQuote?.status === 'paid' && job.status !== 'completed' && (
           <View style={styles.paymentConfirmation}>
@@ -649,25 +670,6 @@ export default function DriverJobDetailsScreen() {
               Arrival logged · waiting for customer to confirm completion
             </Text>
           </View>
-        )}
-
-        {/* Report a Problem (driver side) — visible whenever job is paid/in-progress */}
-        {(job.status === 'paid' || job.job_started) && job.status !== 'completed' && isMyQuoteAccepted && (
-          job.has_open_dispute ? (
-            <View style={styles.disputeBanner}>
-              <Feather name="alert-circle" size={16} color={COLORS.warning} />
-              <Text style={styles.disputeBannerText}>Dispute under review by admin</Text>
-            </View>
-          ) : (
-            <TouchableOpacity
-              style={styles.reportProblemBtn}
-              onPress={() => setShowReportProblem(true)}
-              activeOpacity={0.7}
-            >
-              <Feather name="alert-triangle" size={16} color={COLORS.warning} />
-              <Text style={styles.reportProblemText}>Report a Problem</Text>
-            </TouchableOpacity>
-          )
         )}
 
         {/* Call Customer Button (after payment or when reported late) */}
@@ -1265,6 +1267,10 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontWeight: '500',
     flex: 1,
+  },
+  reportProblemSection: {
+    marginTop: 4,
+    marginBottom: 16,
   },
   reportProblemBtn: {
     flexDirection: 'row',
