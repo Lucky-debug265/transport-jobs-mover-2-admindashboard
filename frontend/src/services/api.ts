@@ -172,8 +172,22 @@ export const adminAPI = {
   getDisputes: (status?: 'open' | 'resolved') => api.get('/admin/disputes', { params: { status } }),
   resolveDispute: (id: string, resolution_notes: string) =>
     api.post(`/admin/disputes/${id}/resolve`, { resolution_notes }),
+  // Support chat (admin)
+  getSupportChats: (status?: 'active' | 'resolved') =>
+    api.get('/admin/support/chats', { params: { status } }),
   getAdmins: () => api.get('/admin/admins'),
   createAdmin: (data: any) => api.post('/admin/admins', data),
   updateAdmin: (id: string, role: string) => api.put(`/admin/admins/${id}`, null, { params: { role } }),
   deleteAdmin: (id: string) => api.delete(`/admin/admins/${id}`),
+};
+
+// Support Chat (Phase 4) - shared user/driver/admin
+export const supportAPI = {
+  myChats: (status?: 'active' | 'resolved') =>
+    api.get('/support/my-chats', { params: { status } }),
+  getChat: (chatId: string) => api.get(`/support/chats/${chatId}`),
+  sendMessage: (chatId: string, content: string, photos: string[] = []) =>
+    api.post(`/support/chats/${chatId}/messages`, { content, photos }),
+  resolveChat: (chatId: string) => api.post(`/support/chats/${chatId}/resolve`),
+  unreadCount: () => api.get('/support/unread-count'),
 };

@@ -599,6 +599,56 @@ metadata:
           comment: "✅ PASS - Comprehensive testing of Late Reports & Driver Blocking feature completed successfully. ALL 16 TEST SCENARIOS PASSED: 1) GET /api/admin/late-report-offenders ✅ - Returns 3 offenders with report_count >=3, all required fields (driver_id, driver_name, report_count, is_blocked, reports array), proper access control (403 for non-admin). 2) POST /api/admin/drivers/{driver_id}/block-late ✅ - Blocks driver for 2 weeks, prevents double blocking (400 error), sends notification. 3) GET /api/admin/late-blocked-drivers ✅ - Returns blocked drivers with all required fields (driver_id, driver_name, blocked_until, report_count), proper access control. 4) POST /api/admin/drivers/{driver_id}/unblock ✅ - Unblocks driver successfully, removes from blocked list. 5) Blocked driver login prevention ✅ - Returns 403 error for blocked drivers, allows login after unblock. All endpoints working perfectly with proper security controls, data validation, and business logic. Feature is production-ready."
 
 backend:
+  - task: "Phase 4 - Disputes + Support Chat (one-to-one), 3-tab admin"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: true
+          agent: "testing"
+          comment: "✅ ALL 79/79 PHASE 4 CHECKS PASS + 3 ADDITIONAL NON-PARTY 403 CHECKS — Comprehensive Phase 4 support-chat test suite (/app/backend_test_phase4.py + supplementary non-party verification). (A) POST /api/jobs/{id}/disputes UPDATED ✅: response now includes {message, id, chat_id}; DB has matching dispute (dispute.chat_id=chat_id) AND db.support_chats doc (chat.dispute_id=dispute_id, status='active', user_id+driver_id set); chat is seeded with exactly 2 messages in db.support_messages — 1st sender_type='system' ('Support chat opened from a reported problem...'), 2nd sender_type='user' carrying opener's description text + photos; 2nd open attempt on the same job while first open → 400 'A dispute is already open for this job'. (B) GET /api/support/my-chats ✅: user returns chats where user_id==self; driver returns chats where driver_id==self; admin → 403 'Use /api/admin/support/chats'; ?status=active and ?status=resolved filters work correctly. (C) GET /api/admin/support/chats ✅: admin-only (non-admin → 403); returns all chats; each item carries unread_admin counter; ?status filter works. (D) GET /api/support/chats/{chat_id} ✅: returns chat doc + messages list; calling as USER → unread_user zeroed while driver/admin counters unchanged; calling as DRIVER → unread_driver zeroed while admin counter unchanged; calling as ADMIN → unread_admin zeroed; non-party user (freshly registered) → 403 'Not authorized'. (E) POST /api/support/chats/{chat_id}/messages ✅: empty content+empty photos → 400 'Message content required'; active chat: user post → unread_driver+=1 AND unread_admin+=1, last_message_at + last_message_preview updated, driver received bell notification type='support_message' with chat_id+preview; driver post → unread_user+=1 AND unread_admin+=1, user received bell notification; admin post (with photo) → unread_user+=1 AND unread_driver+=1, both user+driver received bell notifications type='support_message'; non-party POST → 403; resolved chat POST → 400 'Chat is resolved (read-only)'. (F) POST /api/support/chats/{chat_id}/resolve ✅: any party can resolve — verified user resolves → chat.status='resolved', resolved_at=datetime, resolved_by_id=USER_ID, resolved_by_type='user'; cascade-resolves linked dispute (dispute.status flips from open to resolved); job.has_open_dispute cleared back to false (no other open disputes for that job); audit_logs entry written {action='resolve_support_chat', actor_type='user', entity='support_chat', entity_id=chat_id, details.dispute_id present}; 2nd resolve → 400 'Chat already resolved'; subsequent POST /messages → 400; non-party resolve → 403. (G) POST /api/admin/disputes/{id}/resolve UPDATED ✅: still resolves the dispute, AND now ALSO cascade-resolves the linked support_chat — verified by opening fresh dispute as driver, calling admin resolve → both dispute.status='resolved' AND chat.status='resolved' with chat.resolved_by_type='admin'. (H) GET /api/support/unread-count ✅: user returns sum of unread_user across own ACTIVE chats (verified 2 == 2 after seeded messages); driver returns sum of unread_driver across own ACTIVE chats (2 == 2); admin returns sum of unread_admin across ALL ACTIVE chats (2 == 2); after both chats resolved → all roles return 0 (since resolved chats are excluded). All 79 automated assertions PASS + 3 supplementary non-party 403 checks PASS (GET/POST messages/resolve all returning 403 'Not authorized' for a freshly registered third-party user). Cleanup removed all 2 seeded jobs, 2 quotes, 2 disputes, 2 support_chats, seed messages, and generated audit_logs / notifications. Feature is production-ready."
+
+  - task: "Phase 4 - Disputes + Support Chat (one-to-one), 3-tab admin (original spec)"
+    implemented: true
+    working: true
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Phase 4 — support-chat layer wired on top of disputes.
+            CHANGES:
+            1. POST /api/jobs/{job_id}/disputes now ALSO creates a linked support_chat (status="active") and seeds 2 messages (system + opener), and returns {id, chat_id} in the response.
+            2. The dispute doc gets a chat_id field.
+            3. POST /api/admin/disputes/{id}/resolve now ALSO cascades-resolves the linked support_chat (if still active).
+            
+            NEW SUPPORT-CHAT ENDPOINTS:
+            - GET /api/support/my-chats?status=active|resolved — driver/user lists own chats. Admin → 403 (use /admin/support/chats).
+            - GET /api/admin/support/chats?status=active|resolved — admin lists all chats.
+            - GET /api/support/chats/{chat_id} — returns chat + all messages, AND zeroes the caller's per-party unread counter. 403 if not a party (admin always allowed).
+            - POST /api/support/chats/{chat_id}/messages — any party can post when chat status="active". Updates last_message_*, increments other parties' unread counters, pushes bell notifications (type=support_message) to user/driver. 400 if chat resolved.
+            - POST /api/support/chats/{chat_id}/resolve — any of the three parties (user/driver/admin) can resolve. Cascade-resolves the linked dispute (if still open). Clears job.has_open_dispute when no other open disputes remain. Audit-logged.
+            - GET /api/support/unread-count — total unread for the current party (used for sidebar/badge counter).
+            
+            DATA:
+            - New `db.support_chats` and `db.support_messages` collections. Per-party unread counters: unread_user, unread_driver, unread_admin.
+            - Each dispute has at most 1 linked chat. Each chat has at most 1 linked dispute.
+            
+            TEST FOCUS:
+            1. Opening a dispute returns chat_id; both dispute and chat exist with matching IDs; chat has 2 seed messages (system + opener).
+            2. User sends message via /support/chats/{id}/messages → driver & admin unread increment by 1, last_message_preview updated, bell notification pushed to driver.
+            3. Driver opens chat (GET /support/chats/{id}) → driver's unread cleared to 0; other parties' counters unchanged.
+            4. Admin sends message → both user and driver get bell notifications and unread+1.
+            5. User resolves chat → chat.status=resolved, linked dispute auto-resolves, job.has_open_dispute cleared (if no other open). Subsequent /messages POST returns 400.
+            6. GET /support/unread-count returns correct totals per role.
+            7. Permission edge cases: non-party user → 403 on /messages/, /resolve/, /chats/{id}. Admin always allowed.
+
   - task: "Phase 3 - Disputes + Cancelled Mid-Job + Under Review"
     implemented: true
     working: true
@@ -752,6 +802,8 @@ frontend:
 agent_communication:
     - agent: "testing"
       message: "✅ STORE REVIEW PROMPT FRONTEND E2E COMPLETE — User and Driver modals both render the 'Enjoying Mover?' dialog with 'Rate Us' and 'Maybe Later' on dashboard load when an eligible completed-30min job exists. Both buttons dismiss the modal and trigger POST /api/jobs/{id}/review-prompted (verified by subsequent GET /api/jobs/review-pending no longer returning the seeded job). On web, 'Rate Us' falls through to Linking.openURL(store URL) which silently no-ops in preview — expected. Negative test (completed_at=10m) was inconclusive in our env because additional older completed jobs exist for sarah; backend correctly returns the next eligible one. Recommend main agent treat feature as PASS and move on."
+    - agent: "testing"
+      message: "✅ PHASE 4 SUPPORT-CHAT BACKEND COMPLETE — All 8 endpoint groups (A–H) verified against /app/backend_test_phase4.py + supplementary non-party 403 verification. 79/79 automated checks PASS + 3 extra non-party 403 checks PASS (GET, POST messages, POST resolve all return 403 'Not authorized' for a freshly registered non-party user). KEY VERIFICATIONS: (A) POST /api/jobs/{id}/disputes now returns {message, id, chat_id}; dispute.chat_id ↔ chat.dispute_id matched; chat seeded with 2 messages (sender_type='system' + sender_type='user' with opener's text); 2nd open → 400. (B) /api/support/my-chats: user/driver get own chats; admin → 403; ?status filter works. (C) /api/admin/support/chats admin-only; each item has unread_admin. (D) GET /chat/{id} zeroes only the caller's counter (user/driver/admin tested independently); non-party → 403. (E) POST /messages: empty content+photos → 400; user post → driver+admin unread+=1; driver post → user+admin unread+=1; admin post (with photo) → user+driver unread+=1; last_message_at/preview updated; bell notifications (type='support_message') created for the other parties; resolved chat → 400 'read-only'; non-party → 403. (F) POST /resolve: any party may resolve; cascades to dispute (status=resolved); job.has_open_dispute cleared; audit_logs entry written (action='resolve_support_chat', actor_type matches caller); 2nd resolve → 400; subsequent POST /messages → 400. (G) POST /api/admin/disputes/{id}/resolve now cascade-resolves the linked support_chat (verified end-to-end). (H) /api/support/unread-count returns correct sums per role (user/driver/admin) across active chats, 0 when all resolved. Feature is production-ready."
 
 agent_communication:
     - agent: "main"

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Feather } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { COLORS, SIZES } from '../constants/theme';
 import { jobAPI } from '../services/api';
 
@@ -28,6 +29,8 @@ export const ReportProblemModal: React.FC<Props> = ({ visible, onClose, jobId, o
   const [description, setDescription] = useState('');
   const [photos, setPhotos] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
+
+  const router = useRouter();
 
   const reset = () => {
     setDescription('');
@@ -67,11 +70,24 @@ export const ReportProblemModal: React.FC<Props> = ({ visible, onClose, jobId, o
     }
     setSubmitting(true);
     try {
-      await jobAPI.openDispute(jobId, description.trim(), photos);
-      Alert.alert('Dispute Opened', 'Our admin team has been notified and will review the issue shortly.');
+      const res = await jobAPI.openDispute(jobId, description.trim(), photos);
+      const chatId = res.data?.chat_id;
       reset();
       onClose();
       onSuccess?.();
+      Alert.alert(
+        'Dispute Opened',
+        'A support chat has been opened in your Contact Support tab. Admin will assist shortly.',
+        chatId
+          ? [
+              { text: 'Close', style: 'cancel' },
+              {
+                text: 'Go to Support Chat',
+                onPress: () => router.push({ pathname: '/support-chat', params: { chatId } }),
+              },
+            ]
+          : [{ text: 'OK' }]
+      );
     } catch (e: any) {
       Alert.alert('Error', e.response?.data?.detail || 'Failed to open dispute');
     } finally {

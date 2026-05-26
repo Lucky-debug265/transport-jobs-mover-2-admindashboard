@@ -16,6 +16,7 @@ import {
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
@@ -32,80 +33,235 @@ interface Dispute {
   created_at: string;
   resolved_at?: string | null;
   resolution_notes?: string | null;
-  job_status?: string | null;
-  item_type?: string | null;
+  chat_id?: string | null;
 }
 
-export default function DisputesScreen() {
+interface SupportChat {
+  id: string;
+  job_id_short: string;
+  user_name: string;
+  driver_name: string;
+  subject: string;
+  status: string;
+  created_at: string;
+  last_message_at: string;
+  last_message_preview: string;
+  unread_admin: number;
+  resolved_at?: string | null;
+  resolved_by_type?: string | null;
+}
+
+type MainTab = 'disputes' | 'support' | 'resolved';
+type ResolvedSub = 'disputes' | 'support';
+
+export default function AdminDisputesScreen() {
   const insets = useSafeAreaInsets();
-  const [disputes, setDisputes] = useState<Dispute[]>([]);
+  const router = useRouter();
+  const [mainTab, setMainTab] = useState<MainTab>('disputes');
+  const [resolvedSub, setResolvedSub] = useState<ResolvedSub>('disputes');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState<'open' | 'resolved' | 'all'>('open');
-  const [selected, setSelected] = useState<Dispute | null>(null);
-  const [resolutionNotes, setResolutionNotes] = useState('');
-  const [resolving, setResolving] = useState(false);
+  const [openDisputes, setOpenDisputes] = useState<Dispute[]>([]);
+  const [activeChats, setActiveChats] = useState<SupportChat[]>([]);
+  const [resolvedDisputes, setResolvedDisputes] = useState<Dispute[]>([]);
+  const [resolvedChats, setResolvedChats] = useState<SupportChat[]>([]);
   const [photoViewer, setPhotoViewer] = useState<string | null>(null);
 
-  const load = async () => {
+  const loadAll = useCallback(async () => {
     try {
-      const status = filter === 'all' ? undefined : filter;
-      const res = await adminAPI.getDisputes(status as any);
-      setDisputes(res.data);
+      const [od, ad, rd, rc] = await Promise.all([
+        adminAPI.getDisputes('open'),
+        adminAPI.getSupportChats('active'),
+        adminAPI.getDisputes('resolved'),
+        adminAPI.getSupportChats('resolved'),
+      ]);
+      setOpenDisputes(od.data);
+      setActiveChats(ad.data);
+      setResolvedDisputes(rd.data);
+      setResolvedChats(rc.data);
     } catch (e) {
-      console.error('Error loading disputes', e);
+      console.warn('Failed to load admin tabs', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, []);
+
+  useFocusEffect(useCallback(() => { loadAll(); }, [loadAll]));
 
   useEffect(() => {
-    load();
-  }, [filter]);
+    const id = setInterval(loadAll, 5000);
+    return () => clearInterval(id);
+  }, [loadAll]);
 
-  const onRefresh = useCallback(() => {
+  const onRefresh = () => {
     setRefreshing(true);
-    load();
-  }, [filter]);
+    loadAll();
+  };
 
-  const submitResolution = async () => {
-    if (!selected) return;
-    setResolving(true);
-    try {
-      await adminAPI.resolveDispute(selected.id, resolutionNotes.trim());
-      setSelected(null);
-      setResolutionNotes('');
-      Alert.alert('Resolved', 'Dispute has been marked as resolved.');
-      load();
-    } catch (e: any) {
-      Alert.alert('Error', e.response?.data?.detail || 'Failed to resolve');
-    } finally {
-      setResolving(false);
+  const openSupportChat = (chatId: string) => {
+    router.push({ pathname: '/support-chat', params: { chatId } });
+  };
+
+  const goToLinkedChat = (d: Dispute) => {
+    if (d.chat_id) openSupportChat(d.chat_id);
+    else Alert.alert('No chat linked', 'This dispute does not have a linked support chat.');
+  };
+
+  const renderDisputeCard = (d: Dispute) => {
+    const isOpen = d.status === 'open';
+    return (
+      <View key={d.id} style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View>
+            <Text style={styles.label}>Job ID</Text>
+            <Text style={styles.id}>#{d.job_id_short}</Text>
+          </View>
+          <View style={[styles.badge, isOpen ? styles.badgeOpen : styles.badgeResolved]}>
+            <Text style={[styles.badgeText, isOpen ? styles.badgeTextOpen : styles.badgeTextResolved]}>
+              {isOpen ? 'OPEN' : 'RESOLVED'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.row}>
+          <Feather name={d.opened_by_type === 'driver' ? 'truck' : 'user'} size={14} color={COLORS.gray} />
+          <Text style={styles.rowText}>{d.opened_by_name} ({d.opened_by_type})</Text>
+        </View>
+        <View style={styles.row}>
+          <Feather name="clock" size={14} color={COLORS.gray} />
+          <Text style={styles.rowText}>{new Date(d.created_at).toLocaleString()}</Text>
+        </View>
+
+        <View style={styles.descBox}>
+          <Text style={styles.descLabel}>Issue</Text>
+          <Text style={styles.descText}>{d.description}</Text>
+        </View>
+
+        {d.photos?.length > 0 && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
+            {d.photos.map((u, i) => (
+              <TouchableOpacity key={i} onPress={() => setPhotoViewer(u)} style={styles.photoThumb}>
+                <Image source={{ uri: u }} style={styles.photoThumbImg} />
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        )}
+
+        {!isOpen && d.resolution_notes && (
+          <View style={styles.resolutionBox}>
+            <Text style={styles.resolutionLabel}>Resolution</Text>
+            <Text style={styles.resolutionText}>{d.resolution_notes}</Text>
+            {d.resolved_at && <Text style={styles.metaText}>{new Date(d.resolved_at).toLocaleString()}</Text>}
+          </View>
+        )}
+
+        <TouchableOpacity style={styles.linkBtn} onPress={() => goToLinkedChat(d)}>
+          <Feather name="message-circle" size={14} color={COLORS.primary} />
+          <Text style={styles.linkBtnText}>{isOpen ? 'Open Support Chat' : 'View Chat (read-only)'}</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  const renderChatCard = (c: SupportChat) => {
+    const isActive = c.status === 'active';
+    return (
+      <TouchableOpacity
+        key={c.id}
+        style={styles.card}
+        onPress={() => openSupportChat(c.id)}
+        activeOpacity={0.8}
+      >
+        <View style={styles.cardHeader}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.label}>Job</Text>
+            <Text style={styles.id} numberOfLines={1}>#{c.job_id_short} — {c.subject || 'Support'}</Text>
+          </View>
+          <View style={[styles.badge, isActive ? styles.badgeOpen : styles.badgeResolved]}>
+            <Text style={[styles.badgeText, isActive ? styles.badgeTextOpen : styles.badgeTextResolved]}>
+              {isActive ? 'ACTIVE' : 'RESOLVED'}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.row}>
+          <Feather name="users" size={14} color={COLORS.gray} />
+          <Text style={styles.rowText}>{c.user_name} ↔ {c.driver_name}</Text>
+        </View>
+        <View style={styles.row}>
+          <Feather name="message-square" size={14} color={COLORS.gray} />
+          <Text style={styles.rowText} numberOfLines={1}>{c.last_message_preview}</Text>
+        </View>
+        <View style={[styles.row, { justifyContent: 'space-between' }]}>
+          <Text style={styles.metaText}>{new Date(c.last_message_at).toLocaleString()}</Text>
+          {c.unread_admin > 0 && (
+            <View style={styles.unreadBadge}>
+              <Text style={styles.unreadBadgeText}>{c.unread_admin} new</Text>
+            </View>
+          )}
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderTabContent = () => {
+    if (mainTab === 'disputes') {
+      if (openDisputes.length === 0) return <Empty title="No open disputes" />;
+      return openDisputes.map(renderDisputeCard);
     }
+    if (mainTab === 'support') {
+      if (activeChats.length === 0) return <Empty title="No active support chats" />;
+      return activeChats.map(renderChatCard);
+    }
+    // Resolved
+    if (resolvedSub === 'disputes') {
+      if (resolvedDisputes.length === 0) return <Empty title="No resolved disputes" />;
+      return resolvedDisputes.map(renderDisputeCard);
+    }
+    if (resolvedChats.length === 0) return <Empty title="No resolved chats" />;
+    return resolvedChats.map(renderChatCard);
   };
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
-      <Header title="Disputes" showBack />
+      <Header title="Disputes & Support" showBack />
 
-      {/* Filter tabs */}
-      <View style={styles.filterRow}>
-        {(['open', 'resolved', 'all'] as const).map(f => (
-          <TouchableOpacity
-            key={f}
-            style={[styles.filterChip, filter === f && styles.filterChipActive]}
-            onPress={() => setFilter(f)}
-          >
-            <Text style={[styles.filterText, filter === f && styles.filterTextActive]}>
-              {f === 'all' ? 'All' : f === 'open' ? 'Open' : 'Resolved'}
-            </Text>
-          </TouchableOpacity>
-        ))}
+      {/* Main tabs */}
+      <View style={styles.mainTabs}>
+        <MainTabBtn label={`Disputes (${openDisputes.length})`} active={mainTab === 'disputes'} onPress={() => setMainTab('disputes')} />
+        <MainTabBtn
+          label={`Support (${activeChats.length})`}
+          active={mainTab === 'support'}
+          onPress={() => setMainTab('support')}
+          badge={activeChats.reduce((acc, c) => acc + (c.unread_admin || 0), 0)}
+        />
+        <MainTabBtn label="Resolved" active={mainTab === 'resolved'} onPress={() => setMainTab('resolved')} />
       </View>
 
+      {/* Sub-tabs for Resolved */}
+      {mainTab === 'resolved' && (
+        <View style={styles.subTabs}>
+          <TouchableOpacity
+            style={[styles.subTab, resolvedSub === 'disputes' && styles.subTabActive]}
+            onPress={() => setResolvedSub('disputes')}
+          >
+            <Text style={[styles.subTabText, resolvedSub === 'disputes' && styles.subTabTextActive]}>
+              Disputes ({resolvedDisputes.length})
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.subTab, resolvedSub === 'support' && styles.subTabActive]}
+            onPress={() => setResolvedSub('support')}
+          >
+            <Text style={[styles.subTabText, resolvedSub === 'support' && styles.subTabTextActive]}>
+              Support ({resolvedChats.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {loading ? (
-        <View style={styles.loadingContainer}>
+        <View style={styles.loading}>
           <ActivityIndicator size="large" color={COLORS.primary} />
         </View>
       ) : (
@@ -114,128 +270,11 @@ export default function DisputesScreen() {
           contentContainerStyle={styles.content}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
         >
-          <Text style={styles.summary}>{disputes.length} dispute{disputes.length !== 1 ? 's' : ''}</Text>
-
-          {disputes.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Feather name="inbox" size={56} color={COLORS.lightGray} />
-              <Text style={styles.emptyTitle}>No disputes</Text>
-              <Text style={styles.emptyText}>
-                {filter === 'open' ? "There are no open disputes right now." : "No disputes match this filter."}
-              </Text>
-            </View>
-          ) : (
-            disputes.map(d => {
-              const isOpen = d.status === 'open';
-              return (
-                <View key={d.id} style={styles.card}>
-                  <View style={styles.cardHeader}>
-                    <View>
-                      <Text style={styles.jobIdLabel}>Job ID</Text>
-                      <Text style={styles.jobId}>#{d.job_id_short}</Text>
-                    </View>
-                    <View style={[styles.badge, isOpen ? styles.badgeOpen : styles.badgeResolved]}>
-                      <Text style={[styles.badgeText, isOpen ? styles.badgeTextOpen : styles.badgeTextResolved]}>
-                        {isOpen ? 'OPEN' : 'RESOLVED'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.row}>
-                    <Feather name={d.opened_by_type === 'driver' ? 'truck' : 'user'} size={14} color={COLORS.gray} />
-                    <Text style={styles.rowLabel}>Opened by:</Text>
-                    <Text style={styles.rowValue}>{d.opened_by_name} ({d.opened_by_type})</Text>
-                  </View>
-
-                  <View style={styles.row}>
-                    <Feather name="clock" size={14} color={COLORS.gray} />
-                    <Text style={styles.rowLabel}>Created:</Text>
-                    <Text style={styles.rowValue}>{new Date(d.created_at).toLocaleString()}</Text>
-                  </View>
-
-                  <View style={styles.descBox}>
-                    <Text style={styles.descLabel}>Issue</Text>
-                    <Text style={styles.descText}>{d.description}</Text>
-                  </View>
-
-                  {d.photos && d.photos.length > 0 && (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-                      {d.photos.map((uri, idx) => (
-                        <TouchableOpacity key={idx} onPress={() => setPhotoViewer(uri)} style={styles.photoThumb}>
-                          <Image source={{ uri }} style={styles.photoThumbImg} />
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-                  )}
-
-                  {!isOpen && d.resolution_notes && (
-                    <View style={styles.resolutionBox}>
-                      <Text style={styles.resolutionLabel}>Resolution</Text>
-                      <Text style={styles.resolutionText}>{d.resolution_notes}</Text>
-                      {d.resolved_at && (
-                        <Text style={styles.resolvedAt}>{new Date(d.resolved_at).toLocaleString()}</Text>
-                      )}
-                    </View>
-                  )}
-
-                  {isOpen && (
-                    <TouchableOpacity
-                      style={styles.resolveBtn}
-                      onPress={() => {
-                        setSelected(d);
-                        setResolutionNotes('');
-                      }}
-                      activeOpacity={0.8}
-                    >
-                      <Feather name="check-circle" size={16} color={COLORS.white} />
-                      <Text style={styles.resolveBtnText}>Resolve</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-              );
-            })
-          )}
+          {renderTabContent()}
         </ScrollView>
       )}
 
-      {/* Resolve modal */}
-      <Modal visible={!!selected} transparent animationType="slide" onRequestClose={() => !resolving && setSelected(null)}>
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={styles.overlay}
-        >
-          <View style={styles.modalCard}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Resolve Dispute</Text>
-              <TouchableOpacity onPress={() => !resolving && setSelected(null)}>
-                <Feather name="x" size={24} color={COLORS.darkGray} />
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.modalSubtitle}>
-              Resolution notes for job #{selected?.job_id_short}. (Optional but recommended.)
-            </Text>
-            <TextInput
-              style={styles.modalInput}
-              multiline
-              numberOfLines={4}
-              value={resolutionNotes}
-              onChangeText={setResolutionNotes}
-              placeholder="What was the resolution?"
-              placeholderTextColor={COLORS.gray}
-            />
-            <TouchableOpacity
-              style={[styles.confirmBtn, resolving && { opacity: 0.6 }]}
-              onPress={submitResolution}
-              disabled={resolving}
-            >
-              <Feather name="check" size={18} color={COLORS.white} />
-              <Text style={styles.confirmBtnText}>{resolving ? 'Resolving...' : 'Confirm Resolution'}</Text>
-            </TouchableOpacity>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-
-      {/* Full-screen photo viewer */}
+      {/* Photo viewer */}
       <Modal visible={!!photoViewer} transparent animationType="fade" onRequestClose={() => setPhotoViewer(null)}>
         <View style={styles.photoViewerOverlay}>
           <TouchableOpacity style={styles.photoViewerClose} onPress={() => setPhotoViewer(null)}>
@@ -248,24 +287,43 @@ export default function DisputesScreen() {
   );
 }
 
+const MainTabBtn: React.FC<{ label: string; active: boolean; onPress: () => void; badge?: number }> = ({ label, active, onPress, badge }) => (
+  <TouchableOpacity style={[styles.mainTabBtn, active && styles.mainTabBtnActive]} onPress={onPress}>
+    <Text style={[styles.mainTabText, active && styles.mainTabTextActive]}>{label}</Text>
+    {badge ? <View style={styles.tabBadge}><Text style={styles.tabBadgeText}>{badge}</Text></View> : null}
+  </TouchableOpacity>
+);
+
+const Empty: React.FC<{ title: string }> = ({ title }) => (
+  <View style={styles.empty}>
+    <Feather name="inbox" size={56} color={COLORS.lightGray} />
+    <Text style={styles.emptyTitle}>{title}</Text>
+  </View>
+);
+
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.background },
-  loadingContainer: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  filterRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray },
-  filterChip: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: COLORS.background },
-  filterChipActive: { backgroundColor: COLORS.primary },
-  filterText: { fontSize: 13, color: COLORS.darkGray, fontWeight: '600' },
-  filterTextActive: { color: COLORS.white },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  mainTabs: { flexDirection: 'row', backgroundColor: COLORS.white, paddingHorizontal: 8, paddingVertical: 8, gap: 6, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray },
+  mainTabBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, borderRadius: SIZES.radius, backgroundColor: COLORS.background, gap: 6 },
+  mainTabBtnActive: { backgroundColor: COLORS.primary },
+  mainTabText: { fontSize: 12, color: COLORS.darkGray, fontWeight: '700' },
+  mainTabTextActive: { color: COLORS.white },
+  tabBadge: { backgroundColor: COLORS.danger, borderRadius: 9, paddingHorizontal: 5, minWidth: 18, alignItems: 'center' },
+  tabBadgeText: { color: COLORS.white, fontSize: 10, fontWeight: '700' },
+  subTabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 10, backgroundColor: COLORS.white, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray },
+  subTab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: COLORS.background },
+  subTabActive: { backgroundColor: COLORS.primary + '15' },
+  subTabText: { fontSize: 12, color: COLORS.darkGray, fontWeight: '600' },
+  subTabTextActive: { color: COLORS.primary, fontWeight: '700' },
   scroll: { flex: 1 },
   content: { padding: 16 },
-  summary: { fontSize: 13, color: COLORS.gray, fontWeight: '500', marginBottom: 12 },
-  emptyState: { alignItems: 'center', paddingVertical: 80 },
-  emptyTitle: { marginTop: 12, fontSize: 17, fontWeight: '600', color: COLORS.darkGray },
-  emptyText: { marginTop: 6, fontSize: 13, color: COLORS.gray, textAlign: 'center', paddingHorizontal: 32 },
+  empty: { alignItems: 'center', paddingVertical: 80 },
+  emptyTitle: { marginTop: 12, fontSize: 16, fontWeight: '600', color: COLORS.darkGray },
   card: { backgroundColor: COLORS.white, borderRadius: SIZES.radius, padding: 14, marginBottom: 12, borderWidth: 1, borderColor: COLORS.lightGray },
-  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray },
-  jobIdLabel: { fontSize: 10, color: COLORS.gray, textTransform: 'uppercase', fontWeight: '600' },
-  jobId: { fontSize: 16, fontWeight: '700', color: COLORS.black, marginTop: 2 },
+  cardHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: COLORS.lightGray, gap: 8 },
+  label: { fontSize: 10, color: COLORS.gray, textTransform: 'uppercase', fontWeight: '600' },
+  id: { fontSize: 15, fontWeight: '700', color: COLORS.black, marginTop: 2 },
   badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
   badgeOpen: { backgroundColor: COLORS.warning + '20' },
   badgeResolved: { backgroundColor: COLORS.gray + '20' },
@@ -273,8 +331,7 @@ const styles = StyleSheet.create({
   badgeTextOpen: { color: COLORS.warning },
   badgeTextResolved: { color: COLORS.darkGray },
   row: { flexDirection: 'row', alignItems: 'center', gap: 6, marginVertical: 3 },
-  rowLabel: { fontSize: 12, color: COLORS.gray, fontWeight: '500' },
-  rowValue: { fontSize: 13, color: COLORS.black, fontWeight: '500', flex: 1 },
+  rowText: { flex: 1, fontSize: 13, color: COLORS.darkGray },
   descBox: { marginTop: 10, padding: 10, backgroundColor: COLORS.background, borderRadius: 8 },
   descLabel: { fontSize: 11, color: COLORS.gray, fontWeight: '700', marginBottom: 4, textTransform: 'uppercase' },
   descText: { fontSize: 13, color: COLORS.black, lineHeight: 19 },
@@ -283,17 +340,11 @@ const styles = StyleSheet.create({
   resolutionBox: { marginTop: 10, padding: 10, backgroundColor: COLORS.primary + '10', borderRadius: 8, borderLeftWidth: 3, borderLeftColor: COLORS.primary },
   resolutionLabel: { fontSize: 11, color: COLORS.primary, fontWeight: '700', marginBottom: 4, textTransform: 'uppercase' },
   resolutionText: { fontSize: 13, color: COLORS.black, lineHeight: 19 },
-  resolvedAt: { fontSize: 11, color: COLORS.gray, marginTop: 6 },
-  resolveBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primary, borderRadius: SIZES.radius, paddingVertical: 11, marginTop: 10, gap: 8 },
-  resolveBtnText: { fontSize: 14, fontWeight: '700', color: COLORS.white },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  modalCard: { backgroundColor: COLORS.white, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 20, paddingBottom: 32 },
-  modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
-  modalTitle: { fontSize: 18, fontWeight: '700', color: COLORS.black },
-  modalSubtitle: { fontSize: 13, color: COLORS.gray, marginBottom: 12 },
-  modalInput: { backgroundColor: COLORS.background, borderRadius: SIZES.radius, padding: 12, fontSize: 14, color: COLORS.black, minHeight: 100, textAlignVertical: 'top', marginBottom: 16 },
-  confirmBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: COLORS.primary, borderRadius: SIZES.radius, paddingVertical: 14, gap: 8 },
-  confirmBtnText: { fontSize: 15, fontWeight: '700', color: COLORS.white },
+  metaText: { fontSize: 11, color: COLORS.gray, marginTop: 4 },
+  linkBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', marginTop: 10, paddingVertical: 10, borderRadius: SIZES.radius, borderWidth: 1, borderColor: COLORS.primary + '40', gap: 6 },
+  linkBtnText: { fontSize: 13, fontWeight: '700', color: COLORS.primary },
+  unreadBadge: { backgroundColor: COLORS.danger, borderRadius: 9, paddingHorizontal: 6, paddingVertical: 2 },
+  unreadBadgeText: { color: COLORS.white, fontSize: 10, fontWeight: '700' },
   photoViewerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center' },
   photoViewerClose: { position: 'absolute', top: 50, right: 20, zIndex: 10, padding: 8 },
   photoViewerImg: { width: '100%', height: '90%' },

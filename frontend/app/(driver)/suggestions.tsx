@@ -13,6 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
+import { SupportChatsList } from '../../src/components/SupportChatsList';
 import { suggestionAPI } from '../../src/services/api';
 
 export default function DriverSuggestionsScreen() {
@@ -54,6 +55,9 @@ export default function DriverSuggestionsScreen() {
             <Text style={styles.contactText}>moverinfo1@gmail.com</Text>
           </TouchableOpacity>
         </View>
+
+        {/* Support Chats (auto-created when "Report a Problem" is submitted on a job) */}
+        <SupportChatsList myType="driver" />
 
         {/* Form */}
         <View style={styles.formCard}>

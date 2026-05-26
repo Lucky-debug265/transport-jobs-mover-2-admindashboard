@@ -2885,6 +2885,55 @@ async def open_dispute(
     }
     res = await db.disputes.insert_one(doc)
 
+    # Phase 4: auto-create a linked support chat (one-to-one with dispute)
+    chat_doc = {
+        "dispute_id": str(res.inserted_id),
+        "job_id": job_id,
+        "user_id": job.get("user_id"),
+        "driver_id": job.get("assigned_driver_id"),
+        "opener_id": current_user["user_id"],
+        "opener_type": current_user["user_type"],
+        "status": "active",  # active | resolved
+        "subject": description[:80],
+        "created_at": now,
+        "last_message_at": now,
+        "last_message_preview": description[:120],
+        "resolved_at": None,
+        "resolved_by_id": None,
+        "resolved_by_type": None,
+        # unread tracking per party
+        "unread_user": 0,
+        "unread_driver": 0,
+        "unread_admin": 0,
+    }
+    chat_res = await db.support_chats.insert_one(chat_doc)
+
+    # First system + opener message in chat
+    sys_msg = {
+        "chat_id": str(chat_res.inserted_id),
+        "sender_id": "system",
+        "sender_type": "system",
+        "sender_name": "Mover",
+        "content": "Support chat opened from a reported problem. Admin will assist shortly.",
+        "created_at": now,
+    }
+    opener_msg = {
+        "chat_id": str(chat_res.inserted_id),
+        "sender_id": current_user["user_id"],
+        "sender_type": current_user["user_type"],
+        "sender_name": "Reporter",
+        "content": description,
+        "photos": photos,
+        "created_at": now,
+    }
+    await db.support_messages.insert_many([sys_msg, opener_msg])
+
+    # Mark dispute with chat id
+    await db.disputes.update_one(
+        {"_id": res.inserted_id},
+        {"$set": {"chat_id": str(chat_res.inserted_id)}}
+    )
+
     # Mark job has_open_dispute
     await db.jobs.update_one(
         {"_id": ObjectId(job_id)},
@@ -2923,7 +2972,7 @@ async def open_dispute(
         except Exception:
             pass
 
-    return {"message": "Dispute opened", "id": str(res.inserted_id)}
+    return {"message": "Dispute opened", "id": str(res.inserted_id), "chat_id": str(chat_res.inserted_id)}
 
 
 @api_router.get("/jobs/{job_id}/disputes")
@@ -3043,7 +3092,369 @@ async def admin_resolve_dispute(
         "created_at": now,
     })
 
+    # Also resolve linked support chat if any
+    chat_id = dispute.get("chat_id")
+    if chat_id:
+        await db.support_chats.update_one(
+            {"_id": ObjectId(chat_id), "status": "active"},
+            {"$set": {
+                "status": "resolved",
+                "resolved_at": now,
+                "resolved_by_id": current_user["user_id"],
+                "resolved_by_type": "admin",
+            }}
+        )
+
     return {"message": "Dispute resolved", "id": dispute_id}
+
+
+# ============== SUPPORT CHAT (Phase 4) ==============
+async def _serialize_chat(chat: dict) -> dict:
+    """Enrich chat doc with party names for the API."""
+    user_name = "Customer"
+    driver_name = "Driver"
+    try:
+        if chat.get("user_id"):
+            u = await db.users.find_one({"_id": ObjectId(chat["user_id"])})
+            if u:
+                user_name = f"{u.get('full_name','')} {u.get('surname','')}".strip()
+    except Exception:
+        pass
+    try:
+        if chat.get("driver_id"):
+            d = await db.users.find_one({"_id": ObjectId(chat["driver_id"])})
+            if d:
+                driver_name = f"{d.get('full_name','')} {d.get('surname','')}".strip()
+    except Exception:
+        pass
+    return {
+        "id": str(chat["_id"]),
+        "dispute_id": chat.get("dispute_id"),
+        "job_id": chat.get("job_id"),
+        "job_id_short": (chat.get("job_id") or "")[:8],
+        "user_id": chat.get("user_id"),
+        "driver_id": chat.get("driver_id"),
+        "user_name": user_name,
+        "driver_name": driver_name,
+        "subject": chat.get("subject", ""),
+        "status": chat.get("status", "active"),
+        "created_at": chat["created_at"].isoformat() if isinstance(chat.get("created_at"), datetime) else chat.get("created_at"),
+        "last_message_at": chat["last_message_at"].isoformat() if isinstance(chat.get("last_message_at"), datetime) else chat.get("last_message_at"),
+        "last_message_preview": chat.get("last_message_preview", ""),
+        "resolved_at": chat["resolved_at"].isoformat() if isinstance(chat.get("resolved_at"), datetime) else chat.get("resolved_at"),
+        "resolved_by_type": chat.get("resolved_by_type"),
+        "unread_user": int(chat.get("unread_user", 0)),
+        "unread_driver": int(chat.get("unread_driver", 0)),
+        "unread_admin": int(chat.get("unread_admin", 0)),
+    }
+
+
+def _chat_party_check(chat: dict, current_user: dict) -> bool:
+    """True if current_user is a party to this chat."""
+    ut = current_user["user_type"]
+    uid = current_user["user_id"]
+    if ut == "admin":
+        return True
+    if ut == "user" and chat.get("user_id") == uid:
+        return True
+    if ut == "driver" and chat.get("driver_id") == uid:
+        return True
+    return False
+
+
+@api_router.get("/support/my-chats")
+async def list_my_support_chats(
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Lists support chats for the current user/driver. status: active|resolved|all (default all)."""
+    if current_user["user_type"] == "admin":
+        raise HTTPException(status_code=403, detail="Use /api/admin/support/chats")
+    ut = current_user["user_type"]
+    uid = current_user["user_id"]
+
+    query: dict = {}
+    if ut == "user":
+        query["user_id"] = uid
+    elif ut == "driver":
+        query["driver_id"] = uid
+    if status in ("active", "resolved"):
+        query["status"] = status
+
+    cursor = db.support_chats.find(query).sort("last_message_at", -1)
+    out = []
+    async for c in cursor:
+        out.append(await _serialize_chat(c))
+    return out
+
+
+@api_router.get("/admin/support/chats")
+async def admin_list_support_chats(
+    status: Optional[str] = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Admin: list all support chats. Optional status filter active|resolved."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    query: dict = {}
+    if status in ("active", "resolved"):
+        query["status"] = status
+    cursor = db.support_chats.find(query).sort("last_message_at", -1)
+    out = []
+    async for c in cursor:
+        out.append(await _serialize_chat(c))
+    return out
+
+
+@api_router.get("/support/chats/{chat_id}")
+async def get_support_chat(chat_id: str, current_user: dict = Depends(get_current_user)):
+    """Get a chat's details + messages. Marks the caller's unread counter to 0."""
+    try:
+        chat = await db.support_chats.find_one({"_id": ObjectId(chat_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not _chat_party_check(chat, current_user):
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+    # Clear unread for this party
+    ut = current_user["user_type"]
+    field = {"user": "unread_user", "driver": "unread_driver", "admin": "unread_admin"}.get(ut)
+    if field:
+        await db.support_chats.update_one({"_id": ObjectId(chat_id)}, {"$set": {field: 0}})
+
+    msgs_cursor = db.support_messages.find({"chat_id": chat_id}).sort("created_at", 1)
+    messages = []
+    async for m in msgs_cursor:
+        messages.append({
+            "id": str(m["_id"]),
+            "sender_id": m.get("sender_id"),
+            "sender_type": m.get("sender_type"),
+            "sender_name": m.get("sender_name", ""),
+            "content": m.get("content", ""),
+            "photos": m.get("photos", []),
+            "created_at": m["created_at"].isoformat() if isinstance(m.get("created_at"), datetime) else m.get("created_at"),
+        })
+    chat_doc = await _serialize_chat(chat)
+    chat_doc["messages"] = messages
+    return chat_doc
+
+
+@api_router.post("/support/chats/{chat_id}/messages")
+async def send_support_message(
+    chat_id: str,
+    payload: dict = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Send a message in a support chat. Any of the 3 parties may post (when status=active)."""
+    content = (payload.get("content") or "").strip()
+    photos = payload.get("photos") or []
+    if not content and not photos:
+        raise HTTPException(status_code=400, detail="Message content required")
+    if not isinstance(photos, list) or len(photos) > 5:
+        raise HTTPException(status_code=400, detail="Max 5 photos")
+
+    try:
+        chat = await db.support_chats.find_one({"_id": ObjectId(chat_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not _chat_party_check(chat, current_user):
+        raise HTTPException(status_code=403, detail="Not authorized")
+    if chat.get("status") != "active":
+        raise HTTPException(status_code=400, detail="Chat is resolved (read-only)")
+
+    # Sender display name
+    ut = current_user["user_type"]
+    sender_name = ut.capitalize()
+    if ut in ("user", "driver"):
+        u = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+        if u:
+            sender_name = f"{u.get('full_name','')} {u.get('surname','')}".strip() or sender_name
+    elif ut == "admin":
+        sender_name = "Mover Admin"
+
+    now = datetime.utcnow()
+    msg = {
+        "chat_id": chat_id,
+        "sender_id": current_user["user_id"],
+        "sender_type": ut,
+        "sender_name": sender_name,
+        "content": content,
+        "photos": photos,
+        "created_at": now,
+    }
+    res = await db.support_messages.insert_one(msg)
+
+    # Update chat metadata + unread counters for the OTHER parties + bell notifications
+    preview = (content or "[photo]")[:120]
+    update = {
+        "last_message_at": now,
+        "last_message_preview": preview,
+    }
+    if ut == "user":
+        await db.support_chats.update_one(
+            {"_id": ObjectId(chat_id)},
+            {"$set": update, "$inc": {"unread_driver": 1, "unread_admin": 1}}
+        )
+        # bell notification to driver
+        if chat.get("driver_id"):
+            try:
+                await db.users.update_one(
+                    {"_id": ObjectId(chat["driver_id"])},
+                    {"$push": {"notifications": {
+                        "id": str(uuid.uuid4()),
+                        "type": "support_message",
+                        "message": f"New support message: {preview}",
+                        "chat_id": chat_id,
+                        "created_at": now.isoformat(),
+                        "read": False,
+                    }}}
+                )
+            except Exception:
+                pass
+    elif ut == "driver":
+        await db.support_chats.update_one(
+            {"_id": ObjectId(chat_id)},
+            {"$set": update, "$inc": {"unread_user": 1, "unread_admin": 1}}
+        )
+        if chat.get("user_id"):
+            try:
+                await db.users.update_one(
+                    {"_id": ObjectId(chat["user_id"])},
+                    {"$push": {"notifications": {
+                        "id": str(uuid.uuid4()),
+                        "type": "support_message",
+                        "message": f"New support message: {preview}",
+                        "chat_id": chat_id,
+                        "created_at": now.isoformat(),
+                        "read": False,
+                    }}}
+                )
+            except Exception:
+                pass
+    elif ut == "admin":
+        await db.support_chats.update_one(
+            {"_id": ObjectId(chat_id)},
+            {"$set": update, "$inc": {"unread_user": 1, "unread_driver": 1}}
+        )
+        # bell notify both user and driver
+        for uid in [chat.get("user_id"), chat.get("driver_id")]:
+            if not uid:
+                continue
+            try:
+                await db.users.update_one(
+                    {"_id": ObjectId(uid)},
+                    {"$push": {"notifications": {
+                        "id": str(uuid.uuid4()),
+                        "type": "support_message",
+                        "message": f"Mover Admin: {preview}",
+                        "chat_id": chat_id,
+                        "created_at": now.isoformat(),
+                        "read": False,
+                    }}}
+                )
+            except Exception:
+                pass
+
+    return {
+        "id": str(res.inserted_id),
+        "sender_id": current_user["user_id"],
+        "sender_type": ut,
+        "sender_name": sender_name,
+        "content": content,
+        "photos": photos,
+        "created_at": now.isoformat(),
+    }
+
+
+@api_router.post("/support/chats/{chat_id}/resolve")
+async def resolve_support_chat(chat_id: str, current_user: dict = Depends(get_current_user)):
+    """Resolve a support chat. Any party (user, driver, admin) can resolve.
+    Also resolves the linked dispute (if still open) and clears job.has_open_dispute when no other open disputes remain."""
+    try:
+        chat = await db.support_chats.find_one({"_id": ObjectId(chat_id)})
+    except Exception:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found")
+    if not _chat_party_check(chat, current_user):
+        raise HTTPException(status_code=403, detail="Not authorized")
+    if chat.get("status") == "resolved":
+        raise HTTPException(status_code=400, detail="Chat already resolved")
+
+    now = datetime.utcnow()
+    await db.support_chats.update_one(
+        {"_id": ObjectId(chat_id)},
+        {"$set": {
+            "status": "resolved",
+            "resolved_at": now,
+            "resolved_by_id": current_user["user_id"],
+            "resolved_by_type": current_user["user_type"],
+        }}
+    )
+
+    # Also resolve the linked dispute (if any and still open)
+    dispute_id = chat.get("dispute_id")
+    if dispute_id:
+        try:
+            dispute = await db.disputes.find_one({"_id": ObjectId(dispute_id)})
+            if dispute and dispute.get("status") == "open":
+                await db.disputes.update_one(
+                    {"_id": ObjectId(dispute_id)},
+                    {"$set": {
+                        "status": "resolved",
+                        "resolved_at": now,
+                        "resolved_by": current_user["user_id"],
+                        "resolution_notes": f"Closed via support chat by {current_user['user_type']}",
+                    }}
+                )
+                # If no other open disputes for that job, clear has_open_dispute
+                job_id = dispute.get("job_id")
+                if job_id:
+                    other_open = await db.disputes.find_one({"job_id": job_id, "status": "open"})
+                    if not other_open:
+                        try:
+                            await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": {"has_open_dispute": False}})
+                        except Exception:
+                            pass
+        except Exception as e:
+            logger.warning(f"Failed to cascade-resolve dispute {dispute_id}: {e}")
+
+    # Audit
+    await db.audit_logs.insert_one({
+        "actor_id": current_user["user_id"],
+        "actor_type": current_user["user_type"],
+        "action": "resolve_support_chat",
+        "entity": "support_chat",
+        "entity_id": chat_id,
+        "details": {"dispute_id": dispute_id},
+        "created_at": now,
+    })
+
+    return {"message": "Chat resolved", "id": chat_id}
+
+
+@api_router.get("/support/unread-count")
+async def support_unread_count(current_user: dict = Depends(get_current_user)):
+    """Total unread support messages for the current party."""
+    ut = current_user["user_type"]
+    uid = current_user["user_id"]
+    if ut == "admin":
+        cursor = db.support_chats.find({"status": "active", "unread_admin": {"$gt": 0}})
+        total = 0
+        async for c in cursor:
+            total += int(c.get("unread_admin", 0))
+        return {"unread": total}
+    field = "unread_user" if ut == "user" else "unread_driver"
+    party_field = "user_id" if ut == "user" else "driver_id"
+    cursor = db.support_chats.find({party_field: uid, "status": "active", field: {"$gt": 0}})
+    total = 0
+    async for c in cursor:
+        total += int(c.get(field, 0))
+    return {"unread": total}
 
 
 
