@@ -24,7 +24,17 @@ api.interceptors.request.use(async (config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    console.error('API Error:', error.response?.data || error.message);
+    // Only log unexpected errors. 401s on first-load / public endpoints are noise.
+    const status = error.response?.status;
+    const isExpected401 =
+      status === 401 &&
+      (error.config?.url?.includes('/auth/') ||
+        error.config?.url?.includes('/jobs/review-pending') ||
+        error.config?.url?.includes('/user/wallet') ||
+        error.config?.url?.includes('/user/notifications'));
+    if (!isExpected401) {
+      console.warn('[API]', status || '', error.config?.url || '', error.response?.data?.detail || error.message);
+    }
     throw error;
   }
 );
