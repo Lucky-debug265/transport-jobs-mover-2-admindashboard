@@ -82,11 +82,7 @@ export default function LoginScreen() {
 
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <Logo
-              color={COLORS.primary}
-              size="lg"
-              onTriplePress={() => router.push('/(auth)/admin-login')}
-            />
+            <Logo color={COLORS.primary} size="lg" />
           </View>
           <Text style={styles.title}>Welcome Back</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
