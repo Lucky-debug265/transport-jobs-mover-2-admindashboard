@@ -1,10 +1,11 @@
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useRef } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 
 interface LogoProps {
   color?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
+  onTriplePress?: () => void;
 }
 
 const SIZES = {
@@ -14,10 +15,23 @@ const SIZES = {
   xl: { fontSize: 44, iconSize: 28, lineSize: 18, gap: 4 },
 };
 
-export const Logo: React.FC<LogoProps> = ({ color = '#16A34A', size = 'lg' }) => {
+export const Logo: React.FC<LogoProps> = ({ color = '#16A34A', size = 'lg', onTriplePress }) => {
   const s = SIZES[size];
 
-  return (
+  // Triple-tap detection: 3 taps within 800ms total
+  const tapsRef = useRef<number[]>([]);
+
+  const handleTap = () => {
+    if (!onTriplePress) return;
+    const now = Date.now();
+    tapsRef.current = [...tapsRef.current.filter(t => now - t < 800), now];
+    if (tapsRef.current.length >= 3) {
+      tapsRef.current = [];
+      onTriplePress();
+    }
+  };
+
+  const content = (
     <View style={styles.container}>
       {/* Motion lines */}
       <View style={[styles.motionLines, { gap: s.gap }]}>
@@ -38,6 +52,15 @@ export const Logo: React.FC<LogoProps> = ({ color = '#16A34A', size = 'lg' }) =>
       <Text style={[styles.text, { fontSize: s.fontSize, color }]}>ver</Text>
     </View>
   );
+
+  if (onTriplePress) {
+    return (
+      <TouchableOpacity activeOpacity={1} onPress={handleTap}>
+        {content}
+      </TouchableOpacity>
+    );
+  }
+  return content;
 };
 
 const styles = StyleSheet.create({

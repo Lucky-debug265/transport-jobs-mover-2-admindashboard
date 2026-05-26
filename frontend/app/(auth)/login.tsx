@@ -82,7 +82,11 @@ export default function LoginScreen() {
 
         <View style={styles.header}>
           <View style={styles.logoContainer}>
-            <Logo color={COLORS.primary} size="lg" />
+            <Logo
+              color={COLORS.primary}
+              size="lg"
+              onTriplePress={() => router.push('/(auth)/admin-login')}
+            />
           </View>
           <Text style={styles.title}>Welcome Back</Text>
           <Text style={styles.subtitle}>Sign in to continue</Text>
@@ -128,14 +132,6 @@ export default function LoginScreen() {
               <Text style={styles.registerLink}>Sign Up</Text>
             </TouchableOpacity>
           </View>
-
-          <TouchableOpacity 
-            style={styles.adminLoginContainer}
-            onPress={() => router.push('/(auth)/admin-login')}
-          >
-            <Feather name="shield" size={16} color={COLORS.gray} />
-            <Text style={styles.adminLoginText}>Admin Login</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

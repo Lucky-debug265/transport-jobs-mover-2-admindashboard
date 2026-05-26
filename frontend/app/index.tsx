@@ -43,7 +43,11 @@ export default function LandingPage() {
       {/* Hero Section */}
       <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
         <View style={styles.logoContainer}>
-          <Logo color="#FFFFFF" size="xl" />
+          <Logo
+            color="#FFFFFF"
+            size="xl"
+            onTriplePress={() => router.push('/(auth)/admin-login')}
+          />
         </View>
         <Text style={styles.heroTitle}>Move Anything,{"\n"}Anywhere</Text>
         <Text style={styles.heroSubtitle}>
@@ -129,13 +133,7 @@ export default function LandingPage() {
         </TouchableOpacity>
       </View>
 
-      {/* Admin Access */}
-      <TouchableOpacity
-        style={styles.adminLink}
-        onPress={() => router.push('/(auth)/admin-login')}
-      >
-        <Text style={styles.adminLinkText}>Admin Access</Text>
-      </TouchableOpacity>
+      {/* Admin access is reachable by triple-tapping the logo at the top */}
 
       {/* Footer */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 20 }]}>
