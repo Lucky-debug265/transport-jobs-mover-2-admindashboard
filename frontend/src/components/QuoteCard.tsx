@@ -9,6 +9,7 @@ interface QuoteCardProps {
   onAccept?: () => void;
   isAccepted?: boolean;
   showAcceptButton?: boolean;
+  onViewVehiclePhoto?: (uri: string) => void;
 }
 
 export const QuoteCard: React.FC<QuoteCardProps> = ({
@@ -17,6 +18,7 @@ export const QuoteCard: React.FC<QuoteCardProps> = ({
   onAccept,
   isAccepted = false,
   showAcceptButton = true,
+  onViewVehiclePhoto,
 }) => {
   const driver = quote.driver || {};
 
@@ -60,6 +62,20 @@ export const QuoteCard: React.FC<QuoteCardProps> = ({
           <Text style={styles.messageLabel}>Message:</Text>
           <Text style={styles.message}>{quote.message}</Text>
         </View>
+      )}
+
+      {driver.vehicle_photo && (
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={() => onViewVehiclePhoto?.(driver.vehicle_photo)}
+          style={styles.vehiclePhotoWrap}
+        >
+          <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} />
+          <View style={styles.vehiclePhotoChip}>
+            <Feather name="truck" size={12} color={COLORS.white} />
+            <Text style={styles.vehiclePhotoChipText}>Vehicle</Text>
+          </View>
+        </TouchableOpacity>
       )}
 
       {showAcceptButton && !isAccepted && onAccept && (
@@ -178,6 +194,30 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.darkGray,
   },
+  vehiclePhotoWrap: {
+    position: 'relative',
+    borderRadius: 8,
+    overflow: 'hidden',
+    marginBottom: 12,
+  },
+  vehiclePhoto: {
+    width: '100%',
+    height: 140,
+    backgroundColor: COLORS.lightGray,
+  },
+  vehiclePhotoChip: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 10,
+    gap: 4,
+  },
+  vehiclePhotoChipText: { color: COLORS.white, fontSize: 11, fontWeight: '700' },
   acceptButton: {
     backgroundColor: COLORS.primary,
     paddingVertical: 12,

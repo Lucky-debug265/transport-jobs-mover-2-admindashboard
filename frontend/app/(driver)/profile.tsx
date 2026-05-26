@@ -20,6 +20,7 @@ import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
 import { userAPI, driverAPI } from '../../src/services/api';
+import { ImageViewer } from '../../src/components/ImageViewer';
 
 export default function DriverProfileScreen() {
   const router = useRouter();
@@ -35,6 +36,32 @@ export default function DriverProfileScreen() {
     branch_code: '',
   });
   const [editingBank, setEditingBank] = useState(false);
+  const [vehiclePhotoViewer, setVehiclePhotoViewer] = useState<string | null>(null);
+  const [uploadingVehicle, setUploadingVehicle] = useState(false);
+
+  const handleUpdateVehiclePhoto = async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.5,
+      base64: true,
+    });
+    if (!result.canceled && result.assets[0].base64) {
+      setUploadingVehicle(true);
+      try {
+        const photoData = `data:image/jpeg;base64,${result.assets[0].base64}`;
+        await userAPI.updateProfile({ vehicle_photo: photoData });
+        updateUser({ vehicle_photo: photoData });
+        await loadProfile();
+        Alert.alert('Success', 'Vehicle photo updated');
+      } catch (error) {
+        Alert.alert('Error', 'Failed to update vehicle photo');
+      } finally {
+        setUploadingVehicle(false);
+      }
+    }
+  };
 
   useEffect(() => {
     loadProfile();
@@ -158,6 +185,43 @@ export default function DriverProfileScreen() {
           )}
         </View>
 
+        {/* Vehicle Photo */}
+        <View style={styles.card}>
+          <View style={styles.cardHeader}>
+            <Text style={styles.cardTitle}>Vehicle Photo</Text>
+            <TouchableOpacity onPress={handleUpdateVehiclePhoto} disabled={uploadingVehicle}>
+              <Text style={styles.editText}>{profile?.vehicle_photo ? 'Replace' : 'Upload'}</Text>
+            </TouchableOpacity>
+          </View>
+          {profile?.vehicle_photo ? (
+            <TouchableOpacity
+              activeOpacity={0.85}
+              onPress={() => setVehiclePhotoViewer(profile.vehicle_photo)}
+              style={styles.vehiclePhotoContainer}
+            >
+              <Image source={{ uri: profile.vehicle_photo }} style={styles.vehiclePhoto} />
+              <View style={styles.vehiclePhotoBadge}>
+                <Feather name="maximize-2" size={14} color={COLORS.white} />
+              </View>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.vehiclePhotoEmpty}
+              onPress={handleUpdateVehiclePhoto}
+              disabled={uploadingVehicle}
+              activeOpacity={0.7}
+            >
+              <Feather name="camera" size={32} color={COLORS.primary} />
+              <Text style={styles.vehiclePhotoEmptyText}>
+                {uploadingVehicle ? 'Uploading...' : 'Tap to upload a photo of your vehicle'}
+              </Text>
+              <Text style={styles.vehiclePhotoEmptyHint}>
+                Customers will see this when reviewing your quote
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
         {/* Personal Info */}
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Personal Information</Text>
@@ -268,6 +332,11 @@ export default function DriverProfileScreen() {
         />
       </ScrollView>
       </KeyboardAvoidingView>
+      <ImageViewer
+        visible={!!vehiclePhotoViewer}
+        imageUri={vehiclePhotoViewer || ''}
+        onClose={() => setVehiclePhotoViewer(null)}
+      />
     </View>
   );
 }
@@ -351,6 +420,43 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 16,
   },
+  vehiclePhotoContainer: {
+    marginTop: 8,
+    borderRadius: SIZES.radius,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  vehiclePhoto: {
+    width: '100%',
+    height: 200,
+    backgroundColor: COLORS.lightGray,
+  },
+  vehiclePhotoBadge: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    borderRadius: 16,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  vehiclePhotoEmpty: {
+    marginTop: 8,
+    paddingVertical: 32,
+    borderRadius: SIZES.radius,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary + '40',
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  vehiclePhotoEmptyText: { fontSize: 13, color: COLORS.primary, fontWeight: '600', textAlign: 'center' },
+  vehiclePhotoEmptyHint: { fontSize: 11, color: COLORS.gray, textAlign: 'center', paddingHorizontal: 24 },
+  editText: { fontSize: 13, color: COLORS.primary, fontWeight: '700' },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',

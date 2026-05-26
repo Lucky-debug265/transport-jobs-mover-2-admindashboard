@@ -586,6 +586,7 @@ class ProfileUpdate(BaseModel):
     surname: Optional[str] = None
     physical_address: Optional[str] = None
     profile_photo: Optional[str] = None
+    vehicle_photo: Optional[str] = None  # base64 image
 
 @api_router.put("/user/profile")
 async def update_profile(
@@ -601,6 +602,10 @@ async def update_profile(
         update_data["physical_address"] = data.physical_address
     if data.profile_photo:
         update_data["profile_photo"] = data.profile_photo
+    if data.vehicle_photo is not None:
+        update_data["vehicle_photo"] = data.vehicle_photo
+        # Keep verification_docs.vehicle_photo in sync
+        update_data["verification_docs.vehicle_photo"] = data.vehicle_photo
     
     if update_data:
         await db.users.update_one(
@@ -1076,6 +1081,7 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
                 "profile_photo": driver.get("profile_photo"),
                 "rating": driver.get("rating", 0),
                 "vehicle_type": driver.get("vehicle_type"),
+                "vehicle_photo": driver.get("vehicle_photo"),
                 "bus_seats": driver.get("bus_seats")
             }
             # Show full driver details after payment (phone, license plate, vehicle photo)

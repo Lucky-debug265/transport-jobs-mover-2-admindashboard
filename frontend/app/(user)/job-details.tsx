@@ -503,6 +503,7 @@ export default function JobDetailsScreen() {
                 isAccepted={quote.status === 'accepted' || quote.status === 'paid' || quote.status === 'completed'}
                 showAcceptButton={job.status === 'has_quote' && quote.status === 'pending'}
                 onAccept={() => handleAcceptQuote(quote.id)}
+                onViewVehiclePhoto={(uri) => setViewerImage(uri)}
               />
             ))}
           </View>

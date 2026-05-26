@@ -147,6 +147,7 @@ export default function DriverDashboard() {
     { icon: 'briefcase', label: 'My Wallet', route: '/(driver)/wallet' },
     { icon: 'clock', label: 'Job History', route: '/(driver)/history' },
     { icon: 'user', label: 'My Profile', route: '/(driver)/profile' },
+    { icon: 'truck', label: 'Vehicle Photo', route: '/(driver)/profile' },
     { icon: 'bar-chart-2', label: 'Analytics', route: '/(driver)/analytics' },
     { icon: 'phone', label: 'Contact Support', route: '/(driver)/suggestions' },
     { icon: 'message-square', label: 'Suggestion Box', route: '/(driver)/suggestions' },
