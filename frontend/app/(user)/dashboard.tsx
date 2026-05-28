@@ -123,9 +123,9 @@ export default function UserDashboard() {
     { icon: 'briefcase', label: 'My Wallet', route: '/(user)/wallet' },
     { icon: 'clock', label: 'Job History', route: '/(user)/history' },
     { icon: 'user', label: 'My Profile', route: '/(user)/profile' },
-    { icon: 'help-circle', label: 'Help & Feedback', route: '/(user)/suggestions' },
-    { icon: 'message-square', label: 'Suggestions/Complaints', route: '/(user)/suggestions' },
-    { icon: 'phone', label: 'Contact Support', route: '/(user)/suggestions' },
+    { icon: 'help-circle', label: 'Help & Feedback', route: '/(user)/help-feedback' },
+    { icon: 'message-square', label: 'Suggestion Box', route: '/(user)/suggestions' },
+    { icon: 'phone', label: 'Contact Support', route: '/(user)/contact-support' },
     { icon: 'truck', label: 'Become a Driver', route: '/(auth)/register' },
   ];
 

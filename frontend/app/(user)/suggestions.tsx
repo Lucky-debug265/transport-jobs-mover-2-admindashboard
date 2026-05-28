@@ -13,7 +13,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
-import { SupportChatsList } from '../../src/components/SupportChatsList';
 import { suggestionAPI } from '../../src/services/api';
 
 export default function SuggestionsScreen() {
@@ -42,24 +41,12 @@ export default function SuggestionsScreen() {
 
   return (
     <View style={styles.container}>
-      <Header title="Help & Feedback" showBack />
+      <Header title="Suggestion Box" showBack />
       
       <ScrollView
         style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
       >
-        {/* Contact Info */}
-        <View style={styles.contactCard}>
-          <Text style={styles.contactTitle}>Contact Support</Text>
-          <TouchableOpacity style={styles.contactRow}>
-            <Feather name="mail" size={20} color={COLORS.primary} />
-            <Text style={styles.contactText}>moverinfo1@gmail.com</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Support Chats (auto-created when "Report a Problem" is submitted on a job) */}
-        <SupportChatsList myType="user" />
-
         {/* Tabs */}
         <View style={styles.tabs}>
           <TouchableOpacity

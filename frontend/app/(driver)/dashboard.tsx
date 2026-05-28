@@ -149,8 +149,9 @@ export default function DriverDashboard() {
     { icon: 'user', label: 'My Profile', route: '/(driver)/profile' },
     { icon: 'truck', label: 'Vehicle Photo', route: '/(driver)/profile' },
     { icon: 'bar-chart-2', label: 'Analytics', route: '/(driver)/analytics' },
-    { icon: 'phone', label: 'Contact Support', route: '/(driver)/suggestions' },
+    { icon: 'help-circle', label: 'Help & Feedback', route: '/(driver)/help-feedback' },
     { icon: 'message-square', label: 'Suggestion Box', route: '/(driver)/suggestions' },
+    { icon: 'phone', label: 'Contact Support', route: '/(driver)/contact-support' },
   ];
 
   // Show verification required screen
