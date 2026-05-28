@@ -448,21 +448,33 @@ export default function JobDetailsScreen() {
           {/* Details */}
           <View style={styles.detailsGrid}>
             <View style={styles.detailItem}>
-              <Feather name="calendar" size={16} color={COLORS.gray} />
-              <Text style={styles.detailText}>{job.pickup_date}</Text>
+              <Text style={styles.detailLabel}>Date</Text>
+              <View style={styles.detailValueRow}>
+                <Feather name="calendar" size={16} color={COLORS.gray} />
+                <Text style={styles.detailText}>{job.pickup_date}</Text>
+              </View>
             </View>
             <View style={styles.detailItem}>
-              <Feather name="clock" size={16} color={COLORS.gray} />
-              <Text style={styles.detailText}>{job.pickup_time}</Text>
+              <Text style={styles.detailLabel}>Time</Text>
+              <View style={styles.detailValueRow}>
+                <Feather name="clock" size={16} color={COLORS.gray} />
+                <Text style={styles.detailText}>{job.pickup_time}</Text>
+              </View>
             </View>
             <View style={styles.detailItem}>
-              <Feather name="truck" size={16} color={COLORS.gray} />
-              <Text style={styles.detailText}>{job.vehicle_type}</Text>
+              <Text style={styles.detailLabel}>Vehicle</Text>
+              <View style={styles.detailValueRow}>
+                <Feather name="truck" size={16} color={COLORS.gray} />
+                <Text style={styles.detailText}>{job.vehicle_type}</Text>
+              </View>
             </View>
             {job.is_fragile && (
-              <View style={[styles.detailItem, styles.fragileItem]}>
-                <Feather name="alert-triangle" size={16} color={COLORS.warning} />
-                <Text style={[styles.detailText, { color: COLORS.warning }]}>Fragile</Text>
+              <View style={styles.detailItem}>
+                <Text style={styles.detailLabel}>Handling</Text>
+                <View style={[styles.detailValueRow, styles.fragileItem]}>
+                  <Feather name="alert-triangle" size={16} color={COLORS.warning} />
+                  <Text style={[styles.detailText, { color: COLORS.warning }]}>Fragile</Text>
+                </View>
               </View>
             )}
           </View>
@@ -1014,6 +1026,19 @@ const styles = StyleSheet.create({
     gap: 16,
   },
   detailItem: {
+    flexDirection: 'column',
+    alignItems: 'flex-start',
+    gap: 4,
+    minWidth: 80,
+  },
+  detailLabel: {
+    fontSize: 11,
+    color: COLORS.gray,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  detailValueRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
