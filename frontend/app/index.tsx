@@ -60,6 +60,12 @@ export default function LandingPage() {
             style={styles.getStartedBtn}
             textStyle={{ color: COLORS.primary }}
           />
+          <Button
+            title="Sign In"
+            onPress={() => router.push('/(auth)/login')}
+            style={styles.getStartedBtn}
+            textStyle={{ color: COLORS.primary }}
+          />
         </View>
       </View>
 
@@ -192,7 +198,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
   },
   heroButtons: {
-    flexDirection: 'row',
+    flexDirection: 'column',
     gap: 12,
   },
   getStartedBtn: {
