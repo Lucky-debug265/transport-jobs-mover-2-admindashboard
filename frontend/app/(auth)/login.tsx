@@ -40,7 +40,7 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      // Try regular user login first
+      // Regular user/driver login only. Admins must use the admin portal (reachable via triple-tap on the landing logo).
       await login(trimmedEmail, trimmedPassword);
       const user = useAuthStore.getState().user;
       if (user?.user_type === 'driver') {
@@ -50,15 +50,13 @@ export default function LoginScreen() {
       }
     } catch (error: any) {
       const errorMsg = error.response?.data?.detail || '';
-      
-      // If this is an admin account, try admin login automatically
+      // If the backend says this email is an admin, do NOT auto-route here.
+      // Admins must sign in through the admin portal only.
       if (errorMsg.includes('admin account') || errorMsg.includes('Admin Login')) {
-        try {
-          await adminLogin(trimmedEmail, trimmedPassword);
-          router.replace('/(admin)/dashboard');
-        } catch (adminError: any) {
-          Alert.alert('Login Failed', adminError.response?.data?.detail || 'Invalid email or password');
-        }
+        Alert.alert(
+          'Use Admin Portal',
+          'Admin accounts must sign in through the admin portal.'
+        );
       } else {
         Alert.alert('Login Failed', errorMsg || 'Invalid email or password. Please try again.');
       }
