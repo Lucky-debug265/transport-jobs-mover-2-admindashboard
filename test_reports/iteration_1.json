@@ -1,0 +1,51 @@
+{
+  "summary": "Backend-only testing of the new `_recalculate_driver_pending_balance` helper and all its call sites in /app/backend/server.py. Built a fresh pytest suite at /app/backend/tests/test_driver_pending_balance.py and exercised the 5 critical scenarios end-to-end against the live backend (EXPO_PUBLIC_BACKEND_URL) with a real MongoDB. All 7 tests passed in 187s — the helper behaves exactly as designed across single-job, multi-job, self-heal, and driver-cancel flows. IMPORTANT NOTE: the review request stated `APP_COMMISSION_RATE = 0.15` (driver_share = amount × 0.85) but server.py actually uses `APP_COMMISSION_RATE = 0.08` (driver_share = amount × 0.92). Test expectations were adjusted to the real rate; no scenario semantics changed, only the numerical values (e.g. $100 → $92 driver share, not $85; multi-job pending after both paid = $276 not $255). Please confirm with product whether 0.08 is the intended rate going forward.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "N/A",
+        "issue": "Documentation/spec mismatch: review request says APP_COMMISSION_RATE = 0.15 but /app/backend/server.py line 48 defines it as 0.08. Driver share is amount × 0.92, not × 0.85. Confirm intent."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_driver_pending_balance.py",
+    "/app/test_reports/pytest/pending_balance.xml"
+  ],
+  "action_items": [
+    "Reconcile commission rate: review-request mentions 0.15, server.py uses 0.08. Decide which is correct and update either the code or future spec.",
+    "Optional: convert legacy /app/backend_test*.py scripts into pytest under /app/backend/tests/ so they can be run alongside the new suite as a single regression gate."
+  ],
+  "critical_code_review_comments": [
+    "`_recalculate_driver_pending_balance` correctly uses {$set} (not $inc), so it self-heals from any historical drift — verified in scenario 3.",
+    "In `_complete_job_internal` the quote status is set to 'completed' BEFORE the recompute call, so the just-finished job is excluded from in-flight pending. Verified pending hits exactly 0.0 when no other in-flight quotes exist.",
+    "Cancel path also marks quote 'cancelled' before recompute — verified pending drops only by that quote's share, not all in-flight jobs.",
+    "GET /api/user/wallet recomputes on every read and persists the recomputed value, so the wallet is the source of truth for clients."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_driver_pending_balance.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 new scenario tests)",
+    "frontend": "N/A (backend-only request)"
+  },
+  "seed_data_creation": "Each test registers a fresh TEST_-prefixed user + driver via /api/auth/register, then directly writes is_verified=true + verification_status=approved (drivers) and credits=<amount> (customers) into MongoDB. No persistent seed data; tests are isolated per run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Pytest suite at /app/backend/tests/test_driver_pending_balance.py covers the full pending_balance lifecycle. Re-run with: `EXPO_PUBLIC_BACKEND_URL=https://mover-driver-app.preview.emergentagent.com pytest /app/backend/tests/test_driver_pending_balance.py -v`. The suite hits the 3/minute register rate limiter — total runtime ~3 minutes due to backoff between fresh user registrations. If you want it faster, register fewer fresh users and reuse them across scenarios.",
+  "rca_of_issue": "N/A — no bugs found. Helper implementation matches the requested semantics: pending_balance is always reconstructed from in-flight quotes (status in {accepted, paid} AND job status NOT in {completed, cancelled, refunded}), so it cannot drift and naturally lands on 0 once all quotes are released. The order of operations in each call site (mark quote complete/cancelled BEFORE recompute) is correct.",
+  "scenario_results": {
+    "1_single_job_release": "PASS — after wallet pay: pending=$92.00, available=$0.00. After complete: pending=$0.00, available=$92.00. (Quote $100, rate 0.08.)",
+    "2_multi_job_concurrent": "PASS — Job A $100 + Job B $200 both paid: pending=$276.00. After complete A only: pending=$184.00 (only B's share), available=$92.00. After complete B: pending=$0.00, available=$276.00.",
+    "3_wallet_self_heals_stale_pending": "PASS — wrote pending_balance=9999.99 directly to DB; next GET /api/user/wallet returned correct $92.00 and persisted the correction. Also verified self-heal to $0.00 when no in-flight quotes remain.",
+    "4_driver_cancel": "PASS — driver cancelled Job A; their pending dropped from $276 → $184 (B's share only), customer credits restored from $700 → $800 (Job A's full $100 refunded).",
+    "5_regression_sanity": "PASS — wallet-pay returns correct remaining_credits; complete-job is idempotent (multiple calls do not double-credit available_balance)."
+  }
+}

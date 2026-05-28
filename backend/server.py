@@ -622,9 +622,12 @@ async def get_wallet(current_user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="User not found")
     
     if user["user_type"] == "driver":
+        # Always recompute pending from source of truth (in-flight quotes) so the
+        # wallet UI stays accurate and self-heals from any historical drift.
+        pending_balance = await _recalculate_driver_pending_balance(current_user["user_id"])
         return {
             "available_balance": user.get("available_balance", 0),
-            "pending_balance": user.get("pending_balance", 0),
+            "pending_balance": pending_balance,
             "total_revenue": user.get("total_revenue", 0),
             "currency": user.get("currency", "USD"),
             "currency_symbol": user.get("currency_symbol", "$")
@@ -1178,6 +1181,41 @@ async def mark_job_complete(job_id: str, current_user: dict = Depends(get_curren
     return {"message": "Job marked as completed"}
 
 
+async def _recalculate_driver_pending_balance(driver_id: str) -> float:
+    """
+    Recompute and persist a driver's pending_balance as the sum of driver-side
+    earnings for all quotes currently in flight (accepted/paid but not yet
+    completed/cancelled/refunded). This avoids floating-point drift from $inc
+    operations and ensures pending hits 0 when no in-flight payouts remain.
+    """
+    if not driver_id:
+        return 0.0
+    in_flight_quotes = await db.quotes.find({
+        "driver_id": driver_id,
+        "status": {"$in": ["accepted", "paid"]}
+    }).to_list(length=None)
+
+    total_pending = 0.0
+    for q in in_flight_quotes:
+        job = await db.jobs.find_one({"_id": ObjectId(q["job_id"])})
+        if not job:
+            continue
+        # Only count jobs whose payout has NOT yet been released to available.
+        if job.get("status") in ("completed", "cancelled", "refunded"):
+            continue
+        amount = q.get("amount", 0) or 0
+        driver_share = amount - (amount * APP_COMMISSION_RATE)
+        total_pending += driver_share
+
+    # Round to 2 dp to avoid float artifacts on the wallet UI.
+    total_pending = round(total_pending, 2)
+    await db.users.update_one(
+        {"_id": ObjectId(driver_id)},
+        {"$set": {"pending_balance": total_pending}}
+    )
+    return total_pending
+
+
 async def _complete_job_internal(job_id: str, source: str = "user"):
     """Mark job complete, move balances, notify driver, write transaction. source = user|auto|admin."""
     job = await db.jobs.find_one({"_id": ObjectId(job_id)})
@@ -1195,11 +1233,16 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
     if quote:
         commission = quote["amount"] * APP_COMMISSION_RATE
         driver_amount = quote["amount"] - commission
+        # Credit available + revenue. Mark quote completed FIRST so recompute
+        # below correctly excludes this job from pending.
+        await db.quotes.update_one({"_id": quote["_id"]}, {"$set": {"status": "completed"}})
         await db.users.update_one(
             {"_id": ObjectId(quote["driver_id"])},
-            {"$inc": {"pending_balance": -driver_amount, "available_balance": driver_amount, "total_revenue": driver_amount}}
+            {"$inc": {"available_balance": driver_amount, "total_revenue": driver_amount}}
         )
-        await db.quotes.update_one({"_id": quote["_id"]}, {"$set": {"status": "completed"}})
+        # Recompute pending from the source of truth (in-flight quotes).
+        # If driver has no other in-flight jobs, pending becomes exactly 0.
+        await _recalculate_driver_pending_balance(quote["driver_id"])
         
         # Notify driver
         await db.users.update_one(
@@ -1403,11 +1446,6 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
     
     if quote:
         refund_amount = quote["amount"]
-        driver_amount = refund_amount - (refund_amount * APP_COMMISSION_RATE)
-        await db.users.update_one(
-            {"_id": ObjectId(current_user["user_id"])},
-            {"$inc": {"pending_balance": -driver_amount}}
-        )
         await db.users.update_one(
             {"_id": ObjectId(job["user_id"])},
             {"$inc": {"credits": refund_amount}}
@@ -1416,6 +1454,9 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
             {"_id": quote["_id"]},
             {"$set": {"status": "cancelled"}}
         )
+        # Recompute driver pending after the quote is marked cancelled so this
+        # job's amount is excluded; pending hits 0 if no other in-flight jobs.
+        await _recalculate_driver_pending_balance(current_user["user_id"])
         await db.platform_revenue.delete_many({"job_id": job_id})
         await db.transactions.delete_many({"job_id": job_id, "driver_id": current_user["user_id"]})
     
@@ -1574,14 +1615,9 @@ async def late_action_refund(job_id: str, current_user: dict = Depends(get_curre
         {"$inc": {"credits": amount}}
     )
     
-    # 2. Deduct from driver pending balance
-    if job.get("assigned_driver_id"):
-        commission = amount * APP_COMMISSION_RATE
-        driver_amount = amount - commission
-        await db.users.update_one(
-            {"_id": ObjectId(job["assigned_driver_id"])},
-            {"$inc": {"pending_balance": -driver_amount}}
-        )
+    # 2. Deduct from driver pending balance via recompute (after quote/job
+    # deletions below, the recalc excludes this job; pending hits 0 if none other)
+    driver_id_to_recalc = job.get("assigned_driver_id")
     
     # 3. Remove platform revenue for this job
     await db.platform_revenue.delete_many({"job_id": job_id})
@@ -1594,6 +1630,9 @@ async def late_action_refund(job_id: str, current_user: dict = Depends(get_curre
     
     # 6. Delete chat messages for this job
     await db.messages.delete_many({"job_id": job_id})
+    
+    if driver_id_to_recalc:
+        await _recalculate_driver_pending_balance(driver_id_to_recalc)
     
     # 7. Notify user about wallet credit
     credit_notification = {
@@ -1638,14 +1677,8 @@ async def late_action_reopen(job_id: str, current_user: dict = Depends(get_curre
         {"$inc": {"credits": amount}}
     )
     
-    # 2. Deduct from driver pending balance
-    if job.get("assigned_driver_id"):
-        commission = amount * APP_COMMISSION_RATE
-        driver_amount = amount - commission
-        await db.users.update_one(
-            {"_id": ObjectId(job["assigned_driver_id"])},
-            {"$inc": {"pending_balance": -driver_amount}}
-        )
+    # 2. Driver pending balance will be recomputed below after quote deletion
+    driver_id_to_recalc = job.get("assigned_driver_id")
     
     # 3. Remove platform revenue for this job
     await db.platform_revenue.delete_many({"job_id": job_id})
@@ -1668,6 +1701,9 @@ async def late_action_reopen(job_id: str, current_user: dict = Depends(get_curre
     
     # 6. Delete chat messages for this job
     await db.messages.delete_many({"job_id": job_id})
+    
+    if driver_id_to_recalc:
+        await _recalculate_driver_pending_balance(driver_id_to_recalc)
     
     # 7. Notify user
     credit_notification = {
@@ -1960,14 +1996,11 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
         {"$set": {"status": "paid", "paid_at": datetime.utcnow()}}
     )
     
-    # 4. Calculate commission and add to driver pending balance
+    # 4. Calculate commission; recompute driver pending from in-flight quotes
     commission = quote_amount * APP_COMMISSION_RATE
     driver_amount = quote_amount - commission
     
-    await db.users.update_one(
-        {"_id": ObjectId(quote["driver_id"])},
-        {"$inc": {"pending_balance": driver_amount}}
-    )
+    await _recalculate_driver_pending_balance(quote["driver_id"])
     
     # 5. Add platform revenue
     await db.platform_revenue.insert_one({
@@ -2115,11 +2148,8 @@ async def verify_payment(reference: str, current_user: dict = Depends(get_curren
                     {"$set": {"status": "paid", "paid_at": datetime.utcnow()}}
                 )
                 
-                # Add to driver pending balance
-                await db.users.update_one(
-                    {"_id": ObjectId(quote["driver_id"])},
-                    {"$inc": {"pending_balance": driver_amount}}
-                )
+                # Recompute driver pending from in-flight quotes (source of truth)
+                await _recalculate_driver_pending_balance(quote["driver_id"])
                 
                 # Add platform revenue
                 await db.platform_revenue.insert_one({
