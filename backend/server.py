@@ -2922,13 +2922,18 @@ async def open_dispute(
     res = await db.disputes.insert_one(doc)
 
     # Phase 4: auto-create a linked support chat (one-to-one with dispute)
+    # Only the OPENER (the person who reported the problem) + admin are parties
+    # to this chat. The other side of the job does NOT see it in their
+    # Help & Feedback list nor receive bell notifications for its messages.
+    opener_type = current_user["user_type"]
+    opener_id = current_user["user_id"]
     chat_doc = {
         "dispute_id": str(res.inserted_id),
         "job_id": job_id,
-        "user_id": job.get("user_id"),
-        "driver_id": job.get("assigned_driver_id"),
-        "opener_id": current_user["user_id"],
-        "opener_type": current_user["user_type"],
+        "user_id": opener_id if opener_type == "user" else None,
+        "driver_id": opener_id if opener_type == "driver" else None,
+        "opener_id": opener_id,
+        "opener_type": opener_type,
         "status": "active",  # active | resolved
         "subject": description[:80],
         "created_at": now,
@@ -2940,7 +2945,7 @@ async def open_dispute(
         # unread tracking per party
         "unread_user": 0,
         "unread_driver": 0,
-        "unread_admin": 0,
+        "unread_admin": 1,  # admin should see the new report as unread
     }
     chat_res = await db.support_chats.insert_one(chat_doc)
 
