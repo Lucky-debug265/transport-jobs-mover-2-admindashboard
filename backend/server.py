@@ -3147,8 +3147,8 @@ async def admin_resolve_dispute(
 # ============== SUPPORT CHAT (Phase 4) ==============
 async def _serialize_chat(chat: dict) -> dict:
     """Enrich chat doc with party names for the API."""
-    user_name = "Customer"
-    driver_name = "Driver"
+    user_name = ""
+    driver_name = ""
     try:
         if chat.get("user_id"):
             u = await db.users.find_one({"_id": ObjectId(chat["user_id"])})
@@ -3163,6 +3163,10 @@ async def _serialize_chat(chat: dict) -> dict:
                 driver_name = f"{d.get('full_name','')} {d.get('surname','')}".strip()
     except Exception:
         pass
+    # Fallback labels: show "—" for absent party in general chats so the admin
+    # UI doesn't display a misleading placeholder name.
+    user_name = user_name or ("Customer" if chat.get("user_id") else "—")
+    driver_name = driver_name or ("Driver" if chat.get("driver_id") else "—")
     return {
         "id": str(chat["_id"]),
         "dispute_id": chat.get("dispute_id"),
@@ -3196,6 +3200,88 @@ def _chat_party_check(chat: dict, current_user: dict) -> bool:
     if ut == "driver" and chat.get("driver_id") == uid:
         return True
     return False
+
+
+class GeneralChatCreate(BaseModel):
+    subject: Optional[str] = None
+    initial_message: Optional[str] = None
+
+
+@api_router.post("/support/chats")
+async def create_general_support_chat(
+    data: GeneralChatCreate,
+    current_user: dict = Depends(get_current_user),
+):
+    """User or driver starts a general support chat with admin (no job/dispute linked).
+    Re-uses any existing active general chat from the same party to avoid duplicates.
+    """
+    if current_user["user_type"] not in ("user", "driver"):
+        raise HTTPException(status_code=403, detail="Only users and drivers can start a support chat")
+
+    ut = current_user["user_type"]
+    uid = current_user["user_id"]
+
+    # Re-use existing active general chat (no job linked) for this party
+    party_field = "user_id" if ut == "user" else "driver_id"
+    existing = await db.support_chats.find_one({
+        party_field: uid,
+        "job_id": None,
+        "status": "active",
+    })
+    if existing:
+        return await _serialize_chat(existing)
+
+    now = datetime.utcnow()
+    subject = (data.subject or "General Support").strip()[:80] or "General Support"
+    initial = (data.initial_message or "").strip()
+
+    me = await db.users.find_one({"_id": ObjectId(uid)})
+    my_name = f"{(me or {}).get('full_name','')} {(me or {}).get('surname','')}".strip() or ut.capitalize()
+
+    chat_doc = {
+        "dispute_id": None,
+        "job_id": None,
+        "user_id": uid if ut == "user" else None,
+        "driver_id": uid if ut == "driver" else None,
+        "opener_id": uid,
+        "opener_type": ut,
+        "status": "active",
+        "subject": subject,
+        "created_at": now,
+        "last_message_at": now,
+        "last_message_preview": (initial or subject)[:120],
+        "resolved_at": None,
+        "resolved_by_id": None,
+        "resolved_by_type": None,
+        "unread_user": 0,
+        "unread_driver": 0,
+        "unread_admin": 1,  # admin will see this as new
+    }
+    res = await db.support_chats.insert_one(chat_doc)
+    chat_id = str(res.inserted_id)
+
+    sys_msg = {
+        "chat_id": chat_id,
+        "sender_id": "system",
+        "sender_type": "system",
+        "sender_name": "Mover",
+        "content": f"{my_name} started a support chat. Admin will respond shortly.",
+        "created_at": now,
+    }
+    msgs = [sys_msg]
+    if initial:
+        msgs.append({
+            "chat_id": chat_id,
+            "sender_id": uid,
+            "sender_type": ut,
+            "sender_name": my_name,
+            "content": initial,
+            "created_at": now,
+        })
+    await db.support_messages.insert_many(msgs)
+
+    chat = await db.support_chats.find_one({"_id": res.inserted_id})
+    return await _serialize_chat(chat)
 
 
 @api_router.get("/support/my-chats")

@@ -175,8 +175,10 @@ export default function AdminDisputesScreen() {
       >
         <View style={styles.cardHeader}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Job</Text>
-            <Text style={styles.id} numberOfLines={1}>#{c.job_id_short} — {c.subject || 'Support'}</Text>
+            <Text style={styles.label}>{c.job_id_short ? 'Job' : 'Type'}</Text>
+            <Text style={styles.id} numberOfLines={1}>
+              {c.job_id_short ? `#${c.job_id_short} — ${c.subject || 'Support'}` : (c.subject || 'General Support')}
+            </Text>
           </View>
           <View style={[styles.badge, isActive ? styles.badgeOpen : styles.badgeResolved]}>
             <Text style={[styles.badgeText, isActive ? styles.badgeTextOpen : styles.badgeTextResolved]}>

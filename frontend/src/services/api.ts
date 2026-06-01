@@ -185,6 +185,8 @@ export const adminAPI = {
 export const supportAPI = {
   myChats: (status?: 'active' | 'resolved') =>
     api.get('/support/my-chats', { params: { status } }),
+  startChat: (subject?: string, initial_message?: string) =>
+    api.post('/support/chats', { subject, initial_message }),
   getChat: (chatId: string) => api.get(`/support/chats/${chatId}`),
   sendMessage: (chatId: string, content: string, photos: string[] = []) =>
     api.post(`/support/chats/${chatId}/messages`, { content, photos }),

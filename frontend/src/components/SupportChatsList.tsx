@@ -123,7 +123,7 @@ export const SupportChatsList: React.FC<Props> = ({ myType }) => {
                   {c.last_message_preview}
                 </Text>
                 <Text style={styles.chatRowMeta}>
-                  Job #{c.job_id_short} · {new Date(c.last_message_at).toLocaleString()}
+                  {c.job_id_short ? `Job #${c.job_id_short} · ` : 'General Support · '}{new Date(c.last_message_at).toLocaleString()}
                 </Text>
               </View>
               <Feather name="chevron-right" size={20} color={COLORS.gray} />
