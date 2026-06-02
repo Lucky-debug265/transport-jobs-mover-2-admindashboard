@@ -84,6 +84,21 @@ export default function PendingDriversScreen() {
     }
   };
 
+  const handleDownloadDriverDocs = async (driverId: string, driverName: string) => {
+    try {
+      const token = await AsyncStorage.getItem('adminToken');
+      if (!token) {
+        Alert.alert('Error', 'Admin session expired. Please login again.');
+        return;
+      }
+      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+      const url = `${backendUrl}/api/admin/drivers/${driverId}/download-docs?token=${token}`;
+      await Linking.openURL(url);
+    } catch (error) {
+      Alert.alert('Error', `Failed to download documents for ${driverName}. Please try again.`);
+    }
+  };
+
   return (
     <View style={styles.container}>
       <Header title="Pending Drivers" showBack />
@@ -168,6 +183,15 @@ export default function PendingDriversScreen() {
               </View>
             </View>
 
+            {/* Per-driver Download All button */}
+            <TouchableOpacity
+              style={styles.cardDownloadBtn}
+              onPress={() => handleDownloadDriverDocs(driver.id, `${driver.full_name} ${driver.surname}`)}
+            >
+              <Feather name="download-cloud" size={16} color={COLORS.primary} />
+              <Text style={styles.cardDownloadText}>Download All Documents</Text>
+            </TouchableOpacity>
+
             <View style={styles.actionButtons}>
               <TouchableOpacity
                 style={[styles.actionButton, styles.approveButton]}
@@ -235,6 +259,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.white,
     fontWeight: '600',
+  },
+  cardDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary + '12',
+    borderWidth: 1,
+    borderColor: COLORS.primary + '40',
+    paddingVertical: 10,
+    borderRadius: 10,
+    marginTop: 12,
+    marginBottom: 12,
+  },
+  cardDownloadText: {
+    fontSize: 13,
+    color: COLORS.primary,
+    fontWeight: '700',
   },
   driverCard: {
     backgroundColor: COLORS.white,

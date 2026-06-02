@@ -3714,6 +3714,75 @@ async def admin_download_all_pending_docs(token: Optional[str] = None):
     )
 
 
+@api_router.get("/admin/drivers/{driver_id}/download-docs")
+async def admin_download_driver_docs(driver_id: str, token: Optional[str] = None):
+    """Download all verification documents for ONE driver as a ZIP file.
+    Uses a query-string token so the link can be opened in the browser directly.
+    """
+    if not token:
+        raise HTTPException(status_code=401, detail="Token required")
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        user_type = payload.get("user_type")
+        if user_type != "admin":
+            raise HTTPException(status_code=403, detail="Admin access required")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    try:
+        driver = await db.users.find_one({"_id": ObjectId(driver_id), "user_type": "driver"})
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid driver id")
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+
+    docs = driver.get("verification_docs", {}) or {}
+    doc_map = {
+        "license": "License",
+        "roadworthy": "Roadworthy",
+        "police_clearance": "Police_Clearance",
+        "id_doc": "ID_Document",
+        "profile_photo": "Profile_Photo",
+        "vehicle_photo": "Vehicle_Photo",
+    }
+    has_any = any(
+        isinstance(docs.get(k), str) and docs.get(k, "").startswith("data:")
+        for k in doc_map.keys()
+    )
+    if not has_any:
+        raise HTTPException(status_code=404, detail="No documents uploaded for this driver")
+
+    driver_name = f"{driver.get('full_name', 'Unknown')}_{driver.get('surname', '')}"
+    driver_name = driver_name.replace(" ", "_").replace("/", "_")
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for key, label in doc_map.items():
+            doc_data = docs.get(key, "")
+            if doc_data and isinstance(doc_data, str) and doc_data.startswith("data:"):
+                try:
+                    header, b64_data = doc_data.split(",", 1)
+                    ext = "jpg"
+                    if "png" in header:
+                        ext = "png"
+                    elif "pdf" in header:
+                        ext = "pdf"
+                    file_bytes = base64.b64decode(b64_data)
+                    zf.writestr(f"{label}.{ext}", file_bytes)
+                except Exception:
+                    pass
+    zip_buffer.seek(0)
+    return StreamingResponse(
+        zip_buffer,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{driver_name}_documents.zip"'
+        },
+    )
+
+
 @api_router.get("/admin/drivers/{driver_id}/details")
 async def admin_get_driver_details(driver_id: str, current_user: dict = Depends(get_current_user)):
     """Get full driver details including docs and banking info."""
