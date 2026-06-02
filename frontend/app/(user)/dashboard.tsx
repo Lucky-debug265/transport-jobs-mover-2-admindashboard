@@ -20,6 +20,8 @@ import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS } from '../../src/c
 import { JobCard } from '../../src/components/JobCard';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
+import { useT } from '../../src/store/languageStore';
+import { LanguagePicker } from '../../src/components/LanguagePicker';
 import { jobAPI, userAPI } from '../../src/services/api';
 
 const { width } = Dimensions.get('window');
@@ -119,13 +121,14 @@ export default function UserDashboard() {
     router.replace('/');
   };
 
+  const { t } = useT();
   const menuItems = [
-    { icon: 'briefcase', label: 'My Wallet', route: '/(user)/wallet' },
-    { icon: 'clock', label: 'Job History', route: '/(user)/history' },
-    { icon: 'user', label: 'My Profile', route: '/(user)/profile' },
-    { icon: 'help-circle', label: 'Help & Feedback', route: '/(user)/help-feedback' },
-    { icon: 'message-square', label: 'Suggestion Box', route: '/(user)/suggestions' },
-    { icon: 'phone', label: 'Contact Support', route: '/(user)/contact-support' },
+    { icon: 'briefcase', label: t('menu.myWallet'), route: '/(user)/wallet' },
+    { icon: 'clock', label: t('menu.jobHistory'), route: '/(user)/history' },
+    { icon: 'user', label: t('menu.myProfile'), route: '/(user)/profile' },
+    { icon: 'help-circle', label: t('menu.helpFeedback'), route: '/(user)/help-feedback' },
+    { icon: 'message-square', label: t('menu.suggestionBox'), route: '/(user)/suggestions' },
+    { icon: 'phone', label: t('menu.contactSupport'), route: '/(user)/contact-support' },
     { icon: 'truck', label: 'Become a Driver', route: '/(auth)/register' },
   ];
 
@@ -252,6 +255,10 @@ export default function UserDashboard() {
                   <Feather name="chevron-right" size={20} color={COLORS.gray} />
                 </TouchableOpacity>
               ))}
+              {/* Language picker inside the menu */}
+              <View style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+                <LanguagePicker />
+              </View>
             </ScrollView>
 
             <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>

@@ -3,12 +3,15 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAuthStore } from '../src/store/authStore';
+import { useLanguageStore } from '../src/store/languageStore';
 import { COLORS } from '../src/constants/theme';
 
 export default function RootLayout() {
   const loadUser = useAuthStore((state) => state.loadUser);
+  const hydrateLang = useLanguageStore((s) => s.hydrate);
 
   useEffect(() => {
+    hydrateLang();
     loadUser();
   }, []);
 

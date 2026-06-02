@@ -13,35 +13,29 @@ import { Logo } from '../src/components/Logo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES } from '../src/constants/theme';
 import { Button } from '../src/components/Button';
+import { LanguagePicker } from '../src/components/LanguagePicker';
+import { useT } from '../src/store/languageStore';
 
 const { width } = Dimensions.get('window');
-
-const STEPS = [
-  {
-    icon: 'edit-3',
-    title: 'Post Your Job',
-    description: 'Describe what you need moved, set pickup and drop-off locations',
-  },
-  {
-    icon: 'list',
-    title: 'Get Multiple Quotes',
-    description: 'Compare prices from verified drivers near you',
-  },
-  {
-    icon: 'credit-card',
-    title: 'Pay & Move',
-    description: 'Pay securely and track your delivery',
-  },
-];
 
 export default function LandingPage() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { t } = useT();
+
+  const STEPS = [
+    { icon: 'edit-3', title: t('landing.step1Title'), description: t('landing.step1Desc') },
+    { icon: 'list', title: t('landing.step2Title'), description: t('landing.step2Desc') },
+    { icon: 'credit-card', title: t('landing.step3Title'), description: t('landing.step3Desc') },
+  ];
 
   return (
     <ScrollView style={styles.container} bounces={false}>
       {/* Hero Section */}
       <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
+        <View style={styles.langPicker}>
+          <LanguagePicker compact />
+        </View>
         <View style={styles.logoContainer}>
           <Logo
             color="#FFFFFF"
@@ -49,19 +43,19 @@ export default function LandingPage() {
             onTriplePress={() => router.push('/(auth)/admin-login')}
           />
         </View>
-        <Text style={styles.heroTitle}>Move Anything,{"\n"}Anywhere</Text>
+        <Text style={styles.heroTitle}>{t('landing.heroTitle')}</Text>
         <Text style={styles.heroSubtitle}>
-          Connect with verified drivers for rubble removal, furniture moving, and more
+          {t('landing.subtitle')}
         </Text>
         <View style={styles.heroButtons}>
           <Button
-            title="Get Started"
+            title={t('landing.getStarted')}
             onPress={() => router.push('/(auth)/register')}
             style={styles.getStartedBtn}
             textStyle={{ color: COLORS.primary }}
           />
           <Button
-            title="Sign In"
+            title={t('landing.signIn')}
             onPress={() => router.push('/(auth)/login')}
             style={styles.getStartedBtn}
             textStyle={{ color: COLORS.primary }}
@@ -71,7 +65,7 @@ export default function LandingPage() {
 
       {/* How It Works */}
       <View style={styles.howItWorks}>
-        <Text style={styles.sectionTitle}>How It Works</Text>
+        <Text style={styles.sectionTitle}>{t('landing.howItWorks')}</Text>
         {STEPS.map((step, index) => (
           <View key={index} style={styles.stepCard}>
             <View style={styles.stepNumber}>
@@ -90,17 +84,17 @@ export default function LandingPage() {
 
       {/* Services */}
       <View style={styles.services}>
-        <Text style={styles.sectionTitle}>Our Services</Text>
+        <Text style={styles.sectionTitle}>{t('landing.ourServices')}</Text>
         <View style={styles.servicesGrid}>
           {[
-            { icon: 'trash-2', label: 'Rubble Removal' },
-            { icon: 'home', label: 'Furniture Moving' },
-            { icon: 'map', label: 'Long Distance' },
-            { icon: 'box', label: 'Boxes' },
-            { icon: 'tool', label: 'Construction' },
-            { icon: 'briefcase', label: 'Office Equipment' },
-            { icon: 'users', label: 'People Transport' },
-            { icon: 'package', label: 'Other' },
+            { icon: 'trash-2', label: t('landing.svcRubble') },
+            { icon: 'home', label: t('landing.svcFurniture') },
+            { icon: 'map', label: t('landing.svcLongDistance') },
+            { icon: 'box', label: t('landing.svcBoxes') },
+            { icon: 'tool', label: t('landing.svcConstruction') },
+            { icon: 'briefcase', label: t('landing.svcOffice') },
+            { icon: 'users', label: t('landing.svcPeople') },
+            { icon: 'package', label: t('landing.svcOther') },
           ].map((service, index) => (
             <View key={index} style={styles.serviceItem}>
               <View style={styles.serviceIcon}>
@@ -172,6 +166,13 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.primary,
     paddingHorizontal: 24,
     paddingBottom: 40,
+    position: 'relative',
+  },
+  langPicker: {
+    position: 'absolute',
+    right: 16,
+    top: 14,
+    zIndex: 10,
   },
   logoContainer: {
     flexDirection: 'row',

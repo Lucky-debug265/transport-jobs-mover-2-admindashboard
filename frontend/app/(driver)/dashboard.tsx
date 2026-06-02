@@ -20,6 +20,8 @@ import { ReviewPrompt } from '../../src/components/ReviewPrompt';
 import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { useAuthStore } from '../../src/store/authStore';
+import { useT } from '../../src/store/languageStore';
+import { LanguagePicker } from '../../src/components/LanguagePicker';
 import { driverAPI, userAPI } from '../../src/services/api';
 
 const { width } = Dimensions.get('window');
@@ -143,15 +145,16 @@ export default function DriverDashboard() {
     router.replace('/');
   };
 
+  const { t } = useT();
   const menuItems = [
-    { icon: 'briefcase', label: 'My Wallet', route: '/(driver)/wallet' },
-    { icon: 'clock', label: 'Job History', route: '/(driver)/history' },
-    { icon: 'user', label: 'My Profile', route: '/(driver)/profile' },
-    { icon: 'truck', label: 'Vehicle Photo', route: '/(driver)/profile' },
-    { icon: 'bar-chart-2', label: 'Analytics', route: '/(driver)/analytics' },
-    { icon: 'help-circle', label: 'Help & Feedback', route: '/(driver)/help-feedback' },
-    { icon: 'message-square', label: 'Suggestion Box', route: '/(driver)/suggestions' },
-    { icon: 'phone', label: 'Contact Support', route: '/(driver)/contact-support' },
+    { icon: 'briefcase', label: t('menu.myWallet'), route: '/(driver)/wallet' },
+    { icon: 'clock', label: t('menu.jobHistory'), route: '/(driver)/history' },
+    { icon: 'user', label: t('menu.myProfile'), route: '/(driver)/profile' },
+    { icon: 'truck', label: t('menu.vehiclePhoto'), route: '/(driver)/profile' },
+    { icon: 'bar-chart-2', label: t('menu.analytics'), route: '/(driver)/analytics' },
+    { icon: 'help-circle', label: t('menu.helpFeedback'), route: '/(driver)/help-feedback' },
+    { icon: 'message-square', label: t('menu.suggestionBox'), route: '/(driver)/suggestions' },
+    { icon: 'phone', label: t('menu.contactSupport'), route: '/(driver)/contact-support' },
   ];
 
   // Show verification required screen
@@ -353,6 +356,9 @@ export default function DriverDashboard() {
                   <Feather name="chevron-right" size={20} color={COLORS.gray} />
                 </TouchableOpacity>
               ))}
+              <View style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+                <LanguagePicker />
+              </View>
             </ScrollView>
 
             <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
