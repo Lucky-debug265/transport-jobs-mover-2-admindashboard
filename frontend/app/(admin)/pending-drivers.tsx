@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, Image, Linking, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, Image, Linking, ActivityIndicator, Modal, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -8,6 +8,9 @@ import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
 
+const DEFAULT_DECLINE_REASON =
+  'You were declined due to verification documents and information not matching. Please re-upload documents that match the information you provided.';
+
 export default function PendingDriversScreen() {
   const insets = useSafeAreaInsets();
   const [drivers, setDrivers] = useState<any[]>([]);
@@ -15,6 +18,9 @@ export default function PendingDriversScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
   const [downloading, setDownloading] = useState(false);
+  const [declineTarget, setDeclineTarget] = useState<any>(null);
+  const [declineReason, setDeclineReason] = useState(DEFAULT_DECLINE_REASON);
+  const [decliningSubmit, setDecliningSubmit] = useState(false);
 
   const loadDrivers = async () => {
     try {
@@ -47,22 +53,29 @@ export default function PendingDriversScreen() {
     }
   };
 
-  const handleDecline = async (id: string) => {
-    Alert.alert('Decline Driver', 'Are you sure you want to decline this driver?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Decline',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await adminAPI.declineDriver(id);
-            loadDrivers();
-          } catch (error) {
-            Alert.alert('Error', 'Failed to decline driver');
-          }
-        },
-      },
-    ]);
+  const handleDecline = (driver: any) => {
+    setDeclineTarget(driver);
+    setDeclineReason(DEFAULT_DECLINE_REASON);
+  };
+
+  const submitDecline = async () => {
+    if (!declineTarget) return;
+    if (!declineReason.trim()) {
+      Alert.alert('Reason required', 'Please write a decline reason for the driver.');
+      return;
+    }
+    setDecliningSubmit(true);
+    try {
+      await adminAPI.declineDriver(declineTarget.id, declineReason.trim());
+      setDeclineTarget(null);
+      setDeclineReason(DEFAULT_DECLINE_REASON);
+      Alert.alert('Driver Declined', 'The driver has been notified with your message.');
+      loadDrivers();
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.detail || 'Failed to decline driver');
+    } finally {
+      setDecliningSubmit(false);
+    }
   };
 
   const handleDownloadAll = async () => {
@@ -202,7 +215,7 @@ export default function PendingDriversScreen() {
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.actionButton, styles.declineButton]}
-                onPress={() => handleDecline(driver.id)}
+                onPress={() => handleDecline(driver)}
               >
                 <Feather name="x" size={20} color={COLORS.white} />
                 <Text style={styles.declineButtonText}>Decline</Text>
@@ -218,6 +231,72 @@ export default function PendingDriversScreen() {
           </View>
         )}
       </ScrollView>
+
+      {/* Decline reason modal */}
+      <Modal
+        visible={!!declineTarget}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setDeclineTarget(null)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalOverlay}
+        >
+          <View style={[styles.modalCard, { paddingBottom: insets.bottom + 16 }]}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Send Decline Message</Text>
+              <TouchableOpacity onPress={() => setDeclineTarget(null)} hitSlop={10}>
+                <Feather name="x" size={22} color={COLORS.black} />
+              </TouchableOpacity>
+            </View>
+
+            {declineTarget && (
+              <Text style={styles.modalSubtitle}>
+                To: {declineTarget.full_name} {declineTarget.surname} ({declineTarget.email})
+              </Text>
+            )}
+
+            <Text style={styles.fieldLabel}>Message to Driver</Text>
+            <TextInput
+              style={styles.textArea}
+              value={declineReason}
+              onChangeText={setDeclineReason}
+              multiline
+              numberOfLines={5}
+              textAlignVertical="top"
+              placeholder="Reason for declining"
+            />
+            <Text style={styles.helperText}>
+              The driver will see this in their in-app notifications and receive an email.
+            </Text>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnCancel]}
+                onPress={() => setDeclineTarget(null)}
+                disabled={decliningSubmit}
+              >
+                <Text style={styles.modalBtnCancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalBtn, styles.modalBtnDecline, decliningSubmit && { opacity: 0.7 }]}
+                onPress={submitDecline}
+                disabled={decliningSubmit}
+              >
+                {decliningSubmit ? (
+                  <ActivityIndicator size="small" color={COLORS.white} />
+                ) : (
+                  <>
+                    <Feather name="send" size={16} color={COLORS.white} />
+                    <Text style={styles.modalBtnDeclineText}>Send & Decline</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 }
@@ -278,6 +357,71 @@ const styles = StyleSheet.create({
     color: COLORS.primary,
     fontWeight: '700',
   },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  modalCard: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  modalTitle: { fontSize: 17, fontWeight: '700', color: COLORS.black },
+  modalSubtitle: {
+    fontSize: 13,
+    color: COLORS.gray,
+    marginBottom: 14,
+  },
+  fieldLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.gray,
+    marginBottom: 6,
+    letterSpacing: 0.5,
+  },
+  textArea: {
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+    padding: 14,
+    fontSize: 14,
+    color: COLORS.black,
+    minHeight: 120,
+    marginBottom: 8,
+  },
+  helperText: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 16,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  modalBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: SIZES.radius,
+  },
+  modalBtnCancel: {
+    backgroundColor: COLORS.lightGray,
+  },
+  modalBtnCancelText: { color: COLORS.darkGray, fontSize: 14, fontWeight: '600' },
+  modalBtnDecline: {
+    backgroundColor: COLORS.danger || '#DC2626',
+  },
+  modalBtnDeclineText: { color: COLORS.white, fontSize: 14, fontWeight: '700' },
   driverCard: {
     backgroundColor: COLORS.white,
     borderRadius: SIZES.radiusLg,

@@ -146,7 +146,8 @@ export const adminAPI = {
   getDriverDetails: (id: string) => api.get(`/admin/drivers/${id}/details`),
   getBlockedDrivers: () => api.get('/admin/drivers/blocked'),
   approveDriver: (id: string) => api.post(`/admin/drivers/${id}/approve`),
-  declineDriver: (id: string) => api.post(`/admin/drivers/${id}/decline`),
+  declineDriver: (id: string, reason?: string) =>
+    api.post(`/admin/drivers/${id}/decline`, { reason }),
   blockDriver: (id: string) => api.post(`/admin/drivers/${id}/block`),
   unblockDriver: (id: string) => api.post(`/admin/drivers/${id}/unblock`),
   removeDriver: (id: string) => api.delete(`/admin/drivers/${id}`),

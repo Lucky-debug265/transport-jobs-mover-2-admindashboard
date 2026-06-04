@@ -3835,32 +3835,65 @@ async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_
     
     return {"message": "Driver approved successfully"}
 
+class DeclineDriverBody(BaseModel):
+    reason: Optional[str] = None
+
+
 @api_router.post("/admin/drivers/{driver_id}/decline")
-async def admin_decline_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
+async def admin_decline_driver(
+    driver_id: str,
+    body: Optional[DeclineDriverBody] = None,
+    current_user: dict = Depends(get_current_user),
+):
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
-    
+
+    default_reason = (
+        "You were declined due to verification documents and information not "
+        "matching. Please re-upload documents that match the information you "
+        "provided."
+    )
+    reason = (body.reason if (body and body.reason) else "").strip() or default_reason
+
     await db.users.update_one(
         {"_id": ObjectId(driver_id)},
-        {"$set": {"verification_status": "declined"}}
+        {"$set": {
+            "verification_status": "declined",
+            "decline_reason": reason,
+            "declined_at": datetime.utcnow(),
+        }},
     )
-    
-    # Send email to declined driver
+
+    # In-app notification so the driver sees the reason next time they open the app
     driver = await db.users.find_one({"_id": ObjectId(driver_id)})
     if driver:
+        notif = {
+            "id": str(uuid.uuid4()),
+            "type": "verification_declined",
+            "title": "Verification Declined",
+            "message": reason,
+            "created_at": datetime.utcnow(),
+            "read": False,
+        }
+        await db.users.update_one(
+            {"_id": ObjectId(driver_id)},
+            {"$push": {"notifications": {"$each": [notif], "$position": 0}}},
+        )
+
+        # Email with the same reason
         decline_body = f"""
             <p>Hi {driver.get('full_name', '')},</p>
-            <p>Unfortunately, your driver verification has not been approved at this time.</p>
-            <p>Please review your submitted documents and ensure they are clear and valid, then resubmit for review.</p>
-            <p>If you have questions, please contact our support team.</p>
+            <p>{reason}</p>
+            <p>You can update your documents from your profile and resubmit for review.</p>
+            <p>If you have any questions, please contact our support team.</p>
         """
         asyncio.create_task(send_email(
             driver['email'],
             "Driver Verification Update",
             email_template("Verification Not Approved", decline_body)
         ))
-    
-    return {"message": "Driver declined"}
+
+    return {"message": "Driver declined", "reason": reason}
 
 @api_router.post("/admin/drivers/{driver_id}/block")
 async def admin_block_driver(driver_id: str, current_user: dict = Depends(get_current_user)):
