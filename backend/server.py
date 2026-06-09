@@ -2162,9 +2162,21 @@ async def initialize_payment(job_id: str, current_user: dict = Depends(get_curre
     
     user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
     
-    # Convert to smallest currency unit (kobo for NGN, cents for USD, etc.)
-    amount_smallest = int(quote["amount"] * 100)
+    # IMPORTANT: Paystack merchant is registered in ZAR. We ALWAYS charge in
+    # ZAR regardless of where the driver/user is. Use the canonical
+    # `amount_zar` snapshot (taken at quote creation) when present; otherwise
+    # convert the legacy amount from the driver's currency to ZAR at call time.
+    driver_currency = quote.get("driver_currency", "ZAR")
+    zar_amount = quote.get("amount_zar")
+    if not zar_amount or zar_amount <= 0:
+        zar_amount = await convert_to_zar(quote["amount"], driver_currency)
+    zar_amount = round(float(zar_amount), 2)
+    amount_smallest = int(round(zar_amount * 100))  # cents (ZAR has 2 decimals)
     reference = f"mover_{job_id}_{uuid.uuid4().hex[:8]}"
+    logger.info(
+        f"Paystack init → currency=ZAR amount_cents={amount_smallest} (R{zar_amount:.2f}) "
+        f"driver_currency={driver_currency} driver_amount={quote['amount']} user_id={current_user['user_id']}"
+    )
     
     # Build callback URL that will redirect back to the app after payment
     callback_url = f"/api/payment/callback?reference={reference}&job_id={job_id}"
@@ -2180,12 +2192,17 @@ async def initialize_payment(job_id: str, current_user: dict = Depends(get_curre
                 "email": user["email"],
                 "amount": amount_smallest,
                 "reference": reference,
-                "currency": user.get("currency", "ZAR"),
+                "currency": "ZAR",  # hardcoded — merchant is ZAR-only
                 "callback_url": callback_url,
                 "metadata": {
                     "job_id": job_id,
                     "user_id": current_user["user_id"],
-                    "quote_id": str(quote["_id"])
+                    "quote_id": str(quote["_id"]),
+                    "user_currency": user.get("currency", "ZAR"),
+                    "user_country": user.get("country", ""),
+                    "zar_amount": zar_amount,
+                    "driver_currency": driver_currency,
+                    "driver_amount": quote["amount"],
                 }
             }
         )
