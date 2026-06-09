@@ -22,6 +22,7 @@ interface CountryRevenue {
   currency: string;
   currency_symbol: string;
   total_commission: number;
+  total_commission_zar?: number;
   transaction_count: number;
 }
 
@@ -29,6 +30,7 @@ interface Transaction {
   id: string;
   job_id: string;
   commission: number;
+  commission_zar?: number;
   country: string;
   currency: string;
   currency_symbol: string;
@@ -40,6 +42,7 @@ interface Transaction {
 
 interface RevenueData {
   total_revenue: number;
+  total_revenue_zar?: number;
   countries: CountryRevenue[];
   transactions: Transaction[];
 }
@@ -144,8 +147,13 @@ export default function RevenueScreen() {
           <Text style={styles.totalAmount}>
             {data?.countries.length === 1
               ? `${data.countries[0].currency_symbol}${data.total_revenue.toFixed(2)}`
-              : `${data?.total_revenue.toFixed(2) || '0.00'}`}
+              : `ZAR ${(data?.total_revenue_zar ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
           </Text>
+          {data && data.countries.length === 1 && data.countries[0].currency !== 'ZAR' && typeof data.total_revenue_zar === 'number' && (
+            <Text style={styles.totalZarHint}>
+              ≈ ZAR {data.total_revenue_zar.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </Text>
+          )}
           <Text style={styles.totalSub}>
             8% commission from {data?.transactions.length || 0} job{(data?.transactions.length || 0) !== 1 ? 's' : ''} across {data?.countries.length || 0} {(data?.countries.length || 0) !== 1 ? 'countries' : 'country'}
           </Text>
@@ -191,6 +199,11 @@ export default function RevenueScreen() {
                   <Text style={styles.countryAmount}>
                     {country.currency_symbol}{country.total_commission.toFixed(2)}
                   </Text>
+                  {country.currency !== 'ZAR' && typeof country.total_commission_zar === 'number' && (
+                    <Text style={styles.countryAmountZar}>
+                      (ZAR {country.total_commission_zar.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </Text>
+                  )}
                   <Feather
                     name={isExpanded ? 'chevron-up' : 'chevron-down'}
                     size={20}
@@ -223,9 +236,16 @@ export default function RevenueScreen() {
                           <Text style={styles.txnDate}>{formatDate(txn.created_at)}</Text>
                         </View>
                       </View>
-                      <Text style={styles.txnAmount}>
-                        {txn.currency_symbol}{txn.commission.toFixed(2)}
-                      </Text>
+                      <View style={styles.txnAmountWrap}>
+                        <Text style={styles.txnAmount}>
+                          {txn.currency_symbol}{txn.commission.toFixed(2)}
+                        </Text>
+                        {txn.currency !== 'ZAR' && typeof txn.commission_zar === 'number' && (
+                          <Text style={styles.txnAmountZar}>
+                            (ZAR {txn.commission_zar.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                          </Text>
+                        )}
+                      </View>
                     </View>
                   ))}
                 </View>
@@ -301,6 +321,12 @@ const styles = StyleSheet.create({
     marginTop: 6,
     textAlign: 'center',
   },
+  totalZarHint: {
+    fontSize: 13,
+    color: COLORS.white,
+    opacity: 0.85,
+    marginTop: 4,
+  },
   sectionTitle: {
     fontSize: 17,
     fontWeight: '600',
@@ -369,6 +395,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: COLORS.primary,
   },
+  countryAmountZar: {
+    fontSize: 11,
+    color: COLORS.gray,
+    fontWeight: '500',
+    marginTop: 1,
+  },
   transactionList: {
     paddingHorizontal: 16,
     paddingBottom: 8,
@@ -423,5 +455,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: COLORS.primary,
     marginLeft: 8,
+  },
+  txnAmountWrap: {
+    alignItems: 'flex-end',
+    marginLeft: 8,
+  },
+  txnAmountZar: {
+    fontSize: 10,
+    color: COLORS.gray,
+    marginTop: 1,
   },
 });

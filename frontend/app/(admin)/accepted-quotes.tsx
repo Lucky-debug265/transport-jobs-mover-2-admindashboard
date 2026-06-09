@@ -64,22 +64,43 @@ export default function AcceptedQuotesScreen() {
             <View style={styles.quoteDetails}>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Quote Amount (driver):</Text>
-                <Text style={styles.detailValue}>
-                  {quote.driver_currency_symbol || '$'}{quote.amount?.toFixed(2)}
-                  {quote.driver_currency && quote.driver_currency !== 'ZAR' ? ` ${quote.driver_currency}` : ''}
-                </Text>
+                <View style={styles.detailValueWrap}>
+                  <Text style={styles.detailValue}>
+                    {quote.driver_currency_symbol || '$'}{quote.amount?.toFixed(2)}
+                    {quote.driver_currency && quote.driver_currency !== 'ZAR' ? ` ${quote.driver_currency}` : ''}
+                  </Text>
+                  {quote.driver_currency && quote.driver_currency !== 'ZAR' && typeof quote.amount_zar === 'number' && (
+                    <Text style={styles.zarBracket}>
+                      (ZAR {Number(quote.amount_zar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </Text>
+                  )}
+                </View>
               </View>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>8% Commission:</Text>
-                <Text style={styles.commissionValue}>
-                  {quote.driver_currency_symbol || '$'}{quote.commission?.toFixed(2)}
-                </Text>
+                <View style={styles.detailValueWrap}>
+                  <Text style={styles.commissionValue}>
+                    {quote.driver_currency_symbol || '$'}{quote.commission?.toFixed(2)}
+                  </Text>
+                  {quote.driver_currency && quote.driver_currency !== 'ZAR' && typeof quote.commission_zar === 'number' && (
+                    <Text style={styles.zarBracket}>
+                      (ZAR {Number(quote.commission_zar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </Text>
+                  )}
+                </View>
               </View>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Driver Earnings:</Text>
-                <Text style={styles.earningsValue}>
-                  {quote.driver_currency_symbol || '$'}{quote.driver_earnings?.toFixed(2)}
-                </Text>
+                <View style={styles.detailValueWrap}>
+                  <Text style={styles.earningsValue}>
+                    {quote.driver_currency_symbol || '$'}{quote.driver_earnings?.toFixed(2)}
+                  </Text>
+                  {quote.driver_currency && quote.driver_currency !== 'ZAR' && typeof quote.driver_earnings_zar === 'number' && (
+                    <Text style={styles.zarBracket}>
+                      (ZAR {Number(quote.driver_earnings_zar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </Text>
+                  )}
+                </View>
               </View>
               {quote.payment_status === 'paid' && quote.paid_amount_local !== undefined && (
                 <>
@@ -88,19 +109,18 @@ export default function AcceptedQuotesScreen() {
                     <Text style={styles.detailLabel}>
                       Customer Paid{quote.user_country ? ` (${quote.user_country})` : ''}:
                     </Text>
-                    <Text style={styles.paidValue}>
-                      {quote.user_currency_symbol || 'R'}{Number(quote.paid_amount_local || 0).toFixed(2)}
-                      {quote.user_currency && quote.user_currency !== 'ZAR' ? ` ${quote.user_currency}` : ''}
-                    </Text>
-                  </View>
-                  {quote.user_currency && quote.user_currency !== 'ZAR' && quote.paid_amount_zar !== undefined && (
-                    <View style={styles.detailRow}>
-                      <Text style={styles.detailLabelSmall}>Charged in ZAR:</Text>
-                      <Text style={styles.detailValueSmall}>
-                        R{Number(quote.paid_amount_zar || 0).toFixed(2)}
+                    <View style={styles.detailValueWrap}>
+                      <Text style={styles.paidValue}>
+                        {quote.user_currency_symbol || 'R'}{Number(quote.paid_amount_local || 0).toFixed(2)}
+                        {quote.user_currency && quote.user_currency !== 'ZAR' ? ` ${quote.user_currency}` : ''}
                       </Text>
+                      {quote.user_currency && quote.user_currency !== 'ZAR' && quote.paid_amount_zar !== undefined && (
+                        <Text style={styles.zarBracket}>
+                          (ZAR {Number(quote.paid_amount_zar || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                        </Text>
+                      )}
                     </View>
-                  )}
+                  </View>
                 </>
               )}
             </View>
@@ -200,6 +220,17 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.black,
     fontWeight: '600',
+  },
+  detailValueWrap: {
+    alignItems: 'flex-end',
+    flexShrink: 1,
+    maxWidth: '60%',
+  },
+  zarBracket: {
+    fontSize: 11,
+    color: COLORS.gray,
+    fontWeight: '500',
+    marginTop: 2,
   },
   commissionValue: {
     fontSize: 14,

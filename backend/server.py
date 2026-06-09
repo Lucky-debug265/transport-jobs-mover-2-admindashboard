@@ -2777,6 +2777,7 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
     country_data = {}
     transactions = []
     total_revenue = 0
+    total_revenue_zar = 0.0
     
     for doc in revenue_docs:
         commission = doc.get("commission", 0)
@@ -2790,6 +2791,18 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
         user = users_map.get(job.get("user_id", ""), {})
         user_name = f"{user.get('full_name', '')} {user.get('surname', '')}".strip() or "Unknown"
         
+        # ZAR equivalent for admin reporting (canonical billing currency).
+        # Prefer the snapshot stored at payment time if available; fall back to
+        # live conversion of the displayed local commission.
+        paid_zar = doc.get("paid_amount_zar")
+        paid_local = doc.get("paid_amount_local")
+        if isinstance(paid_zar, (int, float)) and paid_zar > 0 and isinstance(paid_local, (int, float)) and paid_local > 0:
+            # commission_zar scales the same way as the total payment did
+            commission_zar = float(commission) * (float(paid_zar) / float(paid_local))
+        else:
+            commission_zar = await convert_to_zar(commission, currency)
+        total_revenue_zar += commission_zar
+        
         # Aggregate by country
         if country not in country_data:
             country_data[country] = {
@@ -2797,9 +2810,11 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
                 "currency": currency,
                 "currency_symbol": currency_symbol,
                 "total_commission": 0,
+                "total_commission_zar": 0.0,
                 "transaction_count": 0,
             }
         country_data[country]["total_commission"] += commission
+        country_data[country]["total_commission_zar"] += commission_zar
         country_data[country]["transaction_count"] += 1
         
         # Individual transaction
@@ -2807,6 +2822,7 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
             "id": str(doc["_id"]),
             "job_id": doc.get("job_id", ""),
             "commission": commission,
+            "commission_zar": commission_zar,
             "country": country,
             "currency": currency,
             "currency_symbol": currency_symbol,
@@ -2816,11 +2832,12 @@ async def admin_revenue(current_user: dict = Depends(get_current_user)):
             "created_at": doc.get("created_at", datetime.utcnow()).isoformat(),
         })
     
-    # Sort countries by total commission descending
-    countries = sorted(country_data.values(), key=lambda c: c["total_commission"], reverse=True)
+    # Sort countries by ZAR total commission descending (consistent comparison)
+    countries = sorted(country_data.values(), key=lambda c: c["total_commission_zar"], reverse=True)
     
     return {
         "total_revenue": total_revenue,
+        "total_revenue_zar": total_revenue_zar,
         "countries": countries,
         "transactions": transactions,
     }
@@ -4256,6 +4273,21 @@ async def admin_get_accepted_quotes(current_user: dict = Depends(get_current_use
         if job:
             quote_data["job"] = serialize_doc(job)
             quote_data["payment_status"] = job.get("payment_status", "pending")
+
+            # ZAR equivalents for the driver-currency figures. Prefer the
+            # canonical `amount_zar` snapshot stored at quote creation; fall
+            # back to live conversion for legacy quotes that pre-date that
+            # field.
+            driver_currency = quote.get("driver_currency", "ZAR")
+            amount = float(quote.get("amount") or 0)
+            amount_zar = quote.get("amount_zar")
+            if not isinstance(amount_zar, (int, float)) or amount_zar <= 0:
+                amount_zar = await convert_to_zar(amount, driver_currency)
+            commission_zar = float(amount_zar) * APP_COMMISSION_RATE
+            driver_earnings_zar = float(amount_zar) - commission_zar
+            quote_data["amount_zar"] = float(amount_zar)
+            quote_data["commission_zar"] = commission_zar
+            quote_data["driver_earnings_zar"] = driver_earnings_zar
 
             # Attach the user's local-currency-paid snapshot from platform_revenue
             rev = await db.platform_revenue.find_one(
