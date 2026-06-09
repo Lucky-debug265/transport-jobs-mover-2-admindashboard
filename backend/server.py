@@ -3805,6 +3805,7 @@ async def support_unread_count(current_user: dict = Depends(get_current_user)):
 
 
 
+@api_router.get("/admin/users")
 async def admin_get_users(
     country: Optional[str] = None,
     province: Optional[str] = None,
