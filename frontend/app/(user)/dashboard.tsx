@@ -23,6 +23,7 @@ import { useAuthStore } from '../../src/store/authStore';
 import { useT } from '../../src/store/languageStore';
 import { LanguagePicker } from '../../src/components/LanguagePicker';
 import { jobAPI, userAPI } from '../../src/services/api';
+import { formatNotifTime, useNow } from '../../src/utils/relativeTime';
 
 const { width } = Dimensions.get('window');
 
@@ -46,6 +47,8 @@ export default function UserDashboard() {
   const [selectedFilter, setSelectedFilter] = useState('all');
   const [showMenu, setShowMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  // Re-evaluates every 30s so relative notification times stay accurate.
+  const now = useNow(30_000);
 
   const loadData = async () => {
     try {
@@ -300,7 +303,7 @@ export default function UserDashboard() {
               <View style={styles.emptyNotif}>
                 <Feather name="bell-off" size={56} color={COLORS.lightGray} />
                 <Text style={styles.emptyNotifTitle}>No Notifications</Text>
-                <Text style={styles.emptyNotifText}>You're all caught up!</Text>
+                <Text style={styles.emptyNotifText}>You&apos;re all caught up!</Text>
               </View>
             ) : (
               sortedNotifications.map((notif, index) => (
@@ -318,7 +321,7 @@ export default function UserDashboard() {
                   <View style={styles.notifContent}>
                     <Text style={[styles.notifMessage, !notif.read && styles.notifMessageUnread]}>{notif.message}</Text>
                     <Text style={styles.notifTime}>
-                      {formatNotifTime(notif.created_at)}
+                      {formatNotifTime(notif.created_at, now)}
                     </Text>
                   </View>
                   {!notif.read && <View style={styles.unreadDot} />}
@@ -343,21 +346,6 @@ function getNotifIcon(type: string): string {
     late_report: 'alert-triangle',
   };
   return icons[type] || 'bell';
-}
-
-function formatNotifTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMs / 3600000);
-  const diffDays = Math.floor(diffMs / 86400000);
-
-  if (diffMins < 1) return 'Just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return date.toLocaleDateString();
 }
 
 const styles = StyleSheet.create({

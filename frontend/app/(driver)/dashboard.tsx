@@ -23,6 +23,7 @@ import { useAuthStore } from '../../src/store/authStore';
 import { useT } from '../../src/store/languageStore';
 import { LanguagePicker } from '../../src/components/LanguagePicker';
 import { driverAPI, userAPI } from '../../src/services/api';
+import { formatNotifTime, useNow } from '../../src/utils/relativeTime';
 
 const { width } = Dimensions.get('window');
 const AUTO_REFRESH_INTERVAL = 30000; // 30 seconds
@@ -44,6 +45,8 @@ export default function DriverDashboard() {
   const [showLateReportModal, setShowLateReportModal] = useState(false);
   const [activeLateReport, setActiveLateReport] = useState<any>(null);
   const lateReportShown = React.useRef(false);
+  // Re-evaluates every 30s so relative notification times stay accurate.
+  const now = useNow(30_000);
 
   // ─── Verification gate ─────────────────────────────────────────────
   // Auto-redirect drivers who registered but never uploaded documents to the
@@ -494,7 +497,7 @@ export default function DriverDashboard() {
                   <View style={styles.notifContent}>
                     <Text style={[styles.notifMessage, !notif.read && styles.notifMessageUnread]}>{notif.message}</Text>
                     <Text style={styles.notifTime}>
-                      {formatNotifTime(notif.created_at)}
+                      {formatNotifTime(notif.created_at, now)}
                     </Text>
                   </View>
                   {!notif.read && <View style={styles.unreadDot} />}
@@ -569,21 +572,6 @@ function getNotifIcon(type: string): string {
     verification_declined: 'x-circle',
   };
   return icons[type] || 'bell';
-}
-
-function formatNotifTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMs / 3600000);
-  const diffDays = Math.floor(diffMs / 86400000);
-
-  if (diffMins < 1) return 'Just now';
-  if (diffMins < 60) return `${diffMins}m ago`;
-  if (diffHours < 24) return `${diffHours}h ago`;
-  if (diffDays < 7) return `${diffDays}d ago`;
-  return date.toLocaleDateString();
 }
 
 const styles = StyleSheet.create({
