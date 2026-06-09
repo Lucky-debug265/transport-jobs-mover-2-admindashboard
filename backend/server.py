@@ -352,6 +352,14 @@ class JobUpdate(BaseModel):
     additional_info: Optional[str] = None
     is_fragile: Optional[bool] = None
     photos: Optional[List[str]] = None
+    # Bus / Small Vehicle specific fields (mirror JobCreate so an "edit" round
+    # trip never loses information that was set during creation).
+    trip_type: Optional[str] = None
+    number_of_people: Optional[str] = None
+    trip_direction: Optional[str] = None
+    travel_days: Optional[str] = None
+    return_date: Optional[str] = None
+    special_requests: Optional[str] = None
 
 class QuoteCreate(BaseModel):
     job_id: str

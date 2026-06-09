@@ -9,8 +9,9 @@ import {
   Image,
   Platform,
   Modal,
+  Linking,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -28,6 +29,8 @@ export default function CreateJobScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useAuthStore();
+  const { edit: editJobId } = useLocalSearchParams<{ edit?: string }>();
+  const isEditing = !!editJobId;
   
   const [formData, setFormData] = useState({
     item_type: '',
@@ -67,6 +70,58 @@ export default function CreateJobScreen() {
   const HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
   const MINUTES = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
 
+  // ─── Edit mode: prefill the form from the existing job ──────────────
+  // When `?edit=<jobId>` is present we load the job and populate the entire
+  // form (including photos) so the user can change fields without losing
+  // anything. On submit we hit PUT /jobs/{id} instead of POST /jobs.
+  useEffect(() => {
+    if (!editJobId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data: job } = await jobAPI.getOne(String(editJobId));
+        if (cancelled || !job) return;
+
+        // Apply server time string to picker state (best-effort parse).
+        const t: string = job.pickup_time || '';
+        const m = /^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i.exec(t.trim());
+        if (m) {
+          const hh = m[1].padStart(2, '0');
+          setSelectedHour(hh);
+          setSelectedMinute(m[2]);
+          if (m[3]) setSelectedPeriod(m[3].toUpperCase() as 'AM' | 'PM');
+        }
+
+        setFormData({
+          item_type: job.item_type || '',
+          pickup_location: job.pickup_location || '',
+          pickup_lat: job.pickup_lat ?? null,
+          pickup_lng: job.pickup_lng ?? null,
+          dropoff_location: job.dropoff_location || '',
+          dropoff_lat: job.dropoff_lat ?? null,
+          dropoff_lng: job.dropoff_lng ?? null,
+          pickup_date: job.pickup_date || '',
+          pickup_time: job.pickup_time || '',
+          vehicle_type: job.vehicle_type || '',
+          bus_seats: job.bus_seats || '',
+          bakkie_size: job.bakkie_size || '',
+          additional_info: job.additional_info || '',
+          is_fragile: !!job.is_fragile,
+          trip_type: job.trip_type || '',
+          number_of_people: job.number_of_people || '',
+          trip_direction: job.trip_direction || '',
+          travel_days: job.travel_days || '',
+          return_date: job.return_date || '',
+          special_requests: job.special_requests || '',
+        });
+        setPhotos(Array.isArray(job.photos) ? job.photos : []);
+      } catch (err: any) {
+        Alert.alert('Could not load job', err?.response?.data?.detail || 'Please try again.');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [editJobId]);
+
   const confirmTime = () => {
     setFormData({ ...formData, pickup_time: `${selectedHour}:${selectedMinute} ${selectedPeriod}` });
     setShowTimePicker(false);
@@ -79,37 +134,106 @@ export default function CreateJobScreen() {
   const getCurrentLocation = async (type: 'pickup' | 'dropoff') => {
     setGettingLocation(true);
     try {
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status !== 'granted') {
-        Alert.alert('Permission Denied', 'Please enable location permissions');
+      // ── Web fallback ────────────────────────────────────────────────
+      // expo-location uses navigator.geolocation under the hood on web,
+      // but reverse-geocode is unsupported. Handle web explicitly so the
+      // button at least fills coordinates and a sensible placeholder.
+      if (Platform.OS === 'web') {
+        if (!('geolocation' in navigator)) {
+          Alert.alert(
+            'Location unavailable',
+            'Your browser does not support geolocation. Please enter the address manually.',
+          );
+          return;
+        }
+        const coords: GeolocationCoordinates = await new Promise((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            (pos) => resolve(pos.coords),
+            (err) => reject(err),
+            { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
+          );
+        });
+        // Best-effort reverse geocode via OpenStreetMap Nominatim (no key required).
+        let label = `Lat ${coords.latitude.toFixed(5)}, Lng ${coords.longitude.toFixed(5)}`;
+        try {
+          const resp = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}`,
+            { headers: { 'Accept-Language': 'en' } },
+          );
+          if (resp.ok) {
+            const j = await resp.json();
+            if (j?.display_name) label = j.display_name;
+          }
+        } catch { /* ignore — keep coordinate label */ }
+
+        setFormData((prev) => ({
+          ...prev,
+          ...(type === 'pickup'
+            ? { pickup_location: label, pickup_lat: coords.latitude, pickup_lng: coords.longitude }
+            : { dropoff_location: label, dropoff_lat: coords.latitude, dropoff_lng: coords.longitude }),
+        }));
         return;
       }
 
-      const location = await Location.getCurrentPositionAsync({});
-      const [address] = await Location.reverseGeocodeAsync({
-        latitude: location.coords.latitude,
-        longitude: location.coords.longitude,
-      });
-
-      const addressStr = `${address.street || ''} ${address.city || ''}, ${address.region || ''}`;
-
-      if (type === 'pickup') {
-        setFormData({
-          ...formData,
-          pickup_location: addressStr.trim(),
-          pickup_lat: location.coords.latitude,
-          pickup_lng: location.coords.longitude,
-        });
-      } else {
-        setFormData({
-          ...formData,
-          dropoff_location: addressStr.trim(),
-          dropoff_lat: location.coords.latitude,
-          dropoff_lng: location.coords.longitude,
-        });
+      // ── Native (iOS / Android) ──────────────────────────────────────
+      const current = await Location.getForegroundPermissionsAsync();
+      let status = current.status;
+      let canAskAgain = current.canAskAgain;
+      if (status !== 'granted') {
+        if (canAskAgain) {
+          const req = await Location.requestForegroundPermissionsAsync();
+          status = req.status;
+          canAskAgain = req.canAskAgain;
+        }
       }
-    } catch (error) {
-      Alert.alert('Error', 'Could not get location');
+      if (status !== 'granted') {
+        if (!canAskAgain) {
+          Alert.alert(
+            'Location permission needed',
+            'Please enable location access in Settings to autofill your current address.',
+            [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open Settings', onPress: () => Linking.openSettings() },
+            ],
+          );
+        } else {
+          Alert.alert('Permission denied', 'We need location access to autofill your address.');
+        }
+        return;
+      }
+
+      const location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      let label = `Lat ${location.coords.latitude.toFixed(5)}, Lng ${location.coords.longitude.toFixed(5)}`;
+      try {
+        const geocoded = await Location.reverseGeocodeAsync({
+          latitude: location.coords.latitude,
+          longitude: location.coords.longitude,
+        });
+        const address = geocoded?.[0];
+        if (address) {
+          const parts = [
+            address.streetNumber,
+            address.street,
+            address.district,
+            address.city || address.subregion,
+            address.region,
+            address.country,
+          ].filter((p): p is string => !!p && p.trim().length > 0);
+          if (parts.length) label = parts.join(', ');
+        }
+      } catch { /* keep coordinate label on geocode failure */ }
+
+      setFormData((prev) => ({
+        ...prev,
+        ...(type === 'pickup'
+          ? { pickup_location: label, pickup_lat: location.coords.latitude, pickup_lng: location.coords.longitude }
+          : { dropoff_location: label, dropoff_lat: location.coords.latitude, dropoff_lng: location.coords.longitude }),
+      }));
+    } catch (error: any) {
+      const msg = error?.message || 'Could not get your location. Please enter it manually.';
+      Alert.alert('Location error', msg);
     } finally {
       setGettingLocation(false);
     }
@@ -139,28 +263,62 @@ export default function CreateJobScreen() {
   };
 
   const handleSubmit = async () => {
-    if (!formData.item_type || !formData.pickup_location || !formData.dropoff_location ||
-        !formData.pickup_date || !formData.pickup_time || !formData.vehicle_type) {
-      Alert.alert('Error', 'Please fill in all required fields');
-      return;
+    // Build a friendly list of missing required fields so the user knows
+    // exactly what to fix instead of just "Please fill in all required fields".
+    const missing: string[] = [];
+    if (!formData.item_type) missing.push('Item type');
+    if (!formData.pickup_location.trim()) missing.push('Pickup location');
+    if (!formData.dropoff_location.trim()) missing.push('Drop-off location');
+    if (!formData.pickup_date) missing.push('Pickup date');
+    if (!formData.pickup_time) missing.push('Pickup time');
+    if (!formData.vehicle_type) missing.push('Vehicle type');
+
+    // Conditional requirements for bus/small-vehicle workflow.
+    if (isBusOrSmall) {
+      if (!formData.trip_type) missing.push('Trip type');
+      if (!formData.number_of_people) missing.push('Number of people');
+      if (!formData.trip_direction) missing.push('Trip direction');
+      if (formData.trip_direction === 'return' && !formData.return_date) {
+        missing.push('Return date');
+      }
+    }
+    if (formData.vehicle_type === 'bus' && !formData.bus_seats) {
+      missing.push('Bus seat option');
+    }
+    if (formData.vehicle_type === 'bakkie' && !formData.bakkie_size) {
+      missing.push('Bakkie size');
     }
 
+    // Photos are required for everything except people.
     if (photos.length === 0 && formData.item_type !== 'people') {
-      Alert.alert('Error', 'Please add at least one photo');
+      missing.push('At least one photo');
+    }
+
+    if (missing.length > 0) {
+      const list = missing.map((m) => `• ${m}`).join('\n');
+      Alert.alert(
+        'Missing required information',
+        `Please fill in the following before posting:\n\n${list}`,
+      );
       return;
     }
 
     setLoading(true);
     try {
-      const response = await jobAPI.create({
-        ...formData,
-        photos,
-      });
-      Alert.alert('Success', 'Job created successfully!', [
-        { text: 'OK', onPress: () => router.push(`/(user)/job-details?id=${response.data.id}`) }
-      ]);
+      if (isEditing && editJobId) {
+        // Edit flow → PUT /jobs/{id}, then return to the job details screen.
+        await jobAPI.update(String(editJobId), { ...formData, photos });
+        Alert.alert('Saved', 'Your job has been updated.', [
+          { text: 'OK', onPress: () => router.replace(`/(user)/job-details?id=${editJobId}`) },
+        ]);
+      } else {
+        const response = await jobAPI.create({ ...formData, photos });
+        Alert.alert('Success', 'Job created successfully!', [
+          { text: 'OK', onPress: () => router.push(`/(user)/job-details?id=${response.data.id}`) },
+        ]);
+      }
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to create job');
+      Alert.alert('Error', error.response?.data?.detail || (isEditing ? 'Failed to update job' : 'Failed to create job'));
     } finally {
       setLoading(false);
     }
@@ -173,7 +331,7 @@ export default function CreateJobScreen() {
 
   return (
     <View style={styles.container}>
-      <Header title="Create Job" showBack />
+      <Header title={isEditing ? 'Edit Job' : 'Create Job'} showBack />
       
       <ScrollView 
         style={styles.content} 
@@ -634,10 +792,10 @@ export default function CreateJobScreen() {
       {/* Submit Button */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
         <Button
-          title="Post Job"
+          title={isEditing ? 'Save Changes' : 'Post Job'}
           onPress={handleSubmit}
           loading={loading}
-          icon={<Feather name="send" size={20} color={COLORS.white} />}
+          icon={<Feather name={isEditing ? 'save' : 'send'} size={20} color={COLORS.white} />}
         />
       </View>
     </View>
