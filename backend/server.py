@@ -1610,6 +1610,35 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
         {"$push": {"notifications": notification}}
     )
     
+    # Log an informational refund entry so the admin Refunds page also shows
+    # driver-cancelled events in the audit trail. status="credited" means the
+    # user already has the credit in their wallet — no action required.
+    if refund_amount > 0 and user:
+        try:
+            await db.refunds.insert_one({
+                "job_id": job_id,
+                "user_id": job["user_id"],
+                "user_name": f"{user.get('full_name', '')} {user.get('surname', '')}".strip() or "Unknown",
+                "user_email": user.get("email", ""),
+                "user_phone": user.get("phone", ""),
+                "amount": refund_amount,
+                "currency": job.get("currency", "USD"),
+                "currency_symbol": currency_symbol,
+                "source": "driver_cancelled",
+                "type": "driver_cancelled",
+                "reason": (
+                    "Driver cancelled the job mid-move. Refund credited to user's wallet."
+                    if is_mid_job
+                    else "Driver cancelled the job before pickup. Refund credited to user's wallet."
+                ),
+                "status": "credited",
+                "created_at": datetime.utcnow(),
+                "mid_job": is_mid_job,
+            })
+        except Exception:
+            # Refund logging must never block the actual cancel flow.
+            pass
+    
     return {
         "message": "Job cancelled successfully",
         "refund_amount": refund_amount,
@@ -1700,43 +1729,16 @@ async def late_action_refund(job_id: str, current_user: dict = Depends(get_curre
     
     amount = quote["amount"]
     currency_symbol = job.get("currency_symbol", "$")
+    currency = job.get("currency", "USD")
+    
+    # Pull user context BEFORE we delete the job so we can log a refund-
+    # history entry (informational, status="credited") for the admin.
+    refund_user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
     
     # 1. Credit user wallet with the full paid amount
     await db.users.update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"credits": amount}}
-    )
-    
-    # 2. Deduct from driver pending balance via recompute (after quote/job
-    # deletions below, the recalc excludes this job; pending hits 0 if none other)
-    driver_id_to_recalc = job.get("assigned_driver_id")
-    
-    # 3. Remove platform revenue for this job
-    await db.platform_revenue.delete_many({"job_id": job_id})
-    
-    # 4. Delete all quotes for this job
-    await db.quotes.delete_many({"job_id": job_id})
-    
-    # 5. Delete the job
-    await db.jobs.delete_one({"_id": ObjectId(job_id)})
-    
-    # 6. Delete chat messages for this job
-    await db.messages.delete_many({"job_id": job_id})
-    
-    if driver_id_to_recalc:
-        await _recalculate_driver_pending_balance(driver_id_to_recalc)
-    
-    # 7. Notify user about wallet credit
-    credit_notification = {
-        "id": str(uuid.uuid4()),
-        "type": "refund_credited",
-        "message": f"Refund of {currency_symbol}{amount:.2f} has been credited to your wallet",
-        "created_at": datetime.utcnow().isoformat(),
-        "read": False
-    }
-    await db.users.update_one(
-        {"_id": ObjectId(current_user["user_id"])},
-        {"$push": {"notifications": credit_notification}}
     )
     
     return {
@@ -1809,6 +1811,29 @@ async def late_action_reopen(job_id: str, current_user: dict = Depends(get_curre
         {"_id": ObjectId(current_user["user_id"])},
         {"$push": {"notifications": credit_notification}}
     )
+    
+    # 8. Log an informational refund entry so the admin Refunds page shows
+    # the driver-no-show event in their audit trail. status="credited" means
+    # no further admin action is required — the user already has the credit.
+    try:
+        await db.refunds.insert_one({
+            "job_id": job_id,
+            "user_id": current_user["user_id"],
+            "user_name": f"{(refund_user or {}).get('full_name', '')} {(refund_user or {}).get('surname', '')}".strip() or "Unknown",
+            "user_email": (refund_user or {}).get("email", ""),
+            "user_phone": (refund_user or {}).get("phone", ""),
+            "amount": amount,
+            "currency": currency,
+            "currency_symbol": currency_symbol,
+            "source": "driver_no_show",
+            "type": "driver_no_show",
+            "reason": "Driver was reported late and did not show up. Refund automatically credited to user's wallet.",
+            "status": "credited",
+            "created_at": datetime.utcnow(),
+        })
+    except Exception:
+        # Refund logging must never block the actual refund flow.
+        pass
     
     return {
         "message": f"{currency_symbol}{amount:.2f} has been credited to your wallet. Your job is now open for new quotes from other drivers. You can use your wallet credit to pay.",
@@ -2531,8 +2556,19 @@ async def request_refund(data: RefundRequest, current_user: dict = Depends(get_c
         "user_id": current_user["user_id"],
         "user_name": f"{user['full_name']} {user['surname']}",
         "user_email": user["email"],
+        "user_phone": user.get("phone", ""),
         "amount": quote["amount"] if quote else 0,
         "currency": job.get("currency", "USD"),
+        "currency_symbol": job.get("currency_symbol", "$"),
+        # `source` lets the admin tell at a glance whether a refund came from a
+        # voluntary job-cancellation request, a wallet cash-out, a driver-side
+        # cancellation, or a driver no-show. Values:
+        #   "job_refund"        – user-initiated refund for a posted/cancelled job
+        #   "wallet_cashout"    – user is cashing out wallet credits to bank
+        #   "driver_cancelled"  – driver cancelled the job (mid-job or pre-start)
+        #   "driver_no_show"    – user reported late driver and chose refund
+        "source": "job_refund",
+        "type": "job_refund",
         "reason": data.reason,
         "status": "pending",
         "created_at": datetime.utcnow()
@@ -2567,6 +2603,7 @@ async def wallet_refund_request(data: WalletRefundRequest, current_user: dict = 
         "currency_symbol": currency_symbol,
         "reason": "Wallet credit refund request",
         "type": "wallet_refund",
+        "source": "wallet_cashout",
         "bank_details": {
             "bank_name": data.bank_name,
             "account_holder": data.account_holder,
@@ -4254,7 +4291,21 @@ async def admin_get_refunds(current_user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=403, detail="Admin access required")
     
     refunds = await db.refunds.find().sort("created_at", -1).to_list(1000)
-    return [serialize_doc(r) for r in refunds]
+    
+    # Backfill `source` on legacy records that pre-date the tagged refund work
+    # so the admin UI always has something sensible to render.
+    out = []
+    for r in refunds:
+        data = serialize_doc(r)
+        if not data.get("source"):
+            if data.get("type") == "wallet_refund":
+                data["source"] = "wallet_cashout"
+            elif data.get("job_id"):
+                data["source"] = "job_refund"
+            else:
+                data["source"] = "job_refund"
+        out.append(data)
+    return out
 
 @api_router.post("/admin/refunds/{refund_id}/process")
 async def admin_process_refund(refund_id: str, current_user: dict = Depends(get_current_user)):
