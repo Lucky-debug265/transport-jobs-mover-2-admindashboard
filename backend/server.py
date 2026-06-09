@@ -209,6 +209,73 @@ COUNTRIES_DATA = {
     "Mozambique": {"currency": "MZN", "symbol": "MT", "provinces": ["Cabo Delgado", "Gaza", "Inhambane", "Manica", "Maputo", "Maputo City", "Nampula", "Niassa", "Sofala", "Tete", "Zambezia"]},
 }
 
+
+# ============== EXCHANGE RATE HELPER ==============
+# Live rates fetched from open.er-api.com (free, key-less). Cached in-process for
+# 1 hour. All conversions go through ZAR (the platform billing currency) so the
+# helper always returns "1 <currency> = X ZAR". A missing currency returns 1.0.
+
+_RATES_CACHE: Dict[str, Any] = {"fetched_at": 0, "to_zar": {"ZAR": 1.0}}
+
+
+async def _refresh_rates_if_stale() -> None:
+    """Hit the free ExchangeRate-API community endpoint once per hour."""
+    import time as _time
+    now = _time.time()
+    if now - _RATES_CACHE["fetched_at"] < 3600 and "ZAR" in _RATES_CACHE["to_zar"] and len(_RATES_CACHE["to_zar"]) > 1:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get("https://open.er-api.com/v6/latest/USD")
+            if resp.status_code == 200:
+                data = resp.json()
+                rates_usd = data.get("rates", {}) or {}
+                usd_per_zar = rates_usd.get("ZAR")
+                if isinstance(usd_per_zar, (int, float)) and usd_per_zar > 0:
+                    to_zar = {"ZAR": 1.0}
+                    for code, r_usd in rates_usd.items():
+                        if not isinstance(r_usd, (int, float)) or r_usd <= 0:
+                            continue
+                        to_zar[code] = usd_per_zar / r_usd
+                    _RATES_CACHE["to_zar"] = to_zar
+                    _RATES_CACHE["fetched_at"] = now
+    except Exception as e:
+        logger.warning(f"Exchange rate fetch failed, keeping previous cache: {e}")
+
+
+async def convert_to_zar(amount: float, from_currency: str) -> float:
+    """Convert an amount from any currency to ZAR. Returns the same amount if
+    the currency is already ZAR or unknown (so we never silently zero-out)."""
+    if not amount:
+        return 0.0
+    code = (from_currency or "ZAR").upper()
+    if code == "ZAR":
+        return float(amount)
+    await _refresh_rates_if_stale()
+    rate = _RATES_CACHE["to_zar"].get(code)
+    if not rate or rate <= 0:
+        return float(amount)
+    return float(amount) * float(rate)
+
+
+async def convert_from_zar(amount_zar: float, to_currency: str) -> float:
+    """Convert a ZAR amount to any target currency."""
+    if not amount_zar:
+        return 0.0
+    code = (to_currency or "ZAR").upper()
+    if code == "ZAR":
+        return float(amount_zar)
+    await _refresh_rates_if_stale()
+    rate = _RATES_CACHE["to_zar"].get(code)
+    if not rate or rate <= 0:
+        return float(amount_zar)
+    return float(amount_zar) / float(rate)
+
+
+async def get_all_rates_to_zar() -> Dict[str, float]:
+    await _refresh_rates_if_stale()
+    return dict(_RATES_CACHE["to_zar"])
+
 # ============== PYDANTIC MODELS ==============
 class UserRegister(BaseModel):
     full_name: str
@@ -1806,11 +1873,22 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
     commission = data.amount * APP_COMMISSION_RATE
     driver_earnings = data.amount - commission
     
+    # Multi-currency snapshot: the driver quoted in their local currency. Store
+    # both the original amount AND its ZAR equivalent (canonical billing
+    # currency) so admin reporting and payment routing stay consistent even if
+    # rates move later.
+    driver_currency = driver.get("currency", "ZAR")
+    driver_currency_symbol = driver.get("currency_symbol", "R")
+    amount_zar = await convert_to_zar(data.amount, driver_currency)
+    
     quote_doc = {
         "job_id": data.job_id,
         "driver_id": current_user["user_id"],
         "driver_name": f"{driver['full_name']} {driver['surname']}",
         "amount": data.amount,
+        "amount_zar": amount_zar,
+        "driver_currency": driver_currency,
+        "driver_currency_symbol": driver_currency_symbol,
         "commission": commission,
         "driver_earnings": driver_earnings,
         "message": data.message,
@@ -2002,12 +2080,22 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
     
     await _recalculate_driver_pending_balance(quote["driver_id"])
     
-    # 5. Add platform revenue
+    # 5. Add platform revenue (snapshot user country/currency + local price paid)
+    payer = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user_currency = (payer or {}).get("currency", "ZAR")
+    user_country = (payer or {}).get("country", "South Africa")
+    paid_local = await convert_from_zar(quote_amount, user_currency)
     await db.platform_revenue.insert_one({
         "job_id": str(job["_id"]),
         "quote_id": str(quote["_id"]),
         "commission": commission,
         "payment_method": "wallet",
+        "paid_amount_zar": quote_amount,
+        "paid_amount_local": paid_local,
+        "user_currency": user_currency,
+        "user_currency_symbol": (payer or {}).get("currency_symbol", "R"),
+        "user_country": user_country,
+        "user_id": current_user["user_id"],
         "created_at": datetime.utcnow()
     })
     
@@ -2151,11 +2239,21 @@ async def verify_payment(reference: str, current_user: dict = Depends(get_curren
                 # Recompute driver pending from in-flight quotes (source of truth)
                 await _recalculate_driver_pending_balance(quote["driver_id"])
                 
-                # Add platform revenue
+                # Add platform revenue (snapshot user country/currency)
+                payer = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+                user_currency = (payer or {}).get("currency", "ZAR")
+                paid_local = await convert_from_zar(quote["amount"], user_currency)
                 await db.platform_revenue.insert_one({
                     "job_id": str(job["_id"]),
                     "quote_id": str(quote["_id"]),
                     "commission": commission,
+                    "payment_method": "paystack",
+                    "paid_amount_zar": quote["amount"],
+                    "paid_amount_local": paid_local,
+                    "user_currency": user_currency,
+                    "user_currency_symbol": (payer or {}).get("currency_symbol", "R"),
+                    "user_country": (payer or {}).get("country", "South Africa"),
+                    "user_id": job["user_id"],
                     "created_at": datetime.utcnow()
                 })
                 
@@ -2498,6 +2596,94 @@ async def get_currency(country: str):
     return {
         "currency": COUNTRIES_DATA[country]["currency"],
         "symbol": COUNTRIES_DATA[country]["symbol"]
+    }
+
+
+@api_router.get("/exchange-rates")
+async def get_exchange_rates_endpoint():
+    """Public read-only endpoint returning the current "1 <currency> = X ZAR"
+    rate map and the timestamp of the last successful fetch. Cached server-side
+    for 1 hour to stay well under the free ExchangeRate-API limits.
+    """
+    rates = await get_all_rates_to_zar()
+    return {
+        "base": "ZAR",
+        "fetched_at": _RATES_CACHE.get("fetched_at"),
+        "rates_to_zar": rates,
+    }
+
+
+@api_router.get("/admin/revenue/by-country")
+async def admin_revenue_by_country(current_user: dict = Depends(get_current_user)):
+    """Aggregate platform_revenue by the paying user's country/currency.
+    Used by the admin Revenue tab to break earnings out per country."""
+    if current_user["user_type"] != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    pipeline = [
+        {"$group": {
+            "_id": {
+                "country": {"$ifNull": ["$user_country", "Unknown"]},
+                "currency": {"$ifNull": ["$user_currency", "ZAR"]},
+                "symbol": {"$ifNull": ["$user_currency_symbol", "R"]},
+            },
+            "commission_zar": {"$sum": {"$ifNull": ["$commission", 0]}},
+            "gross_zar": {"$sum": {"$ifNull": ["$paid_amount_zar", 0]}},
+            "gross_local": {"$sum": {"$ifNull": ["$paid_amount_local", 0]}},
+            "payments": {"$sum": 1},
+        }},
+        {"$sort": {"commission_zar": -1}},
+    ]
+    rows = await db.platform_revenue.aggregate(pipeline).to_list(length=None)
+    return [
+        {
+            "country": r["_id"].get("country", "Unknown"),
+            "currency": r["_id"].get("currency", "ZAR"),
+            "currency_symbol": r["_id"].get("symbol", "R"),
+            "commission_zar": round(r.get("commission_zar", 0), 2),
+            "gross_zar": round(r.get("gross_zar", 0), 2),
+            "gross_local": round(r.get("gross_local", 0), 2),
+            "payments": r.get("payments", 0),
+        }
+        for r in rows
+    ]
+
+
+@api_router.patch("/auth/me/locale")
+async def update_user_locale(
+    payload: Dict[str, Any] = Body(...),
+    current_user: dict = Depends(get_current_user),
+):
+    """Allow a user/driver to switch their country and currency from Profile.
+    Falls back gracefully if the provided country isn't in COUNTRIES_DATA."""
+    country = (payload.get("country") or "").strip()
+    currency = (payload.get("currency") or "").strip().upper()
+    symbol = (payload.get("currency_symbol") or "").strip()
+
+    update: Dict[str, Any] = {}
+    if country:
+        update["country"] = country
+        cd = COUNTRIES_DATA.get(country)
+        if cd:
+            update.setdefault("currency", cd["currency"])
+            update.setdefault("currency_symbol", cd["symbol"])
+    if currency:
+        update["currency"] = currency
+    if symbol:
+        update["currency_symbol"] = symbol
+
+    if not update:
+        raise HTTPException(status_code=400, detail="Nothing to update")
+
+    await db.users.update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": update},
+    )
+    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    return {
+        "country": (user or {}).get("country"),
+        "currency": (user or {}).get("currency"),
+        "currency_symbol": (user or {}).get("currency_symbol"),
     }
 
 # ============== ADMIN ENDPOINTS ==============
@@ -4053,6 +4239,23 @@ async def admin_get_accepted_quotes(current_user: dict = Depends(get_current_use
         if job:
             quote_data["job"] = serialize_doc(job)
             quote_data["payment_status"] = job.get("payment_status", "pending")
+
+            # Attach the user's local-currency-paid snapshot from platform_revenue
+            rev = await db.platform_revenue.find_one(
+                {"quote_id": str(quote["_id"])},
+                sort=[("created_at", -1)],
+            )
+            if rev:
+                quote_data["paid_amount_local"] = rev.get("paid_amount_local")
+                quote_data["paid_amount_zar"] = rev.get("paid_amount_zar")
+                quote_data["user_currency"] = rev.get("user_currency")
+                quote_data["user_currency_symbol"] = rev.get("user_currency_symbol")
+                quote_data["user_country"] = rev.get("user_country")
+            else:
+                # Fallback for legacy data: derive from job's currency snapshot
+                quote_data["user_currency"] = job.get("currency", "ZAR")
+                quote_data["user_currency_symbol"] = job.get("currency_symbol", "R")
+                quote_data["user_country"] = job.get("country")
         result.append(quote_data)
     
     return result

@@ -1,89 +1,97 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
 /**
- * Live USD→ZAR exchange rate with 1-hour cache.
+ * Live multi-currency exchange rates with 1-hour cache.
  *
- * Uses the free, key-less ExchangeRate-API community endpoint
- * (https://open.er-api.com/v6/latest/USD). If the network is unreachable, falls
- * back to the most recent cached value, then to a sane static fallback so the
- * checkout UI never breaks.
+ * Hits the backend's `/api/exchange-rates` proxy (which itself caches the
+ * upstream ExchangeRate-API community endpoint server-side for 1 hour). This
+ * way the client never needs an API key and we don't fan-out external calls
+ * from every device.
+ *
+ * Returned rates are "1 <currency_code> = X ZAR" — i.e. multiply local→ZAR,
+ * divide ZAR→local. ZAR is the platform billing currency.
  */
 
-const CACHE_KEY = '@mover:fx:usd_zar:v1';
-const TTL_MS = 60 * 60 * 1000; // 1 hour
-const FALLBACK_RATE = 18.5; // last-resort static rate; only used if network + cache both fail
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-interface CachedRate {
-  rate: number;
+const CACHE_KEY = '@mover:fx:rates_to_zar:v2';
+const TTL_MS = 60 * 60 * 1000; // 1 hour
+const FALLBACK_RATES_TO_ZAR: Record<string, number> = {
+  ZAR: 1.0,
+  USD: 18.5,
+  EUR: 20.5,
+  GBP: 24.0,
+  NGN: 0.012,
+  KES: 0.13,
+  GHS: 1.6,
+};
+
+interface CachedRates {
+  rates: Record<string, number>;
   fetchedAt: number;
 }
 
-let memoryCache: CachedRate | null = null;
-let inflight: Promise<number> | null = null;
+let memoryCache: CachedRates | null = null;
+let inflight: Promise<Record<string, number>> | null = null;
 
-const isFresh = (entry: CachedRate | null): entry is CachedRate =>
-  !!entry && typeof entry.rate === 'number' && Date.now() - entry.fetchedAt < TTL_MS;
+const isFresh = (entry: CachedRates | null): entry is CachedRates =>
+  !!entry && Date.now() - entry.fetchedAt < TTL_MS && Object.keys(entry.rates).length > 1;
 
-const readAsyncCache = async (): Promise<CachedRate | null> => {
+const readAsyncCache = async (): Promise<CachedRates | null> => {
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedRate;
-    if (typeof parsed?.rate !== 'number' || typeof parsed?.fetchedAt !== 'number') return null;
+    const parsed = JSON.parse(raw) as CachedRates;
+    if (!parsed?.rates || typeof parsed?.fetchedAt !== 'number') return null;
     return parsed;
   } catch {
     return null;
   }
 };
 
-const writeAsyncCache = async (entry: CachedRate): Promise<void> => {
+const writeAsyncCache = async (entry: CachedRates): Promise<void> => {
   try {
     await AsyncStorage.setItem(CACHE_KEY, JSON.stringify(entry));
   } catch {}
 };
 
-const fetchFromNetwork = async (): Promise<number> => {
+const fetchFromBackend = async (): Promise<Record<string, number>> => {
+  const base = (process.env.EXPO_PUBLIC_BACKEND_URL || '').replace(/\/$/, '');
   const ctrl = new AbortController();
-  const timeout = setTimeout(() => ctrl.abort(), 8000);
+  const t = setTimeout(() => ctrl.abort(), 8000);
   try {
-    const res = await fetch('https://open.er-api.com/v6/latest/USD', { signal: ctrl.signal });
+    const res = await fetch(`${base}/api/exchange-rates`, { signal: ctrl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
-    const rate = json?.rates?.ZAR;
-    if (typeof rate !== 'number' || !isFinite(rate) || rate <= 0) {
+    const rates = json?.rates_to_zar;
+    if (!rates || typeof rates !== 'object' || !rates.ZAR) {
       throw new Error('Invalid rate payload');
     }
-    return rate;
+    return rates as Record<string, number>;
   } finally {
-    clearTimeout(timeout);
+    clearTimeout(t);
   }
 };
 
-/**
- * Returns the current USD→ZAR rate. Hits the network at most once per hour and
- * de-duplicates concurrent callers. Safe to call from anywhere in the app.
- */
-export async function getUsdToZarRate(): Promise<number> {
-  if (isFresh(memoryCache)) return memoryCache.rate;
+/** Returns the full "1 currency = X ZAR" rate map. Cached 1 hour. */
+export async function getRatesToZar(): Promise<Record<string, number>> {
+  if (isFresh(memoryCache)) return memoryCache.rates;
 
   if (!memoryCache) {
     const persisted = await readAsyncCache();
     if (persisted) memoryCache = persisted;
-    if (isFresh(memoryCache)) return memoryCache!.rate;
+    if (isFresh(memoryCache)) return memoryCache!.rates;
   }
 
   if (inflight) return inflight;
 
   inflight = (async () => {
     try {
-      const rate = await fetchFromNetwork();
-      const entry: CachedRate = { rate, fetchedAt: Date.now() };
+      const rates = await fetchFromBackend();
+      const entry: CachedRates = { rates, fetchedAt: Date.now() };
       memoryCache = entry;
-      writeAsyncCache(entry); // fire-and-forget
-      return rate;
+      writeAsyncCache(entry);
+      return rates;
     } catch {
-      // Fall back to stale cache or static rate
-      return memoryCache?.rate ?? FALLBACK_RATE;
+      return memoryCache?.rates ?? FALLBACK_RATES_TO_ZAR;
     } finally {
       inflight = null;
     }
@@ -91,13 +99,55 @@ export async function getUsdToZarRate(): Promise<number> {
   return inflight;
 }
 
-/** Convert a USD amount to ZAR using the live rate. */
-export async function convertUsdToZar(usd: number): Promise<number> {
-  const rate = await getUsdToZarRate();
-  return usd * rate;
+/** 1 <code> = X ZAR. Returns 1.0 for ZAR; falls back gracefully. */
+export async function rateToZar(code: string): Promise<number> {
+  const c = (code || 'ZAR').toUpperCase();
+  if (c === 'ZAR') return 1.0;
+  const r = await getRatesToZar();
+  return r[c] || FALLBACK_RATES_TO_ZAR[c] || 1.0;
 }
 
-/** Synchronously returns whatever rate is currently in memory, or undefined. */
-export function getCachedUsdToZarRate(): number | undefined {
-  return memoryCache?.rate;
+/** Convert `amount` from `fromCurrency` to ZAR. */
+export async function convertToZar(amount: number, fromCurrency: string): Promise<number> {
+  if (!amount) return 0;
+  const rate = await rateToZar(fromCurrency);
+  return amount * rate;
 }
+
+/** Convert a ZAR amount to `toCurrency`. */
+export async function convertFromZar(amountZar: number, toCurrency: string): Promise<number> {
+  if (!amountZar) return 0;
+  const code = (toCurrency || 'ZAR').toUpperCase();
+  if (code === 'ZAR') return amountZar;
+  const rate = await rateToZar(code);
+  if (!rate) return amountZar;
+  return amountZar / rate;
+}
+
+/** Convert from one currency to another (via ZAR). */
+export async function convertBetween(
+  amount: number,
+  from: string,
+  to: string,
+): Promise<number> {
+  if (!amount) return 0;
+  const zar = await convertToZar(amount, from);
+  return convertFromZar(zar, to);
+}
+
+/** Synchronously returns whatever is currently in memory, or undefined. */
+export function getCachedRatesToZar(): Record<string, number> | undefined {
+  return memoryCache?.rates;
+}
+
+/* ===== Legacy USD↔ZAR helpers, kept for the older CurrencySelector ===== */
+export async function getUsdToZarRate(): Promise<number> {
+  return rateToZar('USD');
+}
+export async function convertUsdToZar(usd: number): Promise<number> {
+  return convertToZar(usd, 'USD');
+}
+export function getCachedUsdToZarRate(): number | undefined {
+  return memoryCache?.rates?.USD;
+}
+

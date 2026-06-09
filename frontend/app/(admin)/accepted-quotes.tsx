@@ -63,17 +63,46 @@ export default function AcceptedQuotesScreen() {
 
             <View style={styles.quoteDetails}>
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>Quote Amount:</Text>
-                <Text style={styles.detailValue}>${quote.amount?.toFixed(2)}</Text>
+                <Text style={styles.detailLabel}>Quote Amount (driver):</Text>
+                <Text style={styles.detailValue}>
+                  {quote.driver_currency_symbol || '$'}{quote.amount?.toFixed(2)}
+                  {quote.driver_currency && quote.driver_currency !== 'ZAR' ? ` ${quote.driver_currency}` : ''}
+                </Text>
               </View>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>8% Commission:</Text>
-                <Text style={styles.commissionValue}>${quote.commission?.toFixed(2)}</Text>
+                <Text style={styles.commissionValue}>
+                  {quote.driver_currency_symbol || '$'}{quote.commission?.toFixed(2)}
+                </Text>
               </View>
               <View style={styles.detailRow}>
                 <Text style={styles.detailLabel}>Driver Earnings:</Text>
-                <Text style={styles.earningsValue}>${quote.driver_earnings?.toFixed(2)}</Text>
+                <Text style={styles.earningsValue}>
+                  {quote.driver_currency_symbol || '$'}{quote.driver_earnings?.toFixed(2)}
+                </Text>
               </View>
+              {quote.payment_status === 'paid' && quote.paid_amount_local !== undefined && (
+                <>
+                  <View style={styles.divider} />
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>
+                      Customer Paid{quote.user_country ? ` (${quote.user_country})` : ''}:
+                    </Text>
+                    <Text style={styles.paidValue}>
+                      {quote.user_currency_symbol || 'R'}{Number(quote.paid_amount_local || 0).toFixed(2)}
+                      {quote.user_currency && quote.user_currency !== 'ZAR' ? ` ${quote.user_currency}` : ''}
+                    </Text>
+                  </View>
+                  {quote.user_currency && quote.user_currency !== 'ZAR' && quote.paid_amount_zar !== undefined && (
+                    <View style={styles.detailRow}>
+                      <Text style={styles.detailLabelSmall}>Charged in ZAR:</Text>
+                      <Text style={styles.detailValueSmall}>
+                        R{Number(quote.paid_amount_zar || 0).toFixed(2)}
+                      </Text>
+                    </View>
+                  )}
+                </>
+              )}
             </View>
 
             {quote.job && (
@@ -179,6 +208,25 @@ const styles = StyleSheet.create({
   },
   earningsValue: {
     fontSize: 14,
+    color: COLORS.darkGray,
+    fontWeight: '500',
+  },
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.lightGray,
+    marginVertical: 8,
+  },
+  paidValue: {
+    fontSize: 14,
+    color: COLORS.primary,
+    fontWeight: '700',
+  },
+  detailLabelSmall: {
+    fontSize: 12,
+    color: COLORS.gray,
+  },
+  detailValueSmall: {
+    fontSize: 12,
     color: COLORS.darkGray,
     fontWeight: '500',
   },

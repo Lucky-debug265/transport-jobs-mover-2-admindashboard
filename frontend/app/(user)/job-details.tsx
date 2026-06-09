@@ -27,7 +27,7 @@ import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
 import { CurrencySelector, Currency } from '../../src/components/CurrencySelector';
-import { getUsdToZarRate } from '../../src/services/exchangeRate';
+import { convertBetween, rateToZar } from '../../src/services/exchangeRate';
 import * as WebBrowser from 'expo-web-browser';
 
 export default function JobDetailsScreen() {
@@ -52,19 +52,46 @@ export default function JobDetailsScreen() {
   const [refundInfo, setRefundInfo] = useState({ amount: 0, currency_symbol: '$' });
   const [walletBalance, setWalletBalance] = useState(0);
   const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
-  // Currency toggle (display only — actual charge stays in ZAR via Paystack)
+  // Multi-currency display (per-user-profile). The actual Paystack charge is
+  // always in ZAR; the user just sees their local price next to it.
+  const userCurrency = user?.currency || 'ZAR';
+  const userCurrencySymbol = user?.currency_symbol || 'R';
   const [displayCurrency, setDisplayCurrency] = useState<Currency>('USD');
+  const [localPrice, setLocalPrice] = useState<number | undefined>(undefined);
+  const [zarPrice, setZarPrice] = useState<number | undefined>(undefined);
   const [usdZarRate, setUsdZarRate] = useState<number | undefined>(undefined);
 
+  // Re-compute the user-currency display whenever the accepted quote changes.
   useEffect(() => {
     let cancelled = false;
-    getUsdToZarRate().then((r) => {
-      if (!cancelled) setUsdZarRate(r);
-    });
+    const aq = job?.quotes?.find(
+      (q: any) => q.status === 'accepted' || q.status === 'paid' || q.status === 'completed'
+    );
+    const amount = aq?.amount;
+    if (!amount) {
+      setLocalPrice(undefined);
+      setZarPrice(undefined);
+      return;
+    }
+    const driverCurrency = aq?.driver_currency || 'ZAR';
+    (async () => {
+      try {
+        const [local, zar, usdR] = await Promise.all([
+          convertBetween(amount, driverCurrency, userCurrency),
+          convertBetween(amount, driverCurrency, 'ZAR'),
+          rateToZar('USD'),
+        ]);
+        if (!cancelled) {
+          setLocalPrice(local);
+          setZarPrice(zar);
+          setUsdZarRate(usdR);
+        }
+      } catch {}
+    })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [job, userCurrency]);
   const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [showReportProblem, setShowReportProblem] = useState(false);
@@ -743,15 +770,28 @@ export default function JobDetailsScreen() {
         )}
         {job.status === 'driver_assigned' && (
           <View>
-            {/* Currency selector — display only; charge stays in ZAR via Paystack */}
-            {acceptedQuote?.amount > 0 && usdZarRate && (
-              <View style={styles.currencyCard}>
-                <CurrencySelector
-                  basePriceUSD={acceptedQuote.amount / usdZarRate}
-                  onCurrencyChange={setDisplayCurrency}
-                  variant="dark"
-                  initialCurrency="USD"
-                />
+            {/* Price summary — user sees their local currency price and the
+                actual ZAR amount that will be charged via Paystack. */}
+            {acceptedQuote?.amount > 0 && localPrice !== undefined && zarPrice !== undefined && (
+              <View style={styles.priceCard}>
+                <Text style={styles.priceTitle}>Price Summary</Text>
+                <View style={styles.priceRow}>
+                  <Text style={styles.priceLabel}>Your price ({userCurrency})</Text>
+                  <Text style={styles.priceValue}>
+                    {userCurrencySymbol}{localPrice.toFixed(2)}
+                  </Text>
+                </View>
+                {userCurrency !== 'ZAR' && (
+                  <View style={styles.priceRow}>
+                    <Text style={styles.priceLabelMuted}>Charged in ZAR (Paystack)</Text>
+                    <Text style={styles.priceValueMuted}>R{zarPrice.toFixed(2)}</Text>
+                  </View>
+                )}
+                {acceptedQuote.driver_currency && acceptedQuote.driver_currency !== userCurrency && (
+                  <Text style={styles.priceFootnote}>
+                    Driver quoted {acceptedQuote.driver_currency_symbol || ''}{acceptedQuote.amount.toFixed(2)} {acceptedQuote.driver_currency} · live rate applied
+                  </Text>
+                )}
               </View>
             )}
             {walletBalance >= (acceptedQuote?.amount || 0) && (acceptedQuote?.amount || 0) > 0 && (
@@ -779,8 +819,8 @@ export default function JobDetailsScreen() {
             )}
             <Button
               title={
-                displayCurrency === 'USD' && usdZarRate
-                  ? `Pay with Paystack — US$${(acceptedQuote.amount / usdZarRate).toFixed(2)}`
+                localPrice !== undefined
+                  ? `Pay with Paystack — ${userCurrencySymbol}${localPrice.toFixed(2)}`
                   : `Pay with Paystack ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`
               }
               onPress={handlePayment}
@@ -1323,6 +1363,21 @@ const styles = StyleSheet.create({
     padding: 14,
     marginBottom: 12,
   },
+  priceCard: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
+    borderRadius: SIZES.radius,
+    padding: 14,
+    marginBottom: 12,
+  },
+  priceTitle: { fontSize: 13, fontWeight: '700', color: COLORS.gray, letterSpacing: 0.6, textTransform: 'uppercase', marginBottom: 10 },
+  priceRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  priceLabel: { fontSize: 14, color: COLORS.black },
+  priceValue: { fontSize: 16, fontWeight: '700', color: COLORS.primary },
+  priceLabelMuted: { fontSize: 13, color: COLORS.gray },
+  priceValueMuted: { fontSize: 13, color: COLORS.darkGray, fontWeight: '500' },
+  priceFootnote: { fontSize: 11, color: COLORS.gray, marginTop: 6, fontStyle: 'italic' },
   walletPayContent: {
     flexDirection: 'row',
     justifyContent: 'space-between',
