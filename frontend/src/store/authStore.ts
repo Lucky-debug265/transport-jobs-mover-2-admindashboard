@@ -10,6 +10,8 @@ interface User {
   user_type: 'user' | 'driver';
   is_verified: boolean;
   verification_status: string;
+  verification_docs_uploaded?: boolean;
+  decline_reason?: string | null;
   country: string;
   province: string;
   currency: string;

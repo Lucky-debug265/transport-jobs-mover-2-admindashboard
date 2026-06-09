@@ -45,6 +45,30 @@ export default function DriverDashboard() {
   const [activeLateReport, setActiveLateReport] = useState<any>(null);
   const lateReportShown = React.useRef(false);
 
+  // ─── Verification gate ─────────────────────────────────────────────
+  // Auto-redirect drivers who registered but never uploaded documents to the
+  // verification screen.
+  const declineModalDismissed = React.useRef(false);
+  const [showDeclineModal, setShowDeclineModal] = useState(false);
+
+  useEffect(() => {
+    if (!user || user.user_type !== 'driver') return;
+
+    const status = user.verification_status;
+    const hasDocs = user.verification_docs_uploaded;
+
+    // Case A: registered but no docs ever uploaded → straight to verification.
+    if (!user.is_verified && (status === 'pending' || !status) && !hasDocs) {
+      router.replace('/(driver)/verification');
+      return;
+    }
+
+    // Case B: declined → show modal with the reason (only once per session).
+    if (status === 'declined' && user.decline_reason && !declineModalDismissed.current) {
+      setShowDeclineModal(true);
+    }
+  }, [user?.verification_status, user?.verification_docs_uploaded, user?.is_verified, user?.decline_reason]);
+
   const loadData = async () => {
     try {
       if (!user?.is_verified) {
@@ -159,6 +183,7 @@ export default function DriverDashboard() {
 
   // Show verification required screen
   if (!user?.is_verified && user?.verification_status !== 'approved') {
+    const isDeclined = user?.verification_status === 'declined';
     return (
       <View style={styles.container}>
         <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
@@ -169,26 +194,77 @@ export default function DriverDashboard() {
         
         <View style={styles.verificationRequired}>
           <View style={styles.verificationIcon}>
-            <Feather name="shield" size={48} color={COLORS.warning} />
+            <Feather
+              name={isDeclined ? 'alert-octagon' : 'shield'}
+              size={48}
+              color={isDeclined ? COLORS.danger : COLORS.warning}
+            />
           </View>
           <Text style={styles.verificationTitle}>
-            {user?.verification_status === 'pending' ? 'Verification Pending' : 'Verification Required'}
+            {isDeclined
+              ? 'Verification Declined'
+              : user?.verification_status === 'pending'
+                ? 'Verification Pending'
+                : 'Verification Required'}
           </Text>
           <Text style={styles.verificationText}>
-            {user?.verification_status === 'pending'
-              ? 'We will verify your documents in the next 24 to 48 hours.'
-              : 'Please submit your verification documents to start receiving jobs.'}
+            {isDeclined
+              ? (user?.decline_reason || 'Your verification was declined. Please review and re-upload your documents.')
+              : user?.verification_status === 'pending'
+                ? 'We will verify your documents in the next 24 to 48 hours.'
+                : 'Please submit your verification documents to start receiving jobs.'}
           </Text>
-          {user?.verification_status !== 'pending' && (
+          {(isDeclined || user?.verification_status !== 'pending') && (
             <TouchableOpacity
               style={styles.verifyButton}
               onPress={() => router.push('/(driver)/verification')}
             >
-              <Text style={styles.verifyButtonText}>Submit Documents</Text>
+              <Text style={styles.verifyButtonText}>
+                {isDeclined ? 'Re-upload Documents' : 'Submit Documents'}
+              </Text>
               <Feather name="arrow-right" size={20} color={COLORS.white} />
             </TouchableOpacity>
           )}
         </View>
+
+        {/* Decline reason modal — shown automatically the first time a declined
+            driver opens the app, then dismissible. */}
+        <Modal
+          visible={showDeclineModal && isDeclined}
+          transparent
+          animationType="fade"
+          onRequestClose={() => { setShowDeclineModal(false); declineModalDismissed.current = true; }}
+        >
+          <View style={styles.declineOverlay}>
+            <View style={styles.declineCard}>
+              <View style={styles.declineIconWrap}>
+                <Feather name="alert-octagon" size={32} color={COLORS.danger} />
+              </View>
+              <Text style={styles.declineTitle}>Verification Declined</Text>
+              <Text style={styles.declineLabel}>Admin&apos;s message:</Text>
+              <Text style={styles.declineReason}>
+                {user?.decline_reason || 'No reason provided.'}
+              </Text>
+              <TouchableOpacity
+                style={styles.declineCta}
+                onPress={() => {
+                  setShowDeclineModal(false);
+                  declineModalDismissed.current = true;
+                  router.push('/(driver)/verification');
+                }}
+              >
+                <Feather name="upload-cloud" size={18} color={COLORS.white} />
+                <Text style={styles.declineCtaText}>Re-upload Documents</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.declineLater}
+                onPress={() => { setShowDeclineModal(false); declineModalDismissed.current = true; }}
+              >
+                <Text style={styles.declineLaterText}>Later</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
       </View>
     );
   }
@@ -400,7 +476,7 @@ export default function DriverDashboard() {
               <View style={styles.emptyNotif}>
                 <Feather name="bell-off" size={56} color={COLORS.lightGray} />
                 <Text style={styles.emptyNotifTitle}>No Notifications</Text>
-                <Text style={styles.emptyNotifText}>You're all caught up!</Text>
+                <Text style={styles.emptyNotifText}>You&apos;re all caught up!</Text>
               </View>
             ) : (
               sortedNotifications.map((notif, index) => (
@@ -623,6 +699,81 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.white,
+  },
+  declineOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 20,
+  },
+  declineCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radiusLg,
+    padding: 24,
+    width: '100%',
+    maxWidth: 380,
+    alignItems: 'center',
+  },
+  declineIconWrap: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: COLORS.danger + '18',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  declineTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+    marginBottom: 12,
+    textAlign: 'center',
+  },
+  declineLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.gray,
+    alignSelf: 'flex-start',
+    marginBottom: 6,
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  declineReason: {
+    fontSize: 14,
+    color: COLORS.darkGray,
+    lineHeight: 20,
+    backgroundColor: COLORS.background,
+    padding: 12,
+    borderRadius: SIZES.radius,
+    width: '100%',
+    marginBottom: 18,
+  },
+  declineCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.primary,
+    paddingHorizontal: 20,
+    paddingVertical: 13,
+    borderRadius: SIZES.radius,
+    width: '100%',
+  },
+  declineCtaText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.white,
+  },
+  declineLater: {
+    marginTop: 10,
+    paddingVertical: 8,
+  },
+  declineLaterText: {
+    color: COLORS.gray,
+    fontSize: 13,
+    fontWeight: '500',
   },
   tabsContainer: {
     flexDirection: 'row',

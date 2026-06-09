@@ -522,6 +522,13 @@ async def login(request: Request, data: UserLogin):
     
     token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
     
+    # A driver counts as "has uploaded documents" once verification_docs exists
+    # and has at least one populated field, OR verification_submitted_at is set.
+    vdocs = user.get('verification_docs') or {}
+    verification_docs_uploaded = bool(
+        user.get('verification_submitted_at') or any((vdocs or {}).values())
+    )
+
     return {
         "token": token,
         "user": {
@@ -532,6 +539,8 @@ async def login(request: Request, data: UserLogin):
             "user_type": user['user_type'],
             "is_verified": user.get('is_verified', False),
             "verification_status": user.get('verification_status', 'pending'),
+            "verification_docs_uploaded": verification_docs_uploaded,
+            "decline_reason": user.get('decline_reason'),
             "country": user['country'],
             "province": user['province'],
             "currency": user.get('currency', 'USD'),
@@ -751,25 +760,33 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
     
     await db.users.update_one(
         {"_id": ObjectId(current_user["user_id"])},
-        {"$set": {
-            "vehicle_type": data.vehicle_type,
-            "bus_seats": data.bus_seats,
-            "bakkie_size": data.bakkie_size,
-            "phone": data.phone,
-            "license_plate": data.license_plate,
-            "vehicle_photo": data.vehicle_photo,
-            "verification_docs": {
-                "license": data.license_doc,
-                "roadworthy": data.roadworthy_doc,
-                "police_clearance": data.police_clearance_doc,
-                "id_doc": data.id_doc,
+        {
+            "$set": {
+                "vehicle_type": data.vehicle_type,
+                "bus_seats": data.bus_seats,
+                "bakkie_size": data.bakkie_size,
+                "phone": data.phone,
+                "license_plate": data.license_plate,
+                "vehicle_photo": data.vehicle_photo,
+                "verification_docs": {
+                    "license": data.license_doc,
+                    "roadworthy": data.roadworthy_doc,
+                    "police_clearance": data.police_clearance_doc,
+                    "id_doc": data.id_doc,
+                    "profile_photo": data.profile_photo,
+                    "vehicle_photo": data.vehicle_photo
+                },
                 "profile_photo": data.profile_photo,
-                "vehicle_photo": data.vehicle_photo
+                "verification_status": "pending",
+                "verification_submitted_at": datetime.utcnow()
             },
-            "profile_photo": data.profile_photo,
-            "verification_status": "pending",
-            "verification_submitted_at": datetime.utcnow()
-        }}
+            # Clear any previous decline reason so the driver app doesn't keep
+            # showing the "declined" modal after a fresh submission.
+            "$unset": {
+                "decline_reason": "",
+                "declined_at": "",
+            },
+        }
     )
     
     return {"message": "Documents submitted. We will verify in the next 24 to 48 hours."}
