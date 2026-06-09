@@ -26,6 +26,8 @@ import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/servic
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
+import { CurrencySelector, Currency } from '../../src/components/CurrencySelector';
+import { getUsdToZarRate } from '../../src/services/exchangeRate';
 import * as WebBrowser from 'expo-web-browser';
 
 export default function JobDetailsScreen() {
@@ -50,6 +52,19 @@ export default function JobDetailsScreen() {
   const [refundInfo, setRefundInfo] = useState({ amount: 0, currency_symbol: '$' });
   const [walletBalance, setWalletBalance] = useState(0);
   const [walletPaymentLoading, setWalletPaymentLoading] = useState(false);
+  // Currency toggle (display only — actual charge stays in ZAR via Paystack)
+  const [displayCurrency, setDisplayCurrency] = useState<Currency>('USD');
+  const [usdZarRate, setUsdZarRate] = useState<number | undefined>(undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    getUsdToZarRate().then((r) => {
+      if (!cancelled) setUsdZarRate(r);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [showReportProblem, setShowReportProblem] = useState(false);
@@ -728,6 +743,17 @@ export default function JobDetailsScreen() {
         )}
         {job.status === 'driver_assigned' && (
           <View>
+            {/* Currency selector — display only; charge stays in ZAR via Paystack */}
+            {acceptedQuote?.amount > 0 && usdZarRate && (
+              <View style={styles.currencyCard}>
+                <CurrencySelector
+                  basePriceUSD={acceptedQuote.amount / usdZarRate}
+                  onCurrencyChange={setDisplayCurrency}
+                  variant="dark"
+                  initialCurrency="USD"
+                />
+              </View>
+            )}
             {walletBalance >= (acceptedQuote?.amount || 0) && (acceptedQuote?.amount || 0) > 0 && (
               <TouchableOpacity
                 style={styles.walletPayButton}
@@ -752,7 +778,11 @@ export default function JobDetailsScreen() {
               </TouchableOpacity>
             )}
             <Button
-              title={`Pay with Paystack ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`}
+              title={
+                displayCurrency === 'USD' && usdZarRate
+                  ? `Pay with Paystack — US$${(acceptedQuote.amount / usdZarRate).toFixed(2)}`
+                  : `Pay with Paystack ${job.currency_symbol}${acceptedQuote?.amount?.toFixed(2)}`
+              }
               onPress={handlePayment}
               loading={paymentProcessing}
               icon={<Feather name="external-link" size={20} color={COLORS.white} />}
@@ -1286,6 +1316,12 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radius,
     padding: 16,
     marginBottom: 10,
+  },
+  currencyCard: {
+    backgroundColor: '#0F172A',
+    borderRadius: SIZES.radius,
+    padding: 14,
+    marginBottom: 12,
   },
   walletPayContent: {
     flexDirection: 'row',
