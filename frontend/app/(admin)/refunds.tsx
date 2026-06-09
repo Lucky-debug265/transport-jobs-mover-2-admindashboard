@@ -21,6 +21,7 @@ interface RefundDoc {
   user_email: string;
   user_phone?: string;
   amount: number;
+  amount_zar?: number;
   currency?: string;
   currency_symbol?: string;
   type?: string;
@@ -29,6 +30,7 @@ interface RefundDoc {
   reason?: string;
   status: 'pending' | 'refunded' | 'credited';
   created_at?: string;
+  processed_at?: string;
   mid_job?: boolean;
   bank_details?: {
     bank_name: string;
@@ -259,6 +261,11 @@ export default function RefundsScreen() {
                     {refund.currency_symbol || refund.currency || '$'}{Number(refund.amount || 0).toFixed(2)}
                   </Text>
                   <Text style={styles.currencyLabel}>{refund.currency || ''}</Text>
+                  {refund.currency && refund.currency.toUpperCase() !== 'ZAR' && typeof refund.amount_zar === 'number' && (
+                    <Text style={styles.zarBracket}>
+                      (ZAR {Number(refund.amount_zar).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                    </Text>
+                  )}
                 </View>
               </View>
 
@@ -458,6 +465,12 @@ const styles = StyleSheet.create({
   amountWrap: { alignItems: 'flex-end' },
   amountValue: { fontSize: 18, color: COLORS.primary, fontWeight: '700' },
   currencyLabel: { fontSize: 10, color: COLORS.gray, marginTop: 1 },
+  zarBracket: {
+    fontSize: 11,
+    color: COLORS.gray,
+    fontWeight: '500',
+    marginTop: 3,
+  },
 
   statusBadge: {
     paddingHorizontal: 10,

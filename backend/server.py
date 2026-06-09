@@ -4292,18 +4292,44 @@ async def admin_get_refunds(current_user: dict = Depends(get_current_user)):
     
     refunds = await db.refunds.find().sort("created_at", -1).to_list(1000)
     
-    # Backfill `source` on legacy records that pre-date the tagged refund work
-    # so the admin UI always has something sensible to render.
+    # Auto-hide refunds the admin has marked as processed (status="refunded")
+    # 3 days after `processed_at`. The records stay in the DB for audit, just
+    # don't clutter the dashboard. Informational "credited" entries also age
+    # out 3 days after creation since no further action is required.
+    cutoff_processed = datetime.utcnow() - timedelta(days=3)
+    
     out = []
     for r in refunds:
+        # Drop aged-out processed records
+        if r.get("status") == "refunded":
+            processed_at = r.get("processed_at") or r.get("created_at")
+            if isinstance(processed_at, datetime) and processed_at < cutoff_processed:
+                continue
+        # Drop aged-out informational (auto-credited) records
+        if r.get("status") == "credited":
+            created_at = r.get("created_at")
+            if isinstance(created_at, datetime) and created_at < cutoff_processed:
+                continue
+
         data = serialize_doc(r)
+        # Backfill `source` on legacy records that pre-date the tagged refund
+        # work so the admin UI always has something sensible to render.
         if not data.get("source"):
             if data.get("type") == "wallet_refund":
                 data["source"] = "wallet_cashout"
-            elif data.get("job_id"):
-                data["source"] = "job_refund"
             else:
                 data["source"] = "job_refund"
+
+        # ZAR equivalent for non-ZAR refunds — admins always see the canonical
+        # billing currency alongside the local amount so reconciliation is
+        # straightforward.
+        cur = (data.get("currency") or "ZAR").upper()
+        if cur and cur != "ZAR":
+            try:
+                amt = float(data.get("amount") or 0)
+                data["amount_zar"] = await convert_to_zar(amt, cur)
+            except Exception:
+                data["amount_zar"] = None
         out.append(data)
     return out
 
