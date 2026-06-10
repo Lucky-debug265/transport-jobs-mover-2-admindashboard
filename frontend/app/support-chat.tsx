@@ -124,30 +124,53 @@ export default function SupportChatScreen() {
       <View style={[{ paddingTop: insets.top }, styles.container]}>
         <Header title={chat?.subject?.slice(0, 30) || 'Support Chat'} showBack />
 
-        {/* Subheader */}
-        {chat && (
-          <View style={styles.subheader}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.subheaderTitle}>
-                Job #{chat.job_id_short} · {chat.status === 'active' ? 'Active' : 'Resolved'}
-              </Text>
-              <Text style={styles.subheaderSub}>
-                {chat.user_name} ↔ {chat.driver_name}
-              </Text>
+        {/* Subheader / chat heading */}
+        {chat && (() => {
+          const hasJob = !!chat.job_id_short;
+          // Friendly description of who the user is talking to.
+          const heading = myType === 'admin'
+            ? (hasJob
+                ? `Dispute • Job #${chat.job_id_short}`
+                : 'General Support Request')
+            : (hasJob
+                ? `Job Support • #${chat.job_id_short}`
+                : 'Chat with Mover Support');
+          const subline = myType === 'admin'
+            ? `${chat.user_name || 'User'} ↔ ${chat.driver_name || 'Driver'}`
+            : 'A Mover admin will reply as soon as possible.';
+          const statusLabel = chat.status === 'active' ? 'Active' : 'Resolved';
+          const statusColor = chat.status === 'active' ? COLORS.success : COLORS.gray;
+          return (
+            <View style={styles.subheader}>
+              <View style={styles.subheaderIconWrap}>
+                <Feather
+                  name={myType === 'admin' ? 'shield' : 'message-circle'}
+                  size={18}
+                  color={COLORS.primary}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.subheaderTitle} numberOfLines={1}>{heading}</Text>
+                <Text style={styles.subheaderSub} numberOfLines={1}>{subline}</Text>
+              </View>
+              <View style={[styles.statusPill, { backgroundColor: statusColor + '20' }]}>
+                <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+                <Text style={[styles.statusPillText, { color: statusColor }]}>{statusLabel}</Text>
+              </View>
+              {isActive && (
+                <TouchableOpacity
+                  style={styles.resolveBtn}
+                  onPress={resolve}
+                  disabled={resolving}
+                  activeOpacity={0.7}
+                >
+                  <Feather name="check-circle" size={14} color={COLORS.white} />
+                  <Text style={styles.resolveBtnText}>{resolving ? '…' : 'Resolve'}</Text>
+                </TouchableOpacity>
+              )}
             </View>
-            {isActive && (
-              <TouchableOpacity
-                style={styles.resolveBtn}
-                onPress={resolve}
-                disabled={resolving}
-                activeOpacity={0.7}
-              >
-                <Feather name="check-circle" size={14} color={COLORS.white} />
-                <Text style={styles.resolveBtnText}>{resolving ? '...' : 'Resolve'}</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
+          );
+        })()}
 
         {/* Messages */}
         {loading ? (
@@ -165,6 +188,8 @@ export default function SupportChatScreen() {
               const isMine = m.sender_id === myId;
               const isSystem = m.sender_type === 'system';
               const isAdmin = m.sender_type === 'admin';
+              const isUser = m.sender_type === 'user';
+              const isDriver = m.sender_type === 'driver';
               if (isSystem) {
                 return (
                   <View key={m.id} style={styles.systemMsg}>
@@ -172,6 +197,18 @@ export default function SupportChatScreen() {
                   </View>
                 );
               }
+
+              // Pick role label / colors so admin replies always stand out
+              // to the user/driver, and admins can quickly distinguish user vs
+              // driver messages.
+              const roleMeta = isAdmin
+                ? { label: 'MOVER ADMIN', color: COLORS.info, icon: 'shield' as const }
+                : isUser
+                  ? { label: 'USER', color: COLORS.secondary, icon: 'user' as const }
+                  : isDriver
+                    ? { label: 'DRIVER', color: COLORS.warning, icon: 'truck' as const }
+                    : { label: '', color: COLORS.gray, icon: 'user' as const };
+
               return (
                 <View key={m.id} style={[styles.msgRow, isMine && styles.msgRowMine]}>
                   <View
@@ -181,19 +218,21 @@ export default function SupportChatScreen() {
                         ? styles.msgBubbleMine
                         : isAdmin
                           ? styles.msgBubbleAdmin
-                          : styles.msgBubbleOther,
+                          : isDriver
+                            ? styles.msgBubbleDriver
+                            : styles.msgBubbleUser,
                     ]}
                   >
                     {!isMine && (
-                      <Text
-                        style={[
-                          styles.senderName,
-                          isAdmin && { color: COLORS.warning },
-                        ]}
-                      >
-                        {m.sender_name}{' '}
-                        {isAdmin && <Text style={styles.adminTag}>· Mover</Text>}
-                      </Text>
+                      <View style={styles.bubbleHeader}>
+                        <View style={[styles.roleBadge, { backgroundColor: roleMeta.color }]}>
+                          <Feather name={roleMeta.icon} size={9} color={COLORS.white} />
+                          <Text style={styles.roleBadgeText}>{roleMeta.label}</Text>
+                        </View>
+                        <Text style={[styles.senderName, { color: roleMeta.color }]} numberOfLines={1}>
+                          {m.sender_name}
+                        </Text>
+                      </View>
                     )}
                     <Text style={[styles.msgText, isMine && styles.msgTextMine]}>
                       {m.content}
@@ -253,10 +292,21 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.white,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.lightGray,
-    gap: 12,
+    gap: 10,
+  },
+  subheaderIconWrap: {
+    width: 32, height: 32, borderRadius: 16,
+    backgroundColor: COLORS.primary + '18',
+    alignItems: 'center', justifyContent: 'center',
   },
   subheaderTitle: { fontSize: 14, fontWeight: '700', color: COLORS.black },
-  subheaderSub: { fontSize: 12, color: COLORS.gray, marginTop: 2 },
+  subheaderSub: { fontSize: 11, color: COLORS.gray, marginTop: 2 },
+  statusPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 4,
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10,
+  },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusPillText: { fontSize: 10, fontWeight: '700', letterSpacing: 0.4 },
   resolveBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -267,22 +317,55 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   resolveBtnText: { fontSize: 11, fontWeight: '700', color: COLORS.white },
+
   messagesScroll: { flex: 1 },
   messagesContent: { padding: 12, gap: 6 },
   systemMsg: { alignSelf: 'center', paddingHorizontal: 12, paddingVertical: 6, backgroundColor: COLORS.lightGray, borderRadius: 12, marginVertical: 6 },
   systemMsgText: { fontSize: 11, color: COLORS.darkGray, fontStyle: 'italic' },
+
   msgRow: { flexDirection: 'row', marginVertical: 3 },
   msgRowMine: { justifyContent: 'flex-end' },
-  msgBubble: { maxWidth: '78%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
+  msgBubble: { maxWidth: '82%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
+  // Self — green
   msgBubbleMine: { backgroundColor: COLORS.primary, borderTopRightRadius: 4 },
-  msgBubbleOther: { backgroundColor: COLORS.white, borderTopLeftRadius: 4, borderWidth: 1, borderColor: COLORS.lightGray },
-  msgBubbleAdmin: { backgroundColor: COLORS.warning + '15', borderTopLeftRadius: 4, borderWidth: 1, borderColor: COLORS.warning + '40' },
-  senderName: { fontSize: 11, fontWeight: '700', color: COLORS.darkGray, marginBottom: 2 },
-  adminTag: { fontSize: 10, color: COLORS.warning, fontWeight: '600' },
+  // User — light neutral (blue-gray)
+  msgBubbleUser: {
+    backgroundColor: COLORS.secondary + '0C',
+    borderTopLeftRadius: 4,
+    borderWidth: 1, borderColor: COLORS.secondary + '25',
+  },
+  // Driver — warm yellow tint
+  msgBubbleDriver: {
+    backgroundColor: COLORS.warning + '18',
+    borderTopLeftRadius: 4,
+    borderWidth: 1, borderColor: COLORS.warning + '50',
+  },
+  // Admin — info blue tint (most prominent so user/driver immediately notice replies)
+  msgBubbleAdmin: {
+    backgroundColor: COLORS.info + '15',
+    borderTopLeftRadius: 4,
+    borderWidth: 1, borderColor: COLORS.info + '55',
+  },
+
+  // Header inside each non-self bubble: role badge + sender name.
+  bubbleHeader: {
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    marginBottom: 4, flexWrap: 'wrap',
+  },
+  roleBadge: {
+    flexDirection: 'row', alignItems: 'center', gap: 3,
+    paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8,
+  },
+  roleBadgeText: {
+    color: COLORS.white, fontSize: 9, fontWeight: '700', letterSpacing: 0.4,
+  },
+  senderName: { fontSize: 11, fontWeight: '700', flex: 1 },
+
   msgText: { fontSize: 14, color: COLORS.black, lineHeight: 19 },
   msgTextMine: { color: COLORS.white },
   msgTime: { fontSize: 10, color: COLORS.gray, marginTop: 4, alignSelf: 'flex-end' },
   msgTimeMine: { color: 'rgba(255,255,255,0.8)' },
+
   inputBar: { flexDirection: 'row', alignItems: 'flex-end', padding: 8, gap: 8, backgroundColor: COLORS.white, borderTopWidth: 1, borderTopColor: COLORS.lightGray },
   input: { flex: 1, backgroundColor: COLORS.background, borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10, fontSize: 14, color: COLORS.black, maxHeight: 100 },
   sendBtn: { width: 40, height: 40, borderRadius: 20, backgroundColor: COLORS.primary, alignItems: 'center', justifyContent: 'center' },
