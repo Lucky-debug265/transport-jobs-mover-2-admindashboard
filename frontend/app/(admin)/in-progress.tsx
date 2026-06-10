@@ -10,6 +10,8 @@ import {
   Modal,
   Image,
   Alert,
+  Linking,
+  Platform,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,6 +36,7 @@ interface InProgressJob {
   pickup_location: string;
   dropoff_location: string;
   pickup_photos: string[];
+  dropoff_photos: string[];
   gps_mismatch_at_start?: boolean;
   gps_mismatch_at_arrival?: boolean;
   start_gps_distance_m?: number | null;
@@ -165,7 +168,7 @@ export default function InProgressScreen() {
               <Feather name="inbox" size={56} color={COLORS.lightGray} />
               <Text style={styles.emptyTitle}>No active jobs</Text>
               <Text style={styles.emptyText}>
-                Drivers haven't started any paid jobs yet. Completed jobs are auto-removed 1 hour after completion.
+                Drivers haven&apos;t started any paid jobs yet. Completed jobs are auto-removed 1 hour after completion.
               </Text>
             </View>
           ) : (
@@ -302,6 +305,30 @@ export default function InProgressScreen() {
                       </ScrollView>
                     </View>
                   )}
+
+                  {/* Driver Drop Off Photos — submitted when driver marks
+                      arrival at the drop-off location. Required for admin
+                      verification. Tap a thumbnail to view full screen +
+                      download. */}
+                  {job.dropoff_photos && job.dropoff_photos.length > 0 && (
+                    <View style={[styles.photosSection, styles.photosSectionAlt]}>
+                      <Text style={styles.photosTitle}>
+                        Driver Drop Off Photos ({job.dropoff_photos.length})
+                      </Text>
+                      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                        {job.dropoff_photos.map((uri, idx) => (
+                          <TouchableOpacity
+                            key={idx}
+                            onPress={() => setPhotoViewer(uri)}
+                            activeOpacity={0.8}
+                            style={styles.photoThumb}
+                          >
+                            <Image source={{ uri }} style={styles.photoThumbImg} />
+                          </TouchableOpacity>
+                        ))}
+                      </ScrollView>
+                    </View>
+                  )}
                 </View>
               );
             })
@@ -309,12 +336,43 @@ export default function InProgressScreen() {
         </ScrollView>
       )}
 
-      {/* Photo viewer */}
+      {/* Photo viewer — full-screen, with download button */}
       <Modal visible={!!photoViewer} transparent animationType="fade" onRequestClose={() => setPhotoViewer(null)}>
         <View style={styles.photoViewerOverlay}>
-          <TouchableOpacity style={styles.photoViewerClose} onPress={() => setPhotoViewer(null)}>
-            <Feather name="x" size={28} color={COLORS.white} />
-          </TouchableOpacity>
+          <View style={styles.photoViewerHeader}>
+            <TouchableOpacity
+              style={styles.photoViewerActionBtn}
+              onPress={() => {
+                if (!photoViewer) return;
+                // Download support: on web open a temporary anchor with the
+                // download attribute (base64 data URIs are downloadable as-is).
+                // On native we fall back to Linking to open the image which
+                // most browsers/galleries can save from.
+                try {
+                  if (Platform.OS === 'web' && typeof document !== 'undefined') {
+                    const a = document.createElement('a');
+                    a.href = photoViewer;
+                    a.download = `dropoff_photo_${Date.now()}.jpg`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                  } else {
+                    Linking.openURL(photoViewer).catch(() => {
+                      Alert.alert('Download', 'Long-press the image to save it to your device.');
+                    });
+                  }
+                } catch {
+                  Alert.alert('Download', 'Long-press the image to save it to your device.');
+                }
+              }}
+            >
+              <Feather name="download" size={20} color={COLORS.white} />
+              <Text style={styles.photoViewerActionText}>Download</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.photoViewerClose} onPress={() => setPhotoViewer(null)}>
+              <Feather name="x" size={28} color={COLORS.white} />
+            </TouchableOpacity>
+          </View>
           {photoViewer && (
             <Image source={{ uri: photoViewer }} style={styles.photoViewerImg} resizeMode="contain" />
           )}
@@ -436,7 +494,35 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   photoThumbImg: { width: '100%', height: '100%' },
+  photosSectionAlt: {
+    // Slight tint distinguishes drop-off photos from pickup photos visually.
+    backgroundColor: COLORS.info + '08',
+    marginHorizontal: -12,
+    paddingHorizontal: 12,
+    paddingBottom: 12,
+    borderRadius: 8,
+  },
   photoViewerOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center' },
-  photoViewerClose: { position: 'absolute', top: 50, right: 20, zIndex: 10, padding: 8 },
+  photoViewerHeader: {
+    position: 'absolute',
+    top: 50,
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    zIndex: 10,
+  },
+  photoViewerActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.18)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 22,
+  },
+  photoViewerActionText: { color: COLORS.white, fontSize: 13, fontWeight: '600' },
+  photoViewerClose: { padding: 8 },
   photoViewerImg: { width: '100%', height: '90%' },
 });

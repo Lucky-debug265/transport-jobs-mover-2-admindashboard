@@ -1464,8 +1464,27 @@ async def driver_arrived_at_dropoff(job_id: str, payload: dict = Body(default={}
     if job.get("gps_arrived_at"):
         raise HTTPException(status_code=400, detail="Arrival already marked")
     
+    # Driver MUST upload at least 2 drop-off proof photos before arrival can
+    # be marked. These are surfaced to the admin in the In-Progress dashboard.
+    dropoff_photos = payload.get("dropoff_photos") or []
+    if not isinstance(dropoff_photos, list) or len(dropoff_photos) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="At least 2 drop-off proof photos are required.",
+        )
+    # Best-effort guard: drop empty/invalid entries.
+    dropoff_photos = [p for p in dropoff_photos if isinstance(p, str) and p.strip()]
+    if len(dropoff_photos) < 2:
+        raise HTTPException(
+            status_code=400,
+            detail="At least 2 drop-off proof photos are required.",
+        )
+    
     now = datetime.utcnow()
-    update_doc = {"gps_arrived_at": now}
+    update_doc = {
+        "gps_arrived_at": now,
+        "dropoff_photos": dropoff_photos,
+    }
     driver_lat = payload.get("lat")
     driver_lng = payload.get("lng")
     if isinstance(driver_lat, (int, float)) and isinstance(driver_lng, (int, float)):
@@ -3052,6 +3071,7 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             "pickup_location": job.get("pickup_location", ""),
             "dropoff_location": job.get("dropoff_location", ""),
             "pickup_photos": job.get("pickup_photos", []),
+            "dropoff_photos": job.get("dropoff_photos", []),
             # Phase 2 GPS / scheduler flags
             "gps_mismatch_at_start": bool(job.get("gps_mismatch_at_start", False)),
             "gps_mismatch_at_arrival": bool(job.get("gps_mismatch_at_arrival", False)),

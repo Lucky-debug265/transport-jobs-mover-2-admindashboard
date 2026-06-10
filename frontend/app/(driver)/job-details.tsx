@@ -47,6 +47,11 @@ export default function DriverJobDetailsScreen() {
   const [showPickupPhotoModal, setShowPickupPhotoModal] = useState(false);
   const [pickupPhotos, setPickupPhotos] = useState<string[]>([]);
   const [arriving, setArriving] = useState(false);
+  // Drop-off proof photo modal — driver must upload ≥2 photos before
+  // arrival/drop-off can be marked. Photos are surfaced to admin on the
+  // In-Progress dashboard.
+  const [showDropoffPhotoModal, setShowDropoffPhotoModal] = useState(false);
+  const [dropoffPhotos, setDropoffPhotos] = useState<string[]>([]);
   const [showReportProblem, setShowReportProblem] = useState(false);
 
   const captureGPS = async (): Promise<{ lat: number; lng: number } | null> => {
@@ -176,29 +181,55 @@ export default function DriverJobDetailsScreen() {
   };
 
   const handleArrived = () => {
-    Alert.alert(
-      'Mark Arrived at Dropoff',
-      'Confirm you have arrived at the dropoff location. This starts a 3-hour window for the customer to confirm completion.',
-      [
-        { text: 'Not Yet', style: 'cancel' },
-        {
-          text: 'Yes, I\'ve Arrived',
-          onPress: async () => {
-            setArriving(true);
-            try {
-              const gps = await captureGPS();
-              await jobAPI.driverArrived(id as string, gps?.lat, gps?.lng);
-              Alert.alert('Arrival Logged', 'Customer has been notified. They have 3 hours to confirm completion.');
-              loadJob();
-            } catch (e: any) {
-              Alert.alert('Error', e.response?.data?.detail || 'Failed to mark arrival');
-            } finally {
-              setArriving(false);
-            }
-          },
-        },
-      ]
-    );
+    // Open the drop-off photo upload modal — driver MUST upload ≥2 photos
+    // before arrival can be marked. Photos appear on the admin In-Progress
+    // dashboard as audit evidence.
+    setDropoffPhotos([]);
+    setShowDropoffPhotoModal(true);
+  };
+
+  const pickDropoffPhoto = async () => {
+    if (dropoffPhotos.length >= 5) {
+      Alert.alert('Limit Reached', 'Maximum 5 drop-off photos');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [4, 3],
+      quality: 0.5,
+      base64: true,
+    });
+    if (!result.canceled && result.assets[0].base64) {
+      setDropoffPhotos([...dropoffPhotos, `data:image/jpeg;base64,${result.assets[0].base64}`]);
+    }
+  };
+
+  const removeDropoffPhoto = (index: number) => {
+    setDropoffPhotos(dropoffPhotos.filter((_, i) => i !== index));
+  };
+
+  const submitArrived = async () => {
+    if (dropoffPhotos.length < 2) {
+      Alert.alert('Photos Required', 'Please upload at least 2 drop-off proof photos.');
+      return;
+    }
+    setArriving(true);
+    try {
+      const gps = await captureGPS();
+      await jobAPI.driverArrived(id as string, gps?.lat, gps?.lng, dropoffPhotos);
+      setShowDropoffPhotoModal(false);
+      setDropoffPhotos([]);
+      Alert.alert(
+        'Arrival Logged',
+        'Drop-off photos uploaded and customer notified. They have 3 hours to confirm completion.'
+      );
+      loadJob();
+    } catch (e: any) {
+      Alert.alert('Error', e.response?.data?.detail || 'Failed to mark arrival');
+    } finally {
+      setArriving(false);
+    }
   };
 
   const handleSubmitQuote = async () => {
@@ -802,6 +833,77 @@ export default function DriverJobDetailsScreen() {
               <Feather name="play-circle" size={20} color={COLORS.white} />
               <Text style={styles.confirmStartText}>
                 {startingJob ? 'Starting...' : 'Confirm & Start Job'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Drop-Off Photos Modal — required to mark arrival */}
+      <Modal
+        visible={showDropoffPhotoModal}
+        animationType="slide"
+        transparent
+        onRequestClose={() => !arriving && setShowDropoffPhotoModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Drop-Off Photos</Text>
+              <TouchableOpacity
+                onPress={() => !arriving && setShowDropoffPhotoModal(false)}
+                disabled={arriving}
+              >
+                <Feather name="x" size={24} color={COLORS.darkGray} />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalSubtitle}>
+              Upload at least 2 photos of the items at the drop-off location as
+              proof of delivery. These are visible to admin for verification.
+            </Text>
+
+            <View style={styles.photosRow}>
+              {dropoffPhotos.map((uri, idx) => (
+                <View key={idx} style={styles.photoThumb}>
+                  <Image source={{ uri }} style={styles.photoThumbImg} />
+                  <TouchableOpacity
+                    style={styles.photoRemoveBtn}
+                    onPress={() => removeDropoffPhoto(idx)}
+                    disabled={arriving}
+                  >
+                    <Feather name="x" size={14} color={COLORS.white} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {dropoffPhotos.length < 5 && (
+                <TouchableOpacity
+                  style={styles.addPhotoBtn}
+                  onPress={pickDropoffPhoto}
+                  disabled={arriving}
+                >
+                  <Feather name="camera" size={26} color={COLORS.primary} />
+                  <Text style={styles.addPhotoText}>Add</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
+            <Text style={styles.photoCountText}>
+              {dropoffPhotos.length} uploaded (minimum 2 required)
+            </Text>
+
+            <TouchableOpacity
+              style={[
+                styles.confirmStartBtn,
+                dropoffPhotos.length < 2 && styles.confirmStartBtnDisabled,
+              ]}
+              onPress={submitArrived}
+              disabled={arriving || dropoffPhotos.length < 2}
+              activeOpacity={0.8}
+            >
+              <Feather name="map-pin" size={20} color={COLORS.white} />
+              <Text style={styles.confirmStartText}>
+                {arriving ? 'Submitting...' : 'Confirm Drop-Off'}
               </Text>
             </TouchableOpacity>
           </View>

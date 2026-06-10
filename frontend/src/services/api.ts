@@ -88,8 +88,8 @@ export const jobAPI = {
   driverCancel: (id: string) => api.post(`/driver/jobs/${id}/cancel`),
   driverStart: (id: string, pickup_photos: string[], lat?: number, lng?: number) =>
     api.post(`/driver/jobs/${id}/start`, { pickup_photos, lat, lng }),
-  driverArrived: (id: string, lat?: number, lng?: number) =>
-    api.post(`/driver/jobs/${id}/arrived`, { lat, lng }),
+  driverArrived: (id: string, lat?: number, lng?: number, dropoffPhotos?: string[]) =>
+    api.post(`/driver/jobs/${id}/arrived`, { lat, lng, dropoff_photos: dropoffPhotos }),
   // Disputes (Phase 3)
   openDispute: (job_id: string, description: string, photos: string[] = []) =>
     api.post(`/jobs/${job_id}/disputes`, { description, photos }),
