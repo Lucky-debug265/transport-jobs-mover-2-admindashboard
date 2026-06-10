@@ -703,8 +703,10 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
-        {/* Cancel Job Button — only when assigned/paid and not completed */}
-        {isMyQuoteAccepted && job.status !== 'completed' && (
+        {/* Cancel Job Button — only before the driver has started the job.
+            Once started (`job.job_started`), cancellation is no longer
+            allowed from the driver side; they must complete or use dispute. */}
+        {isMyQuoteAccepted && !job.job_started && job.status !== 'completed' && (
           <TouchableOpacity
             style={styles.cancelJobBtn}
             onPress={handleCancelJob}
