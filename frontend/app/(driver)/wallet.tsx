@@ -70,7 +70,10 @@ export default function DriverWalletScreen() {
     setWithdrawing(true);
     try {
       await driverAPI.requestWithdrawal(amount);
-      Alert.alert('Success', 'Withdrawal request submitted');
+      Alert.alert(
+        'Withdrawal processed',
+        'It may take 3 to 5 days depending on the bank you using.'
+      );
       setWithdrawAmount('');
       loadData();
     } catch (error: any) {
@@ -122,7 +125,7 @@ export default function DriverWalletScreen() {
           <View style={styles.withdrawInfo}>
             <Feather name="info" size={16} color={COLORS.info} />
             <Text style={styles.withdrawInfoText}>
-              Withdrawals available on Mon, Tue, Thu from 8am-5pm
+              Withdrawals available on Mon, Tue, Thu (any time of day)
             </Text>
           </View>
           <Input

@@ -953,13 +953,13 @@ async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depen
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can request withdrawals")
     
-    # Check if it's Monday, Tuesday, or Thursday between 8am-5pm
+    # Check if it's Monday, Tuesday, or Thursday (any time of day).
+    # NOTE: The 8am–5pm time window was intentionally removed. Drivers can now
+    # request withdrawals at any time on the eligible days; banks still take
+    # 3–5 business days to actually transfer funds.
     now = datetime.utcnow()
     if now.weekday() not in [0, 1, 3]:  # Monday=0, Tuesday=1, Thursday=3
         raise HTTPException(status_code=400, detail="Withdrawals only allowed on Mondays, Tuesdays, and Thursdays")
-
-    if now.hour < 8 or now.hour >= 17:
-        raise HTTPException(status_code=400, detail="Withdrawals only allowed between 8am and 5pm")
     
     driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
     if driver.get("available_balance", 0) < data.amount:
