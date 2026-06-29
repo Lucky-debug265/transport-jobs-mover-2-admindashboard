@@ -18,6 +18,7 @@ import { COLORS, SIZES } from '../src/constants/theme';
 import { Header } from '../src/components/Header';
 import { supportAPI } from '../src/services/api';
 import { useAuthStore } from '../src/store/authStore';
+import { formatLocalTime } from '../src/utils/relativeTime';
 
 interface Msg {
   id: string;
@@ -28,6 +29,10 @@ interface Msg {
   photos?: string[];
   created_at: string;
 }
+
+// Timestamp handling: backend stores naive UTC; the shared `formatLocalTime`
+// helper appends Z so toLocaleTimeString renders in the device's actual
+// time zone instead of mis-parsing it as local.
 
 export default function SupportChatScreen() {
   const insets = useSafeAreaInsets();
@@ -214,13 +219,7 @@ export default function SupportChatScreen() {
                   <View
                     style={[
                       styles.msgBubble,
-                      isMine
-                        ? styles.msgBubbleMine
-                        : isAdmin
-                          ? styles.msgBubbleAdmin
-                          : isDriver
-                            ? styles.msgBubbleDriver
-                            : styles.msgBubbleUser,
+                      isMine ? styles.msgBubbleMine : styles.msgBubbleOther,
                     ]}
                   >
                     {!isMine && (
@@ -238,7 +237,7 @@ export default function SupportChatScreen() {
                       {m.content}
                     </Text>
                     <Text style={[styles.msgTime, isMine && styles.msgTimeMine]}>
-                      {new Date(m.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {formatLocalTime(m.created_at)}
                     </Text>
                   </View>
                 </View>
@@ -326,25 +325,17 @@ const styles = StyleSheet.create({
   msgRow: { flexDirection: 'row', marginVertical: 3 },
   msgRowMine: { justifyContent: 'flex-end' },
   msgBubble: { maxWidth: '82%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
-  // Self — green
+  // Self — solid green, right-aligned.
   msgBubbleMine: { backgroundColor: COLORS.primary, borderTopRightRadius: 4 },
-  // User — light neutral (blue-gray)
-  msgBubbleUser: {
-    backgroundColor: COLORS.secondary + '0C',
-    borderTopLeftRadius: 4,
-    borderWidth: 1, borderColor: COLORS.secondary + '25',
-  },
-  // Driver — warm yellow tint
-  msgBubbleDriver: {
-    backgroundColor: COLORS.warning + '18',
-    borderTopLeftRadius: 4,
-    borderWidth: 1, borderColor: COLORS.warning + '50',
-  },
-  // Admin — info blue tint (most prominent so user/driver immediately notice replies)
-  msgBubbleAdmin: {
+  // Everyone else — soft lavender/blue tint. The role badge (user / driver /
+  // MOVER ADMIN) inside the bubble identifies who is speaking, so we don't
+  // need to tint backgrounds differently per role. Keeps the chat looking
+  // identical across user / driver / admin viewing surfaces.
+  msgBubbleOther: {
     backgroundColor: COLORS.info + '15',
     borderTopLeftRadius: 4,
-    borderWidth: 1, borderColor: COLORS.info + '55',
+    borderWidth: 1,
+    borderColor: COLORS.info + '40',
   },
 
   // Header inside each non-self bubble: role badge + sender name.

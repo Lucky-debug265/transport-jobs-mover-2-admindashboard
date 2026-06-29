@@ -59,3 +59,28 @@ export function useNow(intervalMs: number = 30_000): Date {
   }, [intervalMs]);
   return now;
 }
+
+/**
+ * Format a backend ISO timestamp as a local wall-clock time (e.g. "10:03 PM").
+ * Backend stores naive UTC; `parseServerDate` appends Z so toLocale* uses the
+ * device's actual time zone.
+ */
+export function formatLocalTime(
+  dateStr: string | Date | null | undefined,
+): string {
+  const d = parseServerDate(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+/**
+ * Format a backend ISO timestamp as a local date+time string for list rows
+ * (e.g. "29 Jun 2026, 22:03"). Honours the device locale.
+ */
+export function formatLocalDateTime(
+  dateStr: string | Date | null | undefined,
+): string {
+  const d = parseServerDate(dateStr);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString();
+}

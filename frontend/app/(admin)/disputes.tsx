@@ -20,6 +20,7 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { formatLocalDateTime } from '../../src/utils/relativeTime';
 
 interface Dispute {
   id: string;
@@ -130,7 +131,7 @@ export default function AdminDisputesScreen() {
         </View>
         <View style={styles.row}>
           <Feather name="clock" size={14} color={COLORS.gray} />
-          <Text style={styles.rowText}>{new Date(d.created_at).toLocaleString()}</Text>
+          <Text style={styles.rowText}>{formatLocalDateTime(d.created_at)}</Text>
         </View>
 
         <View style={styles.descBox}>
@@ -152,7 +153,7 @@ export default function AdminDisputesScreen() {
           <View style={styles.resolutionBox}>
             <Text style={styles.resolutionLabel}>Resolution</Text>
             <Text style={styles.resolutionText}>{d.resolution_notes}</Text>
-            {d.resolved_at && <Text style={styles.metaText}>{new Date(d.resolved_at).toLocaleString()}</Text>}
+            {d.resolved_at && <Text style={styles.metaText}>{formatLocalDateTime(d.resolved_at)}</Text>}
           </View>
         )}
 
@@ -195,7 +196,7 @@ export default function AdminDisputesScreen() {
           <Text style={styles.rowText} numberOfLines={1}>{c.last_message_preview}</Text>
         </View>
         <View style={[styles.row, { justifyContent: 'space-between' }]}>
-          <Text style={styles.metaText}>{new Date(c.last_message_at).toLocaleString()}</Text>
+          <Text style={styles.metaText}>{formatLocalDateTime(c.last_message_at)}</Text>
           {c.unread_admin > 0 && (
             <View style={styles.unreadBadge}>
               <Text style={styles.unreadBadgeText}>{c.unread_admin} new</Text>

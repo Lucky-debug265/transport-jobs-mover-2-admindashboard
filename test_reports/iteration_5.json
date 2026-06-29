@@ -1,0 +1,36 @@
+{
+  "summary": "Verified support-chat bubble color scheme + timezone-aware timestamp fix end-to-end. Backend (5/5 pytest) confirms naive UTC ISO timestamps without Z suffix as expected. Frontend (Playwright with timezone emulation = America/New_York, UTC-4) confirms: (1) own messages render as solid GREEN right-aligned bubbles; (2) admin replies render as lavender/blue-tinted left-aligned bubbles with 'MOVER ADMIN' shield badge inside the bubble; (3) NO yellow/warning bubbles anywhere — only badges differ by role; (4) formatLocalTime helper produces correct device-local wall-clock time — messages stored at 22:03/22:04/22:16 UTC display as 06:03 PM / 06:04 PM / 06:16 PM in NY tz, exactly matching new Date(created_at + 'Z').toLocaleTimeString(); (5) admin disputes screen uses formatLocalDateTime — dispute created_at 2026-06-01T19:31:14 UTC correctly shown as '6/1/2026, 3:31:14 PM' in NY tz; (6) regression: system message ('Sarah Johnson started a support chat…') still renders centered with the italic style; resolve banner & Resolve button still appear on active chats.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_support_chat_timestamps.py",
+    "/app/test_reports/pytest/support_chat_timestamps.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "support-chat.tsx correctly uses formatLocalTime(m.created_at) and the new msgBubbleOther style for all non-self bubbles — confirmed lavender (COLORS.info + '15' bg with COLORS.info + '40' border).",
+    "disputes.tsx correctly imports and uses formatLocalDateTime for both dispute.created_at, dispute.resolved_at, and chat.last_message_at.",
+    "parseServerDate in /app/frontend/src/utils/relativeTime.ts correctly detects existing Z/offset suffix (regex /Z$|[+-]\\d{2}:?\\d{2}$/) and appends 'Z' only when missing — backward-compatible with any field that already had a zone.",
+    "Pre-existing Expo warning floods logs: 'shadow* style props are deprecated. Use boxShadow.' — not in scope for this fix but should be migrated app-wide. Affects multiple screens (not introduced by this change)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_support_chat_timestamps.py (new test file)"
+  ],
+  "success_rate": {
+    "backend": "100% (5/5 pytest tests pass)",
+    "frontend": "100% (bubble colors, role badges, system msg, resolve banner, timezone-correct timestamps all verified — incl. NY-tz emulation showing 06:xx PM for 22:xx UTC backend data)"
+  },
+  "seed_data_creation": "Test created/re-used general support chat for sarah@test.com (id=6a42eb9d9fd7b35d613d2bf4) with TEST_-prefixed messages from both user and admin to exercise role rendering.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend timestamps for support-chat & admin disputes are naive UTC ISO strings without Z (e.g. '2026-06-29T22:13:00.000000'). Frontend MUST use parseServerDate/formatLocalTime/formatLocalDateTime from src/utils/relativeTime.ts to render correctly across timezones. Playwright timezone emulation (timezone_id='America/New_York') is required to actually detect the bug in this preview env — the container browser defaults to UTC where buggy and correct outputs are identical. Test credentials in /app/memory/test_credentials.md — admin uses /api/auth/admin/login endpoint and JSON field is 'token' (not 'access_token').",
+  "rca_of_issue": "Original bug: Backend stored chat.created_at via datetime.utcnow().isoformat() — produces naive ISO with no zone suffix. JS new Date(naiveStr).toLocaleTimeString() interprets naive ISO 8601 with time component as LOCAL time, so a device in any non-UTC zone showed wrong wall-clock time (e.g. status bar 00:03 but message 10:03 PM in the bug report). Fix appends 'Z' before parsing (parseServerDate), so toLocaleTimeString correctly converts UTC→device-local. Bubble cosmetic bug RCA: per-role bubble backgrounds (warning yellow for driver, secondary for user, etc) were inconsistent — fix unifies all non-self bubbles under msgBubbleOther (lavender) and conveys sender role via badge inside the bubble. Verification reproduced original buggy behavior in NY-tz emulation: parseServerDate('2026-06-29T22:13:00.000000') → 06:13 PM (correct), new Date('2026-06-29T22:13:00.000000') → 10:13 PM (buggy)."
+}
