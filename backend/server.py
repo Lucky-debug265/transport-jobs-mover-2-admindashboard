@@ -5076,6 +5076,168 @@ async def check_auto_complete_jobs():
         logger.exception(f"check_auto_complete_jobs failed: {e}")
 
 
+async def auto_resolve_stale_support():
+    """Every 30 min: auto-resolve active support chats AND open disputes that
+    have been idle for more than 2 days (no new messages / no activity).
+
+    Rationale: if neither the user nor the driver has replied for >48h after
+    the last admin reply, treat the case as effectively concluded so admins
+    aren't left with a graveyard of forgotten threads. A system message is
+    posted to the chat for traceability; the linked dispute (if any) is
+    cascade-resolved with a clear resolution note.
+    """
+    try:
+        now = datetime.utcnow()
+        threshold = now - timedelta(days=2)
+
+        # --- 1) Stale active support chats ---
+        stale_chats = await db.support_chats.find({
+            "status": "active",
+            "last_message_at": {"$lte": threshold, "$ne": None},
+        }).to_list(500)
+
+        for chat in stale_chats:
+            chat_id = str(chat["_id"])
+            # Mark chat resolved (system-initiated). resolved_by_type='system'
+            # so the audit log / Resolved list can distinguish auto-closes.
+            await db.support_chats.update_one(
+                {"_id": chat["_id"]},
+                {"$set": {
+                    "status": "resolved",
+                    "resolved_at": now,
+                    "resolved_by_id": "system",
+                    "resolved_by_type": "system",
+                    "last_message_at": now,
+                    "last_message_preview": "Auto-resolved (no reply for 2+ days).",
+                }}
+            )
+
+            # Drop a system message into the chat for trail.
+            try:
+                await db.support_messages.insert_one({
+                    "chat_id": chat_id,
+                    "sender_id": "system",
+                    "sender_type": "system",
+                    "sender_name": "Mover",
+                    "content": "This chat was automatically resolved because there was no reply for 2 days. Please open a new chat if you still need help.",
+                    "created_at": now,
+                })
+            except Exception:
+                # Some installs keep messages inline on the chat doc — fall
+                # back to $push so we never silently lose the audit trail.
+                try:
+                    await db.support_chats.update_one(
+                        {"_id": chat["_id"]},
+                        {"$push": {"messages": {
+                            "id": str(uuid.uuid4()),
+                            "sender_id": "system",
+                            "sender_type": "system",
+                            "sender_name": "Mover",
+                            "content": "This chat was automatically resolved because there was no reply for 2 days.",
+                            "created_at": now.isoformat(),
+                        }}}
+                    )
+                except Exception:
+                    pass
+
+            # Cascade-resolve any linked open dispute.
+            dispute_id = chat.get("dispute_id")
+            if dispute_id:
+                try:
+                    dispute = await db.disputes.find_one({"_id": ObjectId(dispute_id)})
+                    if dispute and dispute.get("status") == "open":
+                        await db.disputes.update_one(
+                            {"_id": ObjectId(dispute_id)},
+                            {"$set": {
+                                "status": "resolved",
+                                "resolved_at": now,
+                                "resolved_by": "system",
+                                "resolution_notes": "Auto-resolved: no reply for 2+ days on the linked support chat.",
+                            }}
+                        )
+                        # Clear has_open_dispute on the job if no other open disputes remain.
+                        job_id = dispute.get("job_id")
+                        if job_id:
+                            other_open = await db.disputes.find_one({"job_id": job_id, "status": "open"})
+                            if not other_open:
+                                try:
+                                    await db.jobs.update_one(
+                                        {"_id": ObjectId(job_id)},
+                                        {"$set": {"has_open_dispute": False}},
+                                    )
+                                except Exception:
+                                    pass
+                except Exception as e:
+                    logger.warning(f"auto_resolve_stale_support: failed dispute cascade {dispute_id}: {e}")
+
+            await db.audit_logs.insert_one({
+                "actor_id": "system",
+                "actor_type": "system",
+                "action": "auto_resolve_support_chat",
+                "entity": "support_chat",
+                "entity_id": chat_id,
+                "details": {"reason": "no_reply_2d", "last_message_at": chat.get("last_message_at").isoformat() if isinstance(chat.get("last_message_at"), datetime) else chat.get("last_message_at")},
+                "created_at": now,
+            })
+
+        if stale_chats:
+            logger.info(
+                f"auto_resolve_stale_support: auto-resolved {len(stale_chats)} support chat(s) idle >2d"
+            )
+
+        # --- 2) Open disputes WITHOUT a linked chat (or whose chat we just
+        # resolved already cascaded). We additionally close any orphan
+        # open-dispute whose own `created_at` is older than 2 days, since
+        # those have no chat activity to track. ---
+        stale_disputes = await db.disputes.find({
+            "status": "open",
+            "$or": [
+                {"chat_id": None},
+                {"chat_id": {"$exists": False}},
+            ],
+            "created_at": {"$lte": threshold, "$ne": None},
+        }).to_list(500)
+
+        for d in stale_disputes:
+            d_id = d["_id"]
+            await db.disputes.update_one(
+                {"_id": d_id},
+                {"$set": {
+                    "status": "resolved",
+                    "resolved_at": now,
+                    "resolved_by": "system",
+                    "resolution_notes": "Auto-resolved: no activity for 2+ days.",
+                }}
+            )
+            job_id = d.get("job_id")
+            if job_id:
+                other_open = await db.disputes.find_one({"job_id": job_id, "status": "open"})
+                if not other_open:
+                    try:
+                        await db.jobs.update_one(
+                            {"_id": ObjectId(job_id)},
+                            {"$set": {"has_open_dispute": False}},
+                        )
+                    except Exception:
+                        pass
+            await db.audit_logs.insert_one({
+                "actor_id": "system",
+                "actor_type": "system",
+                "action": "auto_resolve_dispute",
+                "entity": "dispute",
+                "entity_id": str(d_id),
+                "details": {"reason": "no_activity_2d"},
+                "created_at": now,
+            })
+
+        if stale_disputes:
+            logger.info(
+                f"auto_resolve_stale_support: auto-resolved {len(stale_disputes)} orphan open dispute(s) idle >2d"
+            )
+    except Exception as e:
+        logger.exception(f"auto_resolve_stale_support failed: {e}")
+
+
 async def cleanup_old_resolved_support():
     """Hourly cleanup: delete support chats AND linked dispute records that
     were resolved more than 30 days ago. Messages stored inline in chats are
@@ -5132,6 +5294,15 @@ async def start_scheduler():
         return
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
+    # Auto-resolve support chats / disputes that have been idle for >2 days.
+    # Runs every 30 min so the lag is at most that.
+    scheduler.add_job(
+        auto_resolve_stale_support,
+        "interval",
+        minutes=30,
+        id="auto_resolve_stale_support",
+        replace_existing=True,
+    )
     # 30-day retention sweep for resolved support chats + disputes. Runs once
     # an hour; cheap because it only inspects already-resolved rows.
     scheduler.add_job(
@@ -5142,7 +5313,7 @@ async def start_scheduler():
         replace_existing=True,
     )
     scheduler.start()
-    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 30-day support cleanup (hourly)")
+    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 2-day stale support auto-resolve (30 min) + 30-day support cleanup (hourly)")
 
 # Include router and middleware
 app.include_router(api_router)

@@ -1,0 +1,38 @@
+{
+  "summary": "Verified auto_resolve_stale_support end-to-end. 8/8 pytest pass: (1) stale active chat (last_message_at = now-3d) flips to status='resolved' with resolved_by_type='system', resolved_at set, and a system-authored message ('automatically resolved because there was no reply for 2 days') is appended via db.support_messages; (2) recent chat (last_message_at = now-1d) stays UNTOUCHED (status='active'); (3) cascade: stale chat with dispute_id triggers dispute -> status='resolved', resolved_by='system', resolution_notes='Auto-resolved: no reply for 2+ days on the linked support chat.', AND the linked job's has_open_dispute flag flips to False when no other open disputes remain; (4) orphan open dispute (no chat_id, created_at = now-3d) auto-resolved with resolution_notes EXACTLY 'Auto-resolved: no activity for 2+ days.'; (5) orphan open dispute (no chat_id, created_at = now-1d) stays open; (6) scheduler log /var/log/supervisor/backend.err.log confirmed: 'Added job \"auto_resolve_stale_support\" to job store \"default\"' AND startup line 'Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 2-day stale support auto-resolve (30 min) + 30-day support cleanup (hourly)'; (7) regression: already-resolved chat with resolved_by_type='admin' and resolved_at set 5 days ago is NOT re-touched (resolved_by_type stays 'admin', resolved_at unchanged within <1s tolerance); (8) regression: manual POST /api/support/chats/{id}/resolve as admin still flips status='resolved' with resolved_by_type='admin' and resolved_at set.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_auto_resolve_stale_support.py",
+    "/app/test_reports/pytest/auto_resolve_stale_support.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "auto_resolve_stale_support (server.py:5079) correctly filters {'status':'active','last_message_at':{'$lte': now-2d, '$ne': None}} so chats with last_message_at=None are NOT auto-resolved by mistake.",
+    "Cascade dispute path correctly guards on dispute.status=='open' before update, preventing double-resolution of already-closed disputes.",
+    "Orphan dispute branch uses {'$or':[{'chat_id': None},{'chat_id':{'$exists':False}}]} so disputes that have a chat_id (even resolved) are not mistakenly re-processed in the orphan loop.",
+    "System message content uses 'automatically resolved because there was no reply for 2 days' — matches review-request expected substring.",
+    "Job has_open_dispute is only cleared after re-checking for OTHER open disputes on the same job_id — correct behavior for jobs with multiple disputes.",
+    "Already-resolved chats are filtered out at the query level ({'status':'active'}), so resolved_by_type and resolved_at on prior admin-resolved chats are guaranteed untouched."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_auto_resolve_stale_support.py (new test file with 8 pytest cases)"
+  ],
+  "success_rate": {
+    "backend": "100% (8/8 pytest tests pass)",
+    "frontend": "N/A (backend-only testing requested)"
+  },
+  "seed_data_creation": "All seeds inserted directly via motor with TEST_-prefixed subjects/descriptions and 'test_user_*' user_ids. Each test class teardown removes its inserted_id docs from db.support_chats, db.support_messages, db.disputes, db.jobs. Manual-resolve regression seeded one fresh active chat for sarah@test.com via POST /api/support/chats and deleted it in teardown.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "auto_resolve_stale_support is importable as `from server import auto_resolve_stale_support` and is awaitable. Test must export EXPO_PUBLIC_BACKEND_URL before invoking pytest (not just EXPO_BACKEND_URL — frontend/.env uses the EXPO_PUBLIC_ prefix). Backdate last_message_at/created_at via motor with datetime.utcnow() - timedelta(days=N). Auto-resolve runs every 30 min via apscheduler (id='auto_resolve_stale_support'). Manual resolve endpoint is POST /api/support/chats/{id}/resolve and uses /api/auth/admin/login (JSON field 'token').",
+  "rca_of_issue": "N/A — feature works as designed. No issues found."
+}
