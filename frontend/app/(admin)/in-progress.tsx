@@ -29,6 +29,7 @@ interface InProgressJob {
   item_type: string;
   status: string;
   pickup_checkbox: boolean;
+  driver_dropoff_checkbox: boolean;
   complete_checkbox: boolean;
   badge: string;
   started_at: string | null;
@@ -273,11 +274,29 @@ export default function InProgressScreen() {
                     </View>
                   )}
 
-                  {/* Checkboxes */}
+                  {/* Checkboxes — Pickup (driver action), Driver Drop-Off
+                      (auto-ticked when driver uploads ≥2 dropoff photos),
+                      and Complete (admin/user confirmation). The drop-off
+                      box is intentionally read-only because it's tied 1:1
+                      to the driver's photo proof submission. */}
                   <View style={styles.checkboxRow}>
                     <View style={styles.checkboxItem}>
                       {renderCheckbox(job, 'pickup')}
                       <Text style={styles.checkboxLabel}>Pickup</Text>
+                    </View>
+                    <View style={styles.checkboxItem}>
+                      <View
+                        style={[
+                          styles.checkbox,
+                          styles.checkboxReadonly,
+                          job.driver_dropoff_checkbox && styles.checkboxChecked,
+                        ]}
+                      >
+                        {job.driver_dropoff_checkbox && (
+                          <Feather name="check" size={14} color={COLORS.white} />
+                        )}
+                      </View>
+                      <Text style={styles.checkboxLabel}>Driver Drop-Off</Text>
                     </View>
                     <View style={styles.checkboxItem}>
                       {renderCheckbox(job, 'complete')}
@@ -477,6 +496,12 @@ const styles = StyleSheet.create({
   checkboxChecked: {
     backgroundColor: COLORS.primary,
     borderColor: COLORS.primary,
+  },
+  checkboxReadonly: {
+    // Read-only indicator — slightly muted border to signal that this is
+    // auto-driven by the driver's drop-off photo submission and cannot be
+    // toggled by the admin directly.
+    borderStyle: 'dashed',
   },
   checkboxLabel: { fontSize: 13, color: COLORS.darkGray, fontWeight: '600' },
   photosSection: {

@@ -474,6 +474,12 @@ async def register(request: Request, data: UserRegister):
     
     country_data = COUNTRIES_DATA.get(data.country, {"currency": "USD", "symbol": "$"})
     
+    # Email verification — every new account gets a 6-digit code that must
+    # be confirmed before they can log in. Sent from info@wheelymovers.org.
+    import random
+    verification_code = f"{random.randint(0, 999999):06d}"
+    verification_expires = datetime.utcnow() + timedelta(hours=24)
+    
     user_doc = {
         "full_name": data.full_name.strip(),
         "surname": data.surname.strip(),
@@ -489,6 +495,13 @@ async def register(request: Request, data: UserRegister):
         "created_at": datetime.utcnow(),
         "is_verified": data.user_type == "user",  # Users are auto-verified, drivers need verification
         "verification_status": "approved" if data.user_type == "user" else "pending",
+        # NEW: account-email verification fields (separate from the driver's
+        # document verification). Both users AND drivers must verify their
+        # email before they can log in.
+        "email_verified": False,
+        "email_verification_code": verification_code,
+        "email_verification_expires_at": verification_expires,
+        "email_verification_attempts": 0,
         "profile_photo": None,
         "phone": data.phone,
         "wallet_balance": 0.0,
@@ -515,36 +528,168 @@ async def register(request: Request, data: UserRegister):
     result = await db.users.insert_one(user_doc)
     user_doc['id'] = str(result.inserted_id)
     
-    token = create_access_token({"user_id": str(result.inserted_id), "user_type": data.user_type})
-    
-    # Send welcome email (non-blocking)
-    welcome_body = f"""
+    # Send verification email FIRST. The full welcome email is sent only
+    # after the user confirms their address via POST /auth/verify-email.
+    verify_body = f"""
         <p>Hi {data.full_name},</p>
-        <p>Welcome to Mover! Your account has been created successfully.</p>
-        <p><strong>Account Type:</strong> {'Moving Customer' if data.user_type == 'user' else 'Driver'}</p>
-        <p><strong>Location:</strong> {data.province}, {data.country}</p>
-        {'<p>As a driver, please complete your verification to start receiving jobs.</p>' if data.user_type == 'driver' else '<p>You can now start posting jobs and get quotes from nearby drivers!</p>'}
+        <p>Welcome to Mover! To finish creating your account, please confirm
+        your email address by entering this code in the app:</p>
+        <div style="background:#16A34A;color:#FFFFFF;font-size:28px;
+                    font-weight:700;letter-spacing:6px;text-align:center;
+                    padding:18px;border-radius:8px;margin:20px 0;">
+            {verification_code}
+        </div>
+        <p>This code expires in 24 hours. If you didn't sign up for Mover,
+        you can safely ignore this email.</p>
     """
     asyncio.create_task(send_email(
-        data.email,
-        "Welcome to Mover!",
-        email_template("Welcome to Mover!", welcome_body)
+        email,
+        "Verify your Mover account",
+        email_template("Verify your email", verify_body),
+        category="transactional",
     ))
     
+    # Do NOT issue an access token yet — the account must be verified first.
     return {
-        "message": "Registration successful",
+        "message": "Registration successful — please verify your email.",
+        "requires_email_verification": True,
+        "email": email,
+        "user_type": data.user_type,
+    }
+
+
+# ─── Email verification ─────────────────────────────────────────────────
+class EmailVerifyRequest(BaseModel):
+    email: EmailStr
+    code: str
+
+
+class EmailResendRequest(BaseModel):
+    email: EmailStr
+
+
+@api_router.post("/auth/verify-email")
+@limiter.limit("10/minute")
+async def verify_email(request: Request, data: EmailVerifyRequest):
+    """Confirm the 6-digit code emailed to the user at registration.
+
+    On success: flips `email_verified` to True, clears the code, issues a
+    fresh auth token, and fires off the post-verification welcome email.
+    """
+    email = data.email.strip().lower()
+    code = (data.code or "").strip()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found")
+    if user.get("email_verified"):
+        # Already verified — idempotent success so the frontend can continue.
+        token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+        return {"message": "Email already verified", "token": token}
+    
+    expected = user.get("email_verification_code") or ""
+    expires_at = user.get("email_verification_expires_at")
+    if not expected:
+        raise HTTPException(status_code=400, detail="No verification code on file. Please request a new one.")
+    if isinstance(expires_at, datetime) and datetime.utcnow() > expires_at:
+        raise HTTPException(status_code=400, detail="Verification code has expired. Please request a new one.")
+    
+    attempts = int(user.get("email_verification_attempts") or 0)
+    if attempts >= 6:
+        raise HTTPException(status_code=429, detail="Too many incorrect attempts. Please request a new code.")
+    
+    if code != expected:
+        await db.users.update_one(
+            {"_id": user["_id"]},
+            {"$inc": {"email_verification_attempts": 1}}
+        )
+        raise HTTPException(status_code=400, detail="Incorrect verification code")
+    
+    await db.users.update_one(
+        {"_id": user["_id"]},
+        {
+            "$set": {"email_verified": True, "email_verified_at": datetime.utcnow()},
+            "$unset": {
+                "email_verification_code": "",
+                "email_verification_expires_at": "",
+                "email_verification_attempts": "",
+            },
+        }
+    )
+    
+    # Now (and only now) send the proper welcome email.
+    welcome_body = f"""
+        <p>Hi {user.get('full_name', '')},</p>
+        <p>Your email is verified — welcome to Mover! Your account is ready.</p>
+        <p><strong>Account Type:</strong> {'Moving Customer' if user['user_type'] == 'user' else 'Driver'}</p>
+        <p><strong>Location:</strong> {user.get('province', '')}, {user.get('country', '')}</p>
+        {'<p>As a driver, please complete your verification documents in the app to start receiving jobs.</p>' if user['user_type'] == 'driver' else '<p>You can now start posting jobs and getting quotes from nearby drivers!</p>'}
+    """
+    asyncio.create_task(send_email(
+        email,
+        "Welcome to Mover!",
+        email_template("Welcome to Mover!", welcome_body),
+        category="transactional",
+    ))
+    
+    token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+    return {
+        "message": "Email verified successfully",
         "token": token,
         "user": {
-            "id": str(result.inserted_id),
-            "email": data.email,
-            "full_name": data.full_name,
-            "user_type": data.user_type,
-            "is_verified": user_doc["is_verified"],
-            "verification_status": user_doc["verification_status"],
-            "currency": user_doc["currency"],
-            "currency_symbol": user_doc["currency_symbol"]
-        }
+            "id": str(user['_id']),
+            "email": user['email'],
+            "full_name": user['full_name'],
+            "user_type": user['user_type'],
+            "is_verified": user.get('is_verified', False),
+            "verification_status": user.get('verification_status', 'pending'),
+            "country": user.get('country'),
+            "province": user.get('province'),
+            "currency": user.get('currency', 'USD'),
+            "currency_symbol": user.get('currency_symbol', '$'),
+        },
     }
+
+
+@api_router.post("/auth/resend-verification")
+@limiter.limit("3/minute")
+async def resend_verification(request: Request, data: EmailResendRequest):
+    """Generate a new verification code and email it. Rate-limited."""
+    email = data.email.strip().lower()
+    user = await db.users.find_one({"email": email})
+    if not user:
+        # Don't leak whether the email exists.
+        return {"message": "If the address exists, a new code has been sent."}
+    if user.get("email_verified"):
+        return {"message": "This email is already verified."}
+    
+    import random
+    new_code = f"{random.randint(0, 999999):06d}"
+    await db.users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {
+            "email_verification_code": new_code,
+            "email_verification_expires_at": datetime.utcnow() + timedelta(hours=24),
+            "email_verification_attempts": 0,
+        }}
+    )
+    
+    body = f"""
+        <p>Hi {user.get('full_name', '')},</p>
+        <p>Here's a fresh verification code for your Mover account:</p>
+        <div style="background:#16A34A;color:#FFFFFF;font-size:28px;
+                    font-weight:700;letter-spacing:6px;text-align:center;
+                    padding:18px;border-radius:8px;margin:20px 0;">
+            {new_code}
+        </div>
+        <p>Expires in 24 hours.</p>
+    """
+    asyncio.create_task(send_email(
+        email,
+        "Your new Mover verification code",
+        email_template("Verify your email", body),
+        category="transactional",
+    ))
+    return {"message": "A new code has been sent."}
 
 @api_router.post("/auth/login")
 @limiter.limit("5/minute")
@@ -564,6 +709,19 @@ async def login(request: Request, data: UserLogin):
     
     if not verify_password(password, user['password']):
         raise HTTPException(status_code=401, detail="Invalid email or password")
+    
+    # Block login until the user has confirmed their email address. Existing
+    # accounts that pre-date this feature (`email_verified` missing) are
+    # treated as verified to avoid locking out everyone retroactively.
+    if user.get("email_verified") is False:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "message": "Please verify your email before signing in.",
+                "requires_email_verification": True,
+                "email": user.get("email"),
+            },
+        )
     
     if user.get("is_blocked"):
         blocked_until = user.get("blocked_until")
@@ -1535,6 +1693,12 @@ async def driver_arrived_at_dropoff(job_id: str, payload: dict = Body(default={}
     update_doc = {
         "gps_arrived_at": now,
         "dropoff_photos": dropoff_photos,
+        # New: ticks the admin's "Driver Drop-off" indicator on the
+        # In-Progress dashboard the moment the driver completes their leg
+        # (photos uploaded + GPS recorded). Admin can still toggle it
+        # manually if they need to override.
+        "driver_dropoff_checkbox": True,
+        "driver_dropoff_at": now,
     }
     driver_lat = payload.get("lat")
     driver_lng = payload.get("lng")
@@ -3107,6 +3271,9 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
         has_open_dispute = bool(job.get("has_open_dispute", False))
         pickup_done = bool(job.get("pickup_checkbox", job.get("job_started", False)))
         complete_done = bool(job.get("complete_checkbox", is_completed))
+        # Driver drop-off is auto-set when the driver hits "I've Arrived" and
+        # uploads photos. Fallback to gps_arrived_at for legacy data.
+        dropoff_done = bool(job.get("driver_dropoff_checkbox", bool(job.get("gps_arrived_at"))))
 
         if is_cancelled_mid:
             badge = "Cancelled Mid-Job"
@@ -3128,6 +3295,7 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             "item_type": job.get("item_type", ""),
             "status": job.get("status"),
             "pickup_checkbox": pickup_done,
+            "driver_dropoff_checkbox": dropoff_done,
             "complete_checkbox": complete_done,
             "badge": badge,
             "started_at": job.get("started_at", "").isoformat() if isinstance(job.get("started_at"), datetime) else job.get("started_at"),
@@ -3167,14 +3335,22 @@ async def admin_toggle_checkbox(
 
     checkbox = payload.get("checkbox")
     value = payload.get("value")
-    if checkbox not in ("pickup", "complete") or not isinstance(value, bool):
-        raise HTTPException(status_code=400, detail="Invalid payload. Expected checkbox=pickup|complete and value=bool")
+    # `dropoff` checkbox added for the Driver Drop-off override (driver
+    # auto-sets it when they hit "I've Arrived" with photos, admin can
+    # still toggle for corrections).
+    if checkbox not in ("pickup", "dropoff", "complete") or not isinstance(value, bool):
+        raise HTTPException(status_code=400, detail="Invalid payload. Expected checkbox=pickup|dropoff|complete and value=bool")
 
     job = await db.jobs.find_one({"_id": ObjectId(job_id)})
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    field = "pickup_checkbox" if checkbox == "pickup" else "complete_checkbox"
+    if checkbox == "pickup":
+        field = "pickup_checkbox"
+    elif checkbox == "dropoff":
+        field = "driver_dropoff_checkbox"
+    else:
+        field = "complete_checkbox"
     previous = bool(job.get(field, False))
 
     update_doc = {field: value}
@@ -3185,6 +3361,9 @@ async def admin_toggle_checkbox(
         update_doc["job_started"] = True
         update_doc["started_at"] = datetime.utcnow()
         update_doc["job_started_at"] = datetime.utcnow()
+    if checkbox == "dropoff" and value and not job.get("gps_arrived_at"):
+        update_doc["gps_arrived_at"] = datetime.utcnow()
+        update_doc["driver_dropoff_at"] = datetime.utcnow()
 
     await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_doc})
 

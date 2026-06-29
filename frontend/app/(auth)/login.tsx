@@ -49,7 +49,18 @@ export default function LoginScreen() {
         router.replace('/(user)/dashboard');
       }
     } catch (error: any) {
-      const errorMsg = error.response?.data?.detail || '';
+      // The verify-email guard returns 403 with a structured detail. Detect
+      // and route to the verification screen instead of showing an error.
+      const detail = error.response?.data?.detail;
+      const needsVerify =
+        (typeof detail === 'object' && detail?.requires_email_verification) ||
+        (typeof detail === 'string' && detail.toLowerCase().includes('verify your email'));
+      if (needsVerify) {
+        const targetEmail = (typeof detail === 'object' ? detail.email : null) || trimmedEmail;
+        router.replace({ pathname: '/verify-email', params: { email: targetEmail } });
+        return;
+      }
+      const errorMsg = typeof detail === 'string' ? detail : (detail?.message || '');
       // If the backend says this email is an admin, do NOT auto-route here.
       // Admins must sign in through the admin portal only.
       if (errorMsg.includes('admin account') || errorMsg.includes('Admin Login')) {
@@ -121,7 +132,7 @@ export default function LoginScreen() {
           />
 
           <View style={styles.registerContainer}>
-            <Text style={styles.registerText}>Don't have an account? </Text>
+            <Text style={styles.registerText}>Don&apos;t have an account? </Text>
             <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
               <Text style={styles.registerLink}>Sign Up</Text>
             </TouchableOpacity>

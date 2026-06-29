@@ -1,0 +1,39 @@
+{
+  "summary": "Backend-only verification of the new 'Driver Drop-off' checkbox contract on /app/backend/server.py. Created /app/backend/tests/test_driver_dropoff_checkbox.py with 7 focused pytest cases covering all 5 review-requested behaviours plus 2 sanity checks. ALL 7 PASSED in 2.55s against the live backend (EXPO_PUBLIC_BACKEND_URL) and real MongoDB. The full lifecycle was exercised end-to-end with the seeded accounts: sarah created a job, james quoted, sarah accepted + paid via wallet, james started the job, then we drove the /arrived endpoint through the negative path (<2 photos -> 400, baseline driver_dropoff_checkbox stays False, no gps_arrived_at) and the success path (2 photos -> 200, driver_dropoff_checkbox auto-flips to True in MongoDB, dropoff_photos persisted, gps_arrived_at + driver_dropoff_at set). The admin GET /api/admin/in-progress response was verified to return driver_dropoff_checkbox (bool) AND dropoff_photos (array >=2) for that job. The admin POST /api/admin/jobs/{id}/toggle-checkbox endpoint correctly accepts checkbox='dropoff', persists False then True, writes an audit_log entry, and the existing pickup/complete toggles still behave correctly (pickup off/on works; ticking complete flips status->completed + sets completed_at). Bad payloads (unknown checkbox name, non-bool value) are rejected with 400. A repeat /arrived call after success is correctly rejected. No bugs found in the contract.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_driver_dropoff_checkbox.py",
+    "/app/test_reports/pytest/driver_dropoff_checkbox.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:1678-1690 — /arrived correctly enforces >=2 non-empty photos in BOTH the initial type/length check AND after the empty-string filter. Whitespace-only entries are stripped before the second length check, which the test exercises.",
+    "server.py:1700 — driver_dropoff_checkbox=True is part of the same atomic $set as gps_arrived_at + dropoff_photos, so admins can never observe a 'photos uploaded but checkbox not ticked' intermediate state.",
+    "server.py:3276 — admin in-progress endpoint falls back to gps_arrived_at when driver_dropoff_checkbox is missing (legacy jobs). Verified for the new field path; legacy fallback path is purely additive and safe.",
+    "server.py:3341 — toggle-checkbox correctly whitelists 'pickup' | 'dropoff' | 'complete' and requires isinstance(value, bool). 'yes' string is rejected with 400 (test_admin_toggle_rejects_bad_payload).",
+    "server.py:3364-3366 — when admin manually ticks dropoff while gps_arrived_at is missing, both gps_arrived_at and driver_dropoff_at are set. This is a sensible cleanup that keeps downstream fields (e.g. the 3-hour auto-complete scheduler) consistent.",
+    "Audit log entry for every dropoff toggle is written with both old and new values — verified via mongo.audit_logs lookup.",
+    "Minor non-blocking observation: server.py is now 5032 lines. Consider modularising into routers/admin.py, routers/driver.py, routers/quotes.py to satisfy the <700-line-per-file guideline. Not raised as an action item since it's pre-existing."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_driver_dropoff_checkbox.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7)",
+    "frontend": "N/A (backend-only request)"
+  },
+  "seed_data_creation": "Per-module: a fresh job is created by sarah, quoted by james at $100, accepted, paid from sarah's wallet (500 credits seeded directly via Mongo), then started by james with 1 pickup photo. No persistent seed beyond a topped-up sarah.credits and a single in-progress job that lands in completed status at the end of the run. Tests are isolated and rerunnable.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Re-run with: `pytest /app/backend/tests/test_driver_dropoff_checkbox.py -v`. Suite assumes seeded users sarah@test.com (user, email-verified), james@test.com (driver, KYC verified), moverinfo1@gmail.com (admin). It writes credits directly to MongoDB so sarah doesn't drain her balance over repeated runs. If admin login is rate-limited (3/min) the suite waits and retries up to 8 times automatically.",
+  "rca_of_issue": "N/A — no bugs. Driver drop-off auto-tick contract is correctly implemented end-to-end: arrival endpoint enforces >=2 photos, atomically sets driver_dropoff_checkbox=True, surfaces it on /admin/in-progress, and accepts admin override via toggle-checkbox with audit logging. Existing pickup/complete toggle behaviour is unaffected."
+}

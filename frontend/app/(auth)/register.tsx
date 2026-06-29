@@ -90,12 +90,22 @@ export default function RegisterScreen() {
 
     setLoading(true);
     try {
-      await register({
+      const result = await register({
         ...formData,
         user_type: userType,
         terms_accepted: termsAccepted,
       });
-      
+
+      // New flow: backend requires email verification before issuing a token.
+      if (result && result.requires_email_verification) {
+        router.replace({
+          pathname: '/verify-email',
+          params: { email: result.email, userType },
+        });
+        return;
+      }
+
+      // Legacy fallback — if a token was issued, send the user straight in.
       if (userType === 'driver') {
         router.replace('/(driver)/verification');
       } else {
@@ -145,7 +155,7 @@ export default function RegisterScreen() {
             <View style={styles.typeIcon}>
               <Feather name="truck" size={40} color={COLORS.primary} />
             </View>
-            <Text style={styles.typeTitle}>I'm a driver</Text>
+            <Text style={styles.typeTitle}>I&apos;m a driver</Text>
             <Text style={styles.typeDesc}>Find jobs and earn money moving things</Text>
           </TouchableOpacity>
         </View>

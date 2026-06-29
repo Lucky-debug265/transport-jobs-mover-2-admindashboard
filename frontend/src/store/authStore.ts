@@ -50,11 +50,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   register: async (data: any) => {
+    // Backend now returns either:
+    //   {requires_email_verification: true, email}   ← new flow
+    //   {token, user}                                ← legacy/admin flow
+    // We surface the response so the caller can branch accordingly. We only
+    // hydrate the auth store if a token actually came back.
     const response = await api.post('/auth/register', data);
-    const { token, user } = response.data;
-    await AsyncStorage.setItem('token', token);
-    await AsyncStorage.setItem('user', JSON.stringify(user));
-    set({ user, token, isAuthenticated: true });
+    const { token, user } = response.data || {};
+    if (token && user) {
+      await AsyncStorage.setItem('token', token);
+      await AsyncStorage.setItem('user', JSON.stringify(user));
+      set({ user, token, isAuthenticated: true });
+    }
+    return response.data;
   },
 
   adminLogin: async (email: string, password: string) => {
