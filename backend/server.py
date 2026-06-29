@@ -3421,9 +3421,13 @@ async def admin_toggle_checkbox(
     previous = bool(job.get(field, False))
 
     update_doc = {field: value}
-    if checkbox == "complete" and value and job.get("status") != "completed":
-        update_doc["status"] = "completed"
-        update_doc["completed_at"] = datetime.utcnow()
+    # For the "complete" checkbox, defer all the heavy lifting (status flip,
+    # driver payout, notifications, completion emails) to the shared
+    # _complete_job_internal helper so admin + user + auto paths stay in
+    # sync. We still write the checkbox bool itself and the audit log here.
+    trigger_complete = (
+        checkbox == "complete" and value and job.get("status") != "completed"
+    )
     if checkbox == "pickup" and value and not job.get("job_started"):
         update_doc["job_started"] = True
         update_doc["started_at"] = datetime.utcnow()
@@ -3433,6 +3437,11 @@ async def admin_toggle_checkbox(
         update_doc["driver_dropoff_at"] = datetime.utcnow()
 
     await db.jobs.update_one({"_id": ObjectId(job_id)}, {"$set": update_doc})
+
+    if trigger_complete:
+        # Releases driver payout, fires user+driver completion emails, writes
+        # transaction + driver notification. Idempotent if already completed.
+        await _complete_job_internal(job_id, source="admin")
 
     await db.audit_logs.insert_one({
         "actor_id": current_user["user_id"],

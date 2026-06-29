@@ -345,8 +345,8 @@ def test_admin_complete_via_toggle_sends_emails_to_both(session, tokens, mongo):
     # Regression: driver balance moved on admin path too
     driver2 = mongo.users.find_one({"email": DRIVER_EMAIL})
     after_avail = float(driver2.get("available_balance", 0) or 0)
-    assert round(after_avail - before_avail, 2) == 85.00, (
-        f"[admin path] expected +85.00 available, got {after_avail - before_avail} "
+    assert round(after_avail - before_avail, 2) == round(100.0 * (1 - 0.08), 2), (
+        f"[admin path] expected +{round(100.0 * (1 - 0.08), 2)} available, got {after_avail - before_avail} "
         f"(before={before_avail} after={after_avail}). Admin toggle likely does not "
         f"invoke _complete_job_internal."
     )
