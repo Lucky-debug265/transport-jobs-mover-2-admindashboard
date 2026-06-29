@@ -5076,6 +5076,55 @@ async def check_auto_complete_jobs():
         logger.exception(f"check_auto_complete_jobs failed: {e}")
 
 
+async def cleanup_old_resolved_support():
+    """Hourly cleanup: delete support chats AND linked dispute records that
+    were resolved more than 30 days ago. Messages stored inline in chats are
+    removed as part of the chat deletion. Also purges any orphaned messages
+    collection rows that reference now-deleted chats."""
+    try:
+        now = datetime.utcnow()
+        threshold = now - timedelta(days=30)
+
+        # 1) Find resolved chats older than 30 days.
+        old_chats = await db.support_chats.find({
+            "status": "resolved",
+            "resolved_at": {"$lte": threshold, "$ne": None},
+        }).to_list(1000)
+        if old_chats:
+            chat_ids = [c["_id"] for c in old_chats]
+            chat_id_strs = [str(_id) for _id in chat_ids]
+
+            # Best-effort: remove any messages collection rows referencing them
+            # (some installs store messages out-of-doc).
+            try:
+                await db.support_messages.delete_many({
+                    "chat_id": {"$in": chat_id_strs}
+                })
+            except Exception:
+                pass
+
+            # Drop the chats themselves.
+            await db.support_chats.delete_many({"_id": {"$in": chat_ids}})
+            logger.info(
+                f"cleanup_old_resolved_support: deleted {len(chat_ids)} resolved support chat(s) older than 30 days"
+            )
+
+        # 2) Find resolved disputes older than 30 days and purge them too —
+        # the chat is gone, the dispute record is no longer useful for admins.
+        old_disputes = await db.disputes.find({
+            "status": "resolved",
+            "resolved_at": {"$lte": threshold, "$ne": None},
+        }).to_list(1000)
+        if old_disputes:
+            dispute_ids = [d["_id"] for d in old_disputes]
+            await db.disputes.delete_many({"_id": {"$in": dispute_ids}})
+            logger.info(
+                f"cleanup_old_resolved_support: deleted {len(dispute_ids)} resolved dispute record(s) older than 30 days"
+            )
+    except Exception as e:
+        logger.exception(f"cleanup_old_resolved_support failed: {e}")
+
+
 @app.on_event("startup")
 async def start_scheduler():
     """Phase 2: launch background scheduler for reminder & auto-complete jobs (every 5 min)."""
@@ -5083,8 +5132,17 @@ async def start_scheduler():
         return
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
+    # 30-day retention sweep for resolved support chats + disputes. Runs once
+    # an hour; cheap because it only inspects already-resolved rows.
+    scheduler.add_job(
+        cleanup_old_resolved_support,
+        "interval",
+        hours=1,
+        id="cleanup_old_resolved_support",
+        replace_existing=True,
+    )
     scheduler.start()
-    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min interval)")
+    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 30-day support cleanup (hourly)")
 
 # Include router and middleware
 app.include_router(api_router)

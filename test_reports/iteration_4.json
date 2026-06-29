@@ -1,0 +1,37 @@
+{
+  "summary": "Backend-only verification of the new 30-day support cleanup job + admin resolve flow. Created /app/backend/tests/test_support_cleanup_30day.py with 6 pytest cases — ALL 6 PASSED (100% success). Verified: (1) POST /api/support/chats/{chat_id}/resolve as admin (moverinfo1@gmail.com) flips status='resolved' and writes resolved_at (datetime) + resolved_by_type='admin' to MongoDB; (2) Admin can POST /api/support/chats/{chat_id}/messages while chat is active and the message is persisted with sender_type='admin'; resolved chat correctly rejects further admin messages with 400 (read-only); (3) cleanup_old_resolved_support() imported directly from server module — seeded resolved chat with resolved_at=now-31d gets deleted, resolved chat with resolved_at=now-2d remains, active chat (status!=resolved) is untouched even if old; (4) Same for disputes collection — dispute resolved 45d ago is purged, dispute resolved 5d ago remains, status='open' dispute is untouched; (5) Scheduler log line confirms 'Added job \"cleanup_old_resolved_support\" to job store \"default\"' and 'Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 30-day support cleanup (hourly)' at /var/log/supervisor/backend.err.log (line 6071-6073, 2026-06-29 21:49:07 UTC). All review-request acceptance criteria met.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_support_cleanup_30day.py",
+    "/app/test_reports/pytest/support_cleanup_30day.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:5079-5125 cleanup_old_resolved_support — correct: (a) uses datetime.utcnow() - timedelta(days=30) as threshold; (b) queries support_chats with status='resolved' AND resolved_at $lte threshold, deletes chat docs (messages embedded in messages collection are also best-effort purged via db.support_messages.delete_many); (c) repeats the same query+delete for db.disputes; (d) wrapped in try/except so a single bad doc cannot crash the scheduler. No status='active'/'open' rows can ever match the filter because of the explicit status='resolved' clause — regression-safe.",
+    "server.py:5137-5145 scheduler registration — correct: scheduler.add_job(cleanup_old_resolved_support, 'interval', hours=1, id='cleanup_old_resolved_support', replace_existing=True). Verified live via /var/log/supervisor/backend.err.log line 6071.",
+    "server.py:4121-4185 resolve_support_chat — correct: (a) party check via _chat_party_check covers admin; (b) rejects double-resolve with 400 'Chat already resolved'; (c) sets resolved_at=datetime.utcnow() + resolved_by_id + resolved_by_type=current_user['user_type'] ('admin' for admin); (d) cascade-resolves linked dispute when dispute_id present (status flips open->resolved + clears job.has_open_dispute if no other open disputes remain); (e) audit log entry inserted.",
+    "server.py:3992-4118 send_support_message — correct: admin path (ut=='admin') increments BOTH unread_user and unread_driver, pushes bell notification 'Mover Admin: <preview>' to both user_id and driver_id; rejects with 400 when chat.status != 'active' (read-only after resolve).",
+    "Pre-existing observation (carried over from iteration_3): server.py is 5166 lines; splitting into routers/ would satisfy the <700-line guideline. Not blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_support_cleanup_30day.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (6/6)",
+    "frontend": "N/A (backend-only request)"
+  },
+  "seed_data_creation": "Per-test: (1) Sarah (sarah@test.com) creates a general support chat via POST /api/support/chats with subject='cleanup-test' — admin posts a message + resolves it; (2) Three resolved support_chats docs inserted directly via motor for the cleanup-chats test (resolved_at = -31d / -2d / status=active) and torn down in fixture finalizer; (3) Three dispute docs inserted directly via motor (resolved -45d / resolved -5d / status=open) and torn down. TEST_ prefix used on inserted documents for easy identification.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Re-run with: `EXPO_PUBLIC_BACKEND_URL=https://mover-driver-app.preview.emergentagent.com pytest /app/backend/tests/test_support_cleanup_30day.py -v` (the env var is normally set in the shell but pytest doesn't auto-load /app/frontend/.env, so prefix if needed). All 6 tests are isolated and rerunnable — each class teardown removes seeded docs. The TestAdminResolveFlow seed step is idempotent (POST /api/support/chats returns the same active chat when one already exists for the user, so re-running is safe even if a prior run left a chat in active state).",
+  "rca_of_issue": "N/A — no defects detected. Implementation matches review-request spec exactly."
+}
