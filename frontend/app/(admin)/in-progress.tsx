@@ -475,8 +475,8 @@ const styles = StyleSheet.create({
   rowLabel: { fontSize: 12, color: COLORS.gray, fontWeight: '500' },
   rowValue: { fontSize: 13, color: COLORS.black, fontWeight: '500', flex: 1 },
   checkboxRow: {
-    flexDirection: 'row',
-    gap: 24,
+    flexDirection: 'column',
+    gap: 10,
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
