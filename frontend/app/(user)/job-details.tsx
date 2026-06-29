@@ -29,6 +29,7 @@ import { ReportProblemModal } from '../../src/components/ReportProblemModal';
 import { CurrencySelector, Currency } from '../../src/components/CurrencySelector';
 import { convertBetween, rateToZar } from '../../src/services/exchangeRate';
 import * as WebBrowser from 'expo-web-browser';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export default function JobDetailsScreen() {
   const router = useRouter();
@@ -95,6 +96,12 @@ export default function JobDetailsScreen() {
   const [reportedLateAt, setReportedLateAt] = useState<string | null>(null);
   const [viewerImage, setViewerImage] = useState<string | null>(null);
   const [showReportProblem, setShowReportProblem] = useState(false);
+  // Drop-off completion prompt — shown once when the driver has uploaded
+  // their drop-off proof photos. Dismissals are remembered per-job so we
+  // don't nag the user on every screen open.
+  const [showDropoffPrompt, setShowDropoffPrompt] = useState(false);
+  const [dropoffPromptHandled, setDropoffPromptHandled] = useState(false);
+  const [markingComplete, setMarkingComplete] = useState(false);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -122,6 +129,66 @@ export default function JobDetailsScreen() {
   useEffect(() => {
     if (id) loadJob();
   }, [id]);
+
+  // Auto-open the "Driver completed drop-off, please confirm" modal once the
+  // driver has uploaded their drop-off photos. We persist a per-job
+  // dismissal flag in AsyncStorage so we don't re-prompt every time the
+  // user refreshes or revisits the screen.
+  useEffect(() => {
+    if (!job || dropoffPromptHandled) return;
+    if (job.status !== 'paid') return;
+    const driverDoneDropoff = Boolean(
+      job.driver_dropoff_checkbox || job.gps_arrived_at
+    );
+    if (!driverDoneDropoff) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const key = `dropoff_prompt_dismissed_${job._id || id}`;
+        const dismissed = await AsyncStorage.getItem(key);
+        if (!cancelled && !dismissed) {
+          setShowDropoffPrompt(true);
+        }
+      } catch {
+        // If AsyncStorage fails, prefer to show the prompt — confirming the
+        // job is more important than avoiding a duplicate prompt.
+        if (!cancelled) setShowDropoffPrompt(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [job, dropoffPromptHandled, id]);
+
+  const dismissDropoffPrompt = async () => {
+    setShowDropoffPrompt(false);
+    setDropoffPromptHandled(true);
+    try {
+      const key = `dropoff_prompt_dismissed_${job?._id || id}`;
+      await AsyncStorage.setItem(key, '1');
+    } catch {
+      // Best-effort persistence — non-fatal.
+    }
+  };
+
+  const confirmCompleteFromModal = async () => {
+    setMarkingComplete(true);
+    try {
+      await jobAPI.complete(id as string);
+      setShowDropoffPrompt(false);
+      setDropoffPromptHandled(true);
+      // Surface the rating sheet just like the regular flow.
+      setShowRating(true);
+      await loadJob();
+    } catch (error: any) {
+      Alert.alert(
+        'Error',
+        error.response?.data?.detail || 'Failed to mark complete'
+      );
+    } finally {
+      setMarkingComplete(false);
+    }
+  };
 
   const onRefresh = useCallback(() => {
     setRefreshing(true);
@@ -860,6 +927,83 @@ export default function JobDetailsScreen() {
           </View>
         )}
       </View>
+
+      {/* Driver Drop-Off Confirmation Modal — auto-shown once the driver
+          uploads their drop-off proof photos. Lets the user confirm
+          completion and release payment, or dismiss and use the inline
+          "Mark Complete" button later. */}
+      <Modal
+        visible={showDropoffPrompt}
+        transparent
+        animationType="fade"
+        onRequestClose={() => !markingComplete && dismissDropoffPrompt()}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.dropoffModal}>
+            <View style={styles.dropoffIconWrap}>
+              <Feather name="check-circle" size={44} color={COLORS.primary} />
+            </View>
+            <Text style={styles.dropoffTitle}>Driver completed drop-off</Text>
+            <Text style={styles.dropoffSubtitle}>
+              Your driver has uploaded the drop-off proof photos. If everything
+              looks good, mark the job as complete to release payment to the
+              driver.
+            </Text>
+
+            {Array.isArray(job?.dropoff_photos) && job.dropoff_photos.length > 0 && (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.dropoffPhotosScroll}
+                contentContainerStyle={{ gap: 8 }}
+              >
+                {job.dropoff_photos.map((uri: string, idx: number) => (
+                  <TouchableOpacity
+                    key={idx}
+                    activeOpacity={0.8}
+                    onPress={() => setViewerImage(uri)}
+                    style={styles.dropoffPhotoThumb}
+                  >
+                    <Image source={{ uri }} style={styles.dropoffPhotoImg} />
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
+
+            <TouchableOpacity
+              style={[
+                styles.dropoffPrimaryBtn,
+                markingComplete && { opacity: 0.7 },
+              ]}
+              onPress={confirmCompleteFromModal}
+              disabled={markingComplete}
+              activeOpacity={0.85}
+            >
+              {markingComplete ? (
+                <ActivityIndicator color={COLORS.white} />
+              ) : (
+                <>
+                  <Feather name="check" size={18} color={COLORS.white} />
+                  <Text style={styles.dropoffPrimaryBtnText}>
+                    Yes, mark as complete
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.dropoffSecondaryBtn}
+              onPress={dismissDropoffPrompt}
+              disabled={markingComplete}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.dropoffSecondaryBtnText}>
+                Not yet — I&apos;ll review first
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Late Driver Options Modal */}
       <Modal
@@ -1714,5 +1858,77 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '600',
     color: COLORS.gray,
+  },
+
+  /* ----- Drop-off completion prompt modal ----- */
+  dropoffModal: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: COLORS.white,
+    borderRadius: 16,
+    padding: 24,
+    alignItems: 'center',
+  },
+  dropoffIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: COLORS.primary + '15',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  dropoffTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: COLORS.black,
+    textAlign: 'center',
+    marginBottom: 6,
+  },
+  dropoffSubtitle: {
+    fontSize: 13,
+    color: COLORS.gray,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 14,
+  },
+  dropoffPhotosScroll: {
+    alignSelf: 'stretch',
+    marginBottom: 14,
+  },
+  dropoffPhotoThumb: {
+    width: 76,
+    height: 76,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: COLORS.lightGray,
+  },
+  dropoffPhotoImg: { width: '100%', height: '100%' },
+  dropoffPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    alignSelf: 'stretch',
+    backgroundColor: COLORS.primary,
+    paddingVertical: 13,
+    borderRadius: 10,
+    marginTop: 4,
+  },
+  dropoffPrimaryBtnText: {
+    color: COLORS.white,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  dropoffSecondaryBtn: {
+    alignSelf: 'stretch',
+    paddingVertical: 11,
+    alignItems: 'center',
+    marginTop: 6,
+  },
+  dropoffSecondaryBtnText: {
+    color: COLORS.gray,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });

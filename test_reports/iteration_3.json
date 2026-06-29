@@ -1,0 +1,46 @@
+{
+  "summary": "Backend-only verification of the new Job-Completion email contract. Created /app/backend/tests/test_job_completion_emails.py with 4 pytest cases. RESULT: 3/4 passed. CRITICAL FINDING: emails ARE dispatched to both user (sarah@test.com) and driver (james@test.com) on the user-initiated path (POST /api/jobs/{id}/complete) — confirmed via 'Email sent via transactional mailbox to <addr>: Job #<id> completed ...' log lines, and the driver pending->available balance shift (R92 for an R100 quote at 8% commission) is correct. However, the admin path (POST /api/admin/jobs/{id}/toggle-checkbox with checkbox='complete' value=true) does NOT trigger _complete_job_internal at all — the endpoint only writes status='completed' + complete_checkbox=True directly to MongoDB (server.py:3392-3447). Therefore no emails are sent and the driver's pending balance is never released to available when an admin marks a job complete via toggle-checkbox. This violates the review-request spec. Also verified: GET /api/jobs/{job_id} returned to the owning user exposes driver_dropoff_checkbox + dropoff_photos once /arrived has run (so the frontend can pop the 'mark complete' modal); /complete is properly rejected with 400 when the job is not in 'paid' status.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/admin/jobs/{job_id}/toggle-checkbox",
+        "issue": "When checkbox='complete' value=true, the handler at server.py:3392-3447 performs ONLY a direct db.jobs.update_one({status:'completed', complete_checkbox:True, completed_at:now}). It does NOT call _complete_job_internal(source='admin'). Consequence: (1) no completion email sent to user, (2) no completion email sent to driver, (3) driver pending_balance never moves to available_balance, (4) no transaction record inserted, (5) no driver notification pushed. The review-request spec explicitly requires completion emails on the admin path. Fix: after the existing DB update for the 'complete' branch (or instead of it), invoke `await _complete_job_internal(job_id, source='admin')` and skip the manual status/completed_at fields (or pass through them to keep the audit log accurate). _complete_job_internal already early-returns if status is already 'completed', so guard with an explicit check before the call.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_job_completion_emails.py",
+    "/app/test_reports/pytest/job_completion_emails.xml"
+  ],
+  "action_items": [
+    "server.py admin_toggle_checkbox (~line 3424): replace the direct DB write for the 'complete' branch with a call to `await _complete_job_internal(job_id, source='admin')` so that BOTH completion emails are dispatched and the driver pending->available balance transfer fires. Currently only the user-initiated /jobs/{id}/complete path produces those side-effects."
+  ],
+  "critical_code_review_comments": [
+    "server.py:1520-1636 _complete_job_internal correctly sends emails to BOTH user and driver via send_email(category='transactional'), with subjects 'Job #<short_id> completed — thanks for using Mover' and 'Job #<short_id> completed — payout released'. Wrapped in try/except so SMTP failure cannot block the completion flow. Verified live via SMTP — both messages appear in /var/log/supervisor/backend.err.log within ~3s of the user POST /complete call.",
+    "server.py:1469-1482 mark_job_complete correctly: 404s on unknown id, 403s on non-owner, 400s when job.status != 'paid', then awaits _complete_job_internal(source='user'). Verified.",
+    "server.py:1485-1517 _recalculate_driver_pending_balance recomputes pending from in-flight quotes — verified pending shrinks (and available grows by quote_amount * (1-commission) = 92.0 for a 100 quote at 8%) after user-path completion.",
+    "server.py:1362-1432 GET /api/jobs/{job_id} uses serialize_doc(job) so any field stored on the job document — including driver_dropoff_checkbox and dropoff_photos — is exposed in the response payload. Verified the owning user receives both fields with the expected types (bool + list of base64 strings).",
+    "server.py:3392-3447 admin_toggle_checkbox — see critical bug above. The handler whitelist+update logic is otherwise sound; only the 'complete' branch is missing the email + balance side-effects.",
+    "Pre-existing observation (carried over from iteration_2): server.py is 5099 lines. Splitting into routers/admin.py, routers/driver.py, routers/jobs.py would satisfy the <700-line guideline. Not blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_job_completion_emails.py (new)"
+  ],
+  "success_rate": {
+    "backend": "75% (3/4)",
+    "frontend": "N/A (backend-only request)"
+  },
+  "seed_data_creation": "Per-test: sarah creates a job, james quotes R100, sarah accepts + pays from wallet (500 credits seeded via Mongo $inc), james /start with 1 pickup photo, james /arrived with 2 dropoff photos. Each test that exercises completion uses a fresh job_id, so tests are isolated and rerunnable. No persistent state beyond the topped-up sarah.credits.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Re-run with: `pytest /app/backend/tests/test_job_completion_emails.py -v`. After main agent fixes admin_toggle_checkbox to invoke _complete_job_internal(source='admin'), all 4 tests will pass. The suite watches /var/log/supervisor/backend.{err,out}.log for the 'Email sent via transactional mailbox to <addr>: Job #<short_id> completed ...' lines emitted by send_email at server.py:205, and asserts driver pending balance moves to available (8% commission, so R100 quote -> +R92 available).",
+  "rca_of_issue": "RCA — admin path does not send completion emails: When the admin-side 'Mark Complete' checkbox feature was first added, admin_toggle_checkbox (server.py:3392) was implemented as a direct DB write that just flipped fields and (for the 'complete' branch) set status='completed' + completed_at. In this latest iteration the email logic was added to _complete_job_internal (server.py:1579-1632), but the admin endpoint was not updated to route through that helper, so it never reaches the new email code. Reproduction: login as moverinfo1@gmail.com (admin) -> POST /api/admin/jobs/<paid-and-arrived-job-id>/toggle-checkbox {checkbox:'complete', value:true} -> job.status flips to 'completed' in Mongo, but no 'Email sent via transactional mailbox to ...: Job #... completed' log lines appear within 30s, AND driver.available_balance is unchanged. Mitigation: replace the inline status/completed_at write in the 'complete' branch with `if value and job.get('status') != 'completed': await _complete_job_internal(job_id, source='admin')` (keep the audit_log insert + return); for value=false, the existing direct write is fine."
+}

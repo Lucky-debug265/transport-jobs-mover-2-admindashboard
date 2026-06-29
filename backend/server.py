@@ -1531,9 +1531,12 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
     
     # Move pending balance to available for driver
     quote = await db.quotes.find_one({"job_id": job_id, "status": {"$in": ["accepted", "paid"]}})
+    driver_doc = None
+    quote_amount = 0.0
     if quote:
         commission = quote["amount"] * APP_COMMISSION_RATE
         driver_amount = quote["amount"] - commission
+        quote_amount = quote["amount"]
         # Credit available + revenue. Mark quote completed FIRST so recompute
         # below correctly excludes this job from pending.
         await db.quotes.update_one({"_id": quote["_id"]}, {"$set": {"status": "completed"}})
@@ -1566,6 +1569,70 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
             "description": f"Payment for job #{job_id[:8]}" + (" (auto-completed)" if source == "auto" else ""),
             "created_at": now,
         })
+
+        # Cache driver document for email dispatch below.
+        try:
+            driver_doc = await db.users.find_one({"_id": ObjectId(quote["driver_id"])})
+        except Exception:
+            driver_doc = None
+
+    # ----- Send completion emails (user + driver) — best-effort, never blocks -----
+    try:
+        user_doc = await db.users.find_one({"_id": ObjectId(job["user_id"])})
+        currency_symbol = job.get("currency_symbol") or "R"
+        short_id = job_id[:8]
+        source_label = {
+            "user": "you marked the job as complete",
+            "auto": "the job was auto-completed (3-hour window elapsed)",
+            "admin": "an admin marked the job as complete",
+        }.get(source, "the job was marked as complete")
+
+        # Email to USER (customer)
+        if user_doc and user_doc.get("email"):
+            user_name = user_doc.get("full_name") or "there"
+            driver_name = (
+                f"{driver_doc.get('full_name','')} {driver_doc.get('surname','')}".strip()
+                if driver_doc else "your driver"
+            ) or "your driver"
+            user_body = (
+                f"<p>Hi {user_name},</p>"
+                f"<p>Great news — <strong>{source_label}</strong> for job <strong>#{short_id}</strong>.</p>"
+                f"<p>Your driver <strong>{driver_name}</strong> has been paid and the job is now closed.</p>"
+                f"<p><strong>Pickup:</strong> {job.get('pickup_location','—')}<br/>"
+                f"<strong>Drop-off:</strong> {job.get('dropoff_location','—')}<br/>"
+                + (f"<strong>Amount:</strong> {currency_symbol}{quote_amount:.2f}<br/>" if quote_amount else "")
+                + "</p>"
+                f"<p>If you have a moment, please rate your driver from the Mover app — it helps other customers find great drivers.</p>"
+                f"<p>Thanks for choosing Mover!</p>"
+            )
+            asyncio.create_task(send_email(
+                user_doc["email"],
+                f"Job #{short_id} completed — thanks for using Mover",
+                email_template("Job completed", user_body),
+                category="transactional",
+            ))
+
+        # Email to DRIVER
+        if driver_doc and driver_doc.get("email"):
+            driver_name = driver_doc.get("full_name") or "there"
+            driver_share = (quote_amount - quote_amount * APP_COMMISSION_RATE) if quote_amount else 0.0
+            driver_body = (
+                f"<p>Hi {driver_name},</p>"
+                f"<p><strong>Job #{short_id}</strong> has been completed{' automatically' if source == 'auto' else ''}.</p>"
+                f"<p>Your earnings of <strong>{currency_symbol}{driver_share:.2f}</strong> have been released to your available balance and are ready to withdraw from your Mover wallet.</p>"
+                f"<p><strong>Pickup:</strong> {job.get('pickup_location','—')}<br/>"
+                f"<strong>Drop-off:</strong> {job.get('dropoff_location','—')}</p>"
+                f"<p>Thanks for delivering with Mover — keep up the great work!</p>"
+            )
+            asyncio.create_task(send_email(
+                driver_doc["email"],
+                f"Job #{short_id} completed — payout released",
+                email_template("Payout released", driver_body),
+                category="transactional",
+            ))
+    except Exception as e:
+        logger.error(f"Failed to dispatch job-completion emails for {job_id}: {e}")
+
     return True
 
 
