@@ -902,7 +902,14 @@ async def get_driver_jobs(current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can view their jobs")
     
-    quotes = await db.quotes.find({"driver_id": current_user["user_id"]}).to_list(100)
+    # Only include quotes that are still actionable for the driver. Cancelled
+    # quotes (e.g. driver pre-start cancellation) and rejected quotes shouldn't
+    # keep the job pinned to the driver's "My Jobs" tab — those jobs are now
+    # back in the open pool.
+    quotes = await db.quotes.find({
+        "driver_id": current_user["user_id"],
+        "status": {"$nin": ["cancelled", "rejected"]},
+    }).to_list(100)
     job_ids = [ObjectId(q["job_id"]) for q in quotes]
     
     # Exclude completed jobs from dashboard - they go to history
@@ -1561,11 +1568,21 @@ async def driver_cancel_job(job_id: str, current_user: dict = Depends(get_curren
             {"_id": ObjectId(job["user_id"])},
             {"$inc": {"credits": refund_amount}}
         )
-        await db.quotes.update_one(
-            {"_id": quote["_id"]},
-            {"$set": {"status": "cancelled"}}
-        )
-        # Recompute driver pending after the quote is marked cancelled so this
+        if is_mid_job:
+            # Mid-job: keep the quote in audit trail tagged as cancelled.
+            await db.quotes.update_one(
+                {"_id": quote["_id"]},
+                {"$set": {"status": "cancelled"}}
+            )
+        else:
+            # Pre-start cancel: hard-delete the cancelling driver's quote so
+            # (a) the job vanishes from this driver's "My Jobs" tab,
+            # (b) the job re-appears clean in "Available Jobs" for all
+            #     verified drivers in the area (including the cancelling
+            #     driver, who can then submit a fresh quote),
+            # (c) the create_quote duplicate guard no longer blocks them.
+            await db.quotes.delete_one({"_id": quote["_id"]})
+        # Recompute driver pending after the quote is finalised so this
         # job's amount is excluded; pending hits 0 if no other in-flight jobs.
         await _recalculate_driver_pending_balance(current_user["user_id"])
         await db.platform_revenue.delete_many({"job_id": job_id})
@@ -1931,10 +1948,13 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
     if job.get("accepted_quote_id"):
         raise HTTPException(status_code=400, detail="This job already has an accepted quote")
     
-    # Check if driver already submitted a quote
+    # Check if driver already submitted an active quote. Legacy cancelled or
+    # rejected quotes shouldn't block re-quoting; the cancellation flow now
+    # hard-deletes the quote, but this guard adds belt-and-braces protection.
     existing = await db.quotes.find_one({
         "job_id": data.job_id,
-        "driver_id": current_user["user_id"]
+        "driver_id": current_user["user_id"],
+        "status": {"$nin": ["cancelled", "rejected"]},
     })
     if existing:
         raise HTTPException(status_code=400, detail="You already submitted a quote for this job")
