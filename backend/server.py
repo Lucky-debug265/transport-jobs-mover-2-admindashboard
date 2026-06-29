@@ -47,11 +47,21 @@ PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 APP_COMMISSION_RATE = 0.08  # 8%
 
-# SMTP configuration
+# SMTP configuration — supports BOTH a transactional mailbox (info@) and a
+# support mailbox (support@). The `category` argument on send_email picks
+# the right credentials; Reply-To always points to support so users land in
+# the support inbox when they hit "reply".
 SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "moverinfo1@gmail.com")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "false").lower() in ("1", "true", "yes")
+SMTP_INFO_USERNAME = os.environ.get("SMTP_INFO_USERNAME") or os.environ.get("SMTP_USERNAME", "")
+SMTP_INFO_PASSWORD = os.environ.get("SMTP_INFO_PASSWORD") or os.environ.get("SMTP_PASSWORD", "")
+SMTP_SUPPORT_USERNAME = os.environ.get("SMTP_SUPPORT_USERNAME") or SMTP_INFO_USERNAME
+SMTP_SUPPORT_PASSWORD = os.environ.get("SMTP_SUPPORT_PASSWORD") or SMTP_INFO_PASSWORD
+SMTP_REPLY_TO = os.environ.get("SMTP_REPLY_TO") or SMTP_SUPPORT_USERNAME
+# Back-compat aliases (other code may still reference these)
+SMTP_USERNAME = SMTP_INFO_USERNAME
+SMTP_PASSWORD = SMTP_INFO_PASSWORD
 SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "Mover")
 
 # Create the main app
@@ -143,22 +153,56 @@ def serialize_doc(doc):
         del doc['_id']
     return doc
 
-async def send_email(to_email: str, subject: str, html_body: str):
-    """Send email notification via SMTP (non-blocking)."""
+async def send_email(to_email: str, subject: str, html_body: str, category: str = "transactional"):
+    """Send email notification via SMTP (non-blocking).
+
+    `category` selects which mailbox we send from:
+      - "transactional" (default) → info@…   (welcome, password reset, payment,
+        status updates, driver approval/decline).
+      - "support" → support@…  (admin replies, dispute chat notifications).
+
+    Reply-To always points to SMTP_REPLY_TO (support@) so users land in the
+    support inbox when they reply, regardless of which mailbox sent it.
+    """
     try:
+        # Pick credentials based on category.
+        if category == "support":
+            from_addr = SMTP_SUPPORT_USERNAME
+            username = SMTP_SUPPORT_USERNAME
+            password = SMTP_SUPPORT_PASSWORD
+        else:
+            from_addr = SMTP_INFO_USERNAME
+            username = SMTP_INFO_USERNAME
+            password = SMTP_INFO_PASSWORD
+
+        # Sanity check — if credentials aren't configured, log and bail
+        # gracefully without raising (preserves prior best-effort behaviour).
+        if not username or not password:
+            logger.error(f"SMTP credentials missing for category={category}; skipping email to {to_email}")
+            return
+
         def _send():
             msg = MIMEMultipart('alternative')
             msg['Subject'] = subject
-            msg['From'] = f"{SMTP_FROM_NAME} <{SMTP_USERNAME}>"
+            msg['From'] = f"{SMTP_FROM_NAME} <{from_addr}>"
             msg['To'] = to_email
+            if SMTP_REPLY_TO:
+                msg['Reply-To'] = SMTP_REPLY_TO
             html_part = MIMEText(html_body, 'html')
             msg.attach(html_part)
-            with smtplib.SMTP(SMTP_SERVER, SMTP_PORT) as server:
-                server.starttls()
-                server.login(SMTP_USERNAME, SMTP_PASSWORD)
-                server.sendmail(SMTP_USERNAME, to_email, msg.as_string())
+            if SMTP_USE_SSL:
+                # Port 465 — implicit TLS, no starttls.
+                with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
+                    server.login(username, password)
+                    server.sendmail(from_addr, to_email, msg.as_string())
+            else:
+                # Port 587 / 25 — explicit TLS via starttls.
+                with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
+                    server.starttls()
+                    server.login(username, password)
+                    server.sendmail(from_addr, to_email, msg.as_string())
         await asyncio.get_event_loop().run_in_executor(None, _send)
-        logger.info(f"Email sent to {to_email}: {subject}")
+        logger.info(f"Email sent via {category} mailbox to {to_email}: {subject}")
     except Exception as e:
         logger.error(f"Failed to send email to {to_email}: {e}")
 
