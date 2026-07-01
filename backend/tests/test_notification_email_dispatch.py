@@ -90,6 +90,8 @@ def recorded_emails(server_mod, monkeypatch):
             "category": category,
             "html": html_body,
         })
+        # send_email now returns bool — sweeper only flips emailed=True on True.
+        return True
 
     monkeypatch.setattr(server_mod, "send_email", _fake_send_email)
     return calls

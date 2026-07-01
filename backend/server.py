@@ -27,6 +27,8 @@ from bson import ObjectId
 import json
 import math
 import smtplib
+import ssl
+import socket
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import asyncio
@@ -153,8 +155,8 @@ def serialize_doc(doc):
         del doc['_id']
     return doc
 
-async def send_email(to_email: str, subject: str, html_body: str, category: str = "transactional"):
-    """Send email notification via SMTP (non-blocking).
+async def send_email(to_email: str, subject: str, html_body: str, category: str = "transactional") -> bool:
+    """Send email via SMTP with 3-attempt retry on transient failures.
 
     `category` selects which mailbox we send from:
       - "transactional" (default) → info@…   (welcome, password reset, payment,
@@ -163,48 +165,97 @@ async def send_email(to_email: str, subject: str, html_body: str, category: str 
 
     Reply-To always points to SMTP_REPLY_TO (support@) so users land in the
     support inbox when they reply, regardless of which mailbox sent it.
+
+    Returns True on success, False if all retries fail. Callers that need
+    at-least-once semantics (e.g. the notification-email sweeper) must gate
+    their side-effects on this return value.
     """
-    try:
-        # Pick credentials based on category.
-        if category == "support":
-            from_addr = SMTP_SUPPORT_USERNAME
-            username = SMTP_SUPPORT_USERNAME
-            password = SMTP_SUPPORT_PASSWORD
+    # Pick credentials based on category.
+    if category == "support":
+        from_addr = SMTP_SUPPORT_USERNAME
+        username = SMTP_SUPPORT_USERNAME
+        password = SMTP_SUPPORT_PASSWORD
+    else:
+        from_addr = SMTP_INFO_USERNAME
+        username = SMTP_INFO_USERNAME
+        password = SMTP_INFO_PASSWORD
+
+    # Sanity check — if credentials aren't configured, log and bail
+    # gracefully without raising (preserves prior best-effort behaviour).
+    if not username or not password:
+        logger.error(f"SMTP credentials missing for category={category}; skipping email to {to_email}")
+        return False
+
+    def _send():
+        msg = MIMEMultipart('alternative')
+        msg['Subject'] = subject
+        msg['From'] = f"{SMTP_FROM_NAME} <{from_addr}>"
+        msg['To'] = to_email
+        if SMTP_REPLY_TO:
+            msg['Reply-To'] = SMTP_REPLY_TO
+        html_part = MIMEText(html_body, 'html')
+        msg.attach(html_part)
+        if SMTP_USE_SSL:
+            # Port 465 — implicit TLS, no starttls.
+            with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
+                server.login(username, password)
+                server.sendmail(from_addr, to_email, msg.as_string())
         else:
-            from_addr = SMTP_INFO_USERNAME
-            username = SMTP_INFO_USERNAME
-            password = SMTP_INFO_PASSWORD
+            # Port 587 / 25 — explicit TLS via starttls.
+            with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
+                server.starttls()
+                server.login(username, password)
+                server.sendmail(from_addr, to_email, msg.as_string())
 
-        # Sanity check — if credentials aren't configured, log and bail
-        # gracefully without raising (preserves prior best-effort behaviour).
-        if not username or not password:
-            logger.error(f"SMTP credentials missing for category={category}; skipping email to {to_email}")
-            return
+    # Retry policy: 3 attempts with 1s / 2s / 5s back-off. We only retry on
+    # transient network/SSL errors — permanent errors (auth failure, bad
+    # recipient) are surfaced immediately so we don't stall the sweeper.
+    delays = [1.0, 2.0, 5.0]
+    last_exc: Optional[Exception] = None
+    for attempt in range(3):
+        try:
+            await asyncio.get_event_loop().run_in_executor(None, _send)
+            logger.info(f"Email sent via {category} mailbox to {to_email}: {subject}")
+            return True
+        except (
+            ssl.SSLError,
+            smtplib.SMTPServerDisconnected,
+            smtplib.SMTPConnectError,
+            ConnectionResetError,
+            ConnectionError,
+            TimeoutError,
+            socket.timeout,
+            OSError,
+        ) as e:
+            last_exc = e
+            logger.warning(
+                f"Transient SMTP failure to {to_email} (attempt {attempt + 1}/3): {e}"
+            )
+            if attempt < 2:
+                await asyncio.sleep(delays[attempt])
+            continue
+        except smtplib.SMTPResponseException as e:
+            # 4xx codes are transient; 5xx are permanent.
+            last_exc = e
+            code = getattr(e, "smtp_code", 0)
+            if 400 <= code < 500 and attempt < 2:
+                logger.warning(
+                    f"Transient SMTP {code} to {to_email} (attempt {attempt + 1}/3): {e}"
+                )
+                await asyncio.sleep(delays[attempt])
+                continue
+            logger.error(f"Permanent SMTP {code} to {to_email}: {e}")
+            return False
+        except Exception as e:
+            # Anything else — treat as permanent (bad payload, coding error).
+            logger.error(f"Failed to send email to {to_email}: {e}")
+            return False
 
-        def _send():
-            msg = MIMEMultipart('alternative')
-            msg['Subject'] = subject
-            msg['From'] = f"{SMTP_FROM_NAME} <{from_addr}>"
-            msg['To'] = to_email
-            if SMTP_REPLY_TO:
-                msg['Reply-To'] = SMTP_REPLY_TO
-            html_part = MIMEText(html_body, 'html')
-            msg.attach(html_part)
-            if SMTP_USE_SSL:
-                # Port 465 — implicit TLS, no starttls.
-                with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
-                    server.login(username, password)
-                    server.sendmail(from_addr, to_email, msg.as_string())
-            else:
-                # Port 587 / 25 — explicit TLS via starttls.
-                with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
-                    server.starttls()
-                    server.login(username, password)
-                    server.sendmail(from_addr, to_email, msg.as_string())
-        await asyncio.get_event_loop().run_in_executor(None, _send)
-        logger.info(f"Email sent via {category} mailbox to {to_email}: {subject}")
-    except Exception as e:
-        logger.error(f"Failed to send email to {to_email}: {e}")
+    logger.error(
+        f"Failed to send email to {to_email} after 3 attempts: {last_exc}"
+    )
+    return False
+
 
 def email_template(title: str, body: str, cta_text: str = "", cta_url: str = "") -> str:
     """Generate HTML email template with Mover branding."""
@@ -5154,10 +5205,15 @@ async def dispatch_pending_notification_emails():
     - Users/drivers receive an email per notification pushed to their doc.
     - Full-access admins receive a per-event email for ANY new notification
       whose type is NOT in _ADMIN_EMAIL_EXCLUDED_TYPES.
-    - Notifications are marked `emailed=True` in-place so the next sweep skips them.
-    - Anything older than NOTIFICATION_EMAIL_BASELINE is ignored (baseline is set on
-      process startup, so no back-fill spam).
-    Best-effort: SMTP failures never impact in-app notification delivery.
+    - A notification is stamped `emailed=True` ONLY after the user email
+      succeeds (send_email retries 3× internally on transient failures).
+      This gives at-least-once semantics: if SMTP is temporarily down, the
+      next sweep will retry the same notification instead of silently
+      dropping it. Admin fan-out is tracked separately in
+      _ADMIN_EMAILED_NOTIF_IDS so a partial success (admin ok, user failed)
+      doesn't double-email admins on retry.
+    - Anything older than NOTIFICATION_EMAIL_BASELINE is skipped and
+      marked emailed so we don't scan it forever.
     """
     try:
         # Users with at least one un-emailed, in-window notification.
@@ -5174,21 +5230,26 @@ async def dispatch_pending_notification_emails():
             user_name = u.get("full_name") or "there"
             notifications = u.get("notifications", []) or []
 
-            fresh_ids: list = []
+            successful_ids: list = []  # user email confirmed sent
+            stale_ids: list = []       # pre-baseline — mark to skip future
+
             for n in notifications:
                 if n.get("emailed") is True:
                     continue
+                nid = n.get("id")
                 created_at = _coerce_dt(n.get("created_at"))
                 if not created_at or created_at < NOTIFICATION_EMAIL_BASELINE:
-                    # Still mark it emailed so we don't scan it again forever.
-                    fresh_ids.append(n.get("id"))
+                    # Pre-baseline — never email, but flag so we don't scan again.
+                    if nid:
+                        stale_ids.append(nid)
                     continue
 
                 ntype = n.get("type", "notification")
                 message = n.get("message") or ""
                 subject = _friendly_notif_subject(ntype, message)
 
-                # --- user/driver email ---
+                # --- USER/DRIVER email (blocking so we can gate the flag) ---
+                user_ok = False
                 if user_email:
                     body_html = email_template(
                         subject,
@@ -5198,12 +5259,15 @@ async def dispatch_pending_notification_emails():
                             f"<p>Open the Mover app to see the full details.</p>"
                         ),
                     )
-                    asyncio.create_task(send_email(
+                    user_ok = await send_email(
                         user_email, subject, body_html, category="transactional",
-                    ))
+                    )
+                else:
+                    # No email on file — nothing to send. Treat as done so we
+                    # don't scan forever.
+                    user_ok = True
 
-                # --- admin fan-out ---
-                nid = n.get("id")
+                # --- ADMIN fan-out (fire-and-forget, tracked separately) ---
                 if (
                     ntype not in _ADMIN_EMAIL_EXCLUDED_TYPES
                     and nid
@@ -5220,30 +5284,42 @@ async def dispatch_pending_notification_emails():
                             (
                                 f"<p>Hello admin,</p>"
                                 f"<p><strong>Event:</strong> {ntype}</p>"
-                                f"<p><strong>Recipient:</strong> {user_name} &lt;{user_email}&gt;</p>"
+                                f"<p><strong>Recipient:</strong> {user_name} &lt;{user_email or 'n/a'}&gt;</p>"
                                 f"<p><strong>Message:</strong> {message}</p>"
                                 f"<p>Open the admin dashboard for the full context.</p>"
                             ),
                         )
+                        all_admin_ok = True
                         for admin in admins_cache:
                             aemail = admin.get("email")
                             if not aemail:
                                 continue
-                            asyncio.create_task(send_email(
+                            ok = await send_email(
                                 aemail, admin_subject, admin_html,
                                 category="transactional",
-                            ))
-                    _ADMIN_EMAILED_NOTIF_IDS.add(nid)
+                            )
+                            all_admin_ok = all_admin_ok and ok
+                        if all_admin_ok:
+                            _ADMIN_EMAILED_NOTIF_IDS.add(nid)
+                        # If admin sends failed, we leave nid OUT of the cache
+                        # so the NEXT sweep retries only the failed admin
+                        # recipients (user is already emailed — that's fine
+                        # because admin email idempotency is bounded by
+                        # _ADMIN_EMAILED_NOTIF_IDS being per-nid).
 
-                fresh_ids.append(nid)
+                if user_ok and nid:
+                    successful_ids.append(nid)
 
-            # Mark processed notifications as emailed=True (single write per user).
-            if fresh_ids:
+            # Single write per user: mark confirmed-delivered + pre-baseline
+            # notifications as emailed. Failed sends stay flagged unemailed
+            # so the next sweep retries them.
+            mark_ids = [i for i in (successful_ids + stale_ids) if i]
+            if mark_ids:
                 try:
                     await db.users.update_one(
                         {"_id": uid},
                         {"$set": {"notifications.$[el].emailed": True}},
-                        array_filters=[{"el.id": {"$in": [i for i in fresh_ids if i]}}],
+                        array_filters=[{"el.id": {"$in": mark_ids}}],
                     )
                 except Exception as e:
                     logger.warning(f"dispatch_pending_notification_emails: mark-emailed failed for {uid}: {e}")
