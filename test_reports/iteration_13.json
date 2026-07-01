@@ -1,0 +1,62 @@
+{
+  "summary": "JWT ROTATION + ADMIN PASSWORD EXPIRY — ALL 11 TESTS PASS. Wrote /app/backend/tests/test_jwt_rotation_and_admin_password_expiry.py driving both HTTP endpoints (public EXPO_PUBLIC_BACKEND_URL) and in-process server module state. (A) JWT ROTATION: (1) startup hydration → db.secrets has jwt_secret doc with current=env value, previous=None, rotated_at datetime; verified via mongo query. (2) grace-window lifecycle → backdated rotated_at to now-31d, invoked rotate_jwt_secret_if_due(): new current is a fresh secrets.token_urlsafe(48), previous=old, grace_until≈now+7d (asserted to 1-minute tolerance); an OLD-secret token issued pre-rotation still verifies via get_current_user during grace; a NEW token cannot be decoded with the old secret; after we manually set grace_until=now-1s the old-secret token is rejected with 401; audit_logs has exactly one jwt_secret_rotated entry with actor_type=system, entity=secret. (3) no-op when not due → current secret unchanged, no new audit row. (B) ADMIN PASSWORD EXPIRY: (4) first-login backfill → admin without password_last_changed_at gets it stamped to ~now and receives a normal session token (no must_change_password). (5) expired path → password_last_changed_at=now-100d → /auth/admin/login returns must_change_password:true, reason:'password_expired', password_change_token (JWT), admin{...}, NO 'token' field; /auth/admin/change-password with change_token + current + new(≥10 chars) → 200 with fresh session token; db hash changed, password_last_changed_at≈now, password_warned_at unset; old password now 401, new password logs in. (6) validation → 400 for <10 chars, 400 for new==current, 401 for wrong current, 401 for invalid change_token. (7) self-service → authenticated admin can change without change_token; audit_logs has admin_password_changed with self_service=True; existing bearer still works against /api/admin/dashboard afterwards. (8) warning email → monkey-patched server.send_email, set plc=now-85d, invoked warn_admin_password_expiry(): email captured with subject containing 'expires in' and 'day(s)', password_warned_at stamped; second immediate call is a no-op (dedup). (9) nearing-expiry banner → plc=now-85d login returns password_expires_in_days between 4 and 6 (~=5). (10) regression → sarah@test.com login still returns a session token and payload has NO must_change_password / password_expires_in_days / password_change_token keys. (11) scheduler → /var/log/supervisor/backend.err.log contains all 7 'Added job' lines: check_not_started_jobs, check_auto_complete_jobs, dispatch_pending_notification_emails, rotate_jwt_secret_if_due, warn_admin_password_expiry, auto_resolve_stale_support, cleanup_old_resolved_support. Cleanup teardown restored moverinfo1's password hash + plc/warned fields, and db.secrets restored to env JWT_SECRET single-key state. NO CRITICAL OR MINOR BUGS FOUND.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "POST /api/auth/admin/login",
+        "issue": "3/minute rate-limit made two tests race each other in the same 60s window (test_admin_self_service_change_password_audit and test_admin_login_returns_password_expires_in_days_when_near_expiry). Not a product bug — tests now sleep(65) between them. Just calling this out so future testers know that any suite hitting admin_login >3 times per minute from the same egress IP will get 429s."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "verified_assertions": [
+    {"assertion": "db.secrets seeded on first boot with jwt_secret doc", "evidence": "test_jwt_secrets_doc_exists_on_startup PASS; log 'JWT state initialized on first boot'"},
+    {"assertion": "rotate_jwt_secret_if_due rotates when >30d since rotated_at", "evidence": "test_jwt_rotation_grace_window_full_lifecycle PASS — new_secret != old_secret, previous=old, grace_until≈now+7d"},
+    {"assertion": "OLD-secret token still verifies during 7-day grace via get_current_user; rejected after grace_until", "evidence": "same test — assertion on user_ctx during grace; HTTPException 401 asserted after grace_until backdated"},
+    {"assertion": "NEW tokens signed with new secret, cannot be decoded with old", "evidence": "same test — pyjwt.decode with old_secret raises InvalidTokenError"},
+    {"assertion": "Exactly one jwt_secret_rotated audit_log row created on rotation", "evidence": "same test — len(audits)==1, actor_type=system, entity=secret"},
+    {"assertion": "No-op when rotated_at is recent (no new audit row, current unchanged)", "evidence": "test_jwt_rotation_noop_when_not_due PASS"},
+    {"assertion": "Admin login backfills password_last_changed_at + returns normal token", "evidence": "test_admin_login_backfills_password_last_changed_at PASS"},
+    {"assertion": "Expired admin login returns must_change_password + password_change_token with NO 'token' field", "evidence": "test_admin_expired_path_forces_change_and_change_password_flow PASS"},
+    {"assertion": "/auth/admin/change-password accepts change_token flow; hash rotates; plc stamped; warned unset; old pw 401; new pw 200", "evidence": "same test — 4 sub-assertions passing"},
+    {"assertion": "400 for <10 chars, 400 for new==current, 401 for wrong current, 401 for bad change_token", "evidence": "test_admin_change_password_validation_errors PASS"},
+    {"assertion": "Self-service change works; audit_log details.self_service=True; pre-existing bearer still valid", "evidence": "test_admin_self_service_change_password_audit PASS — /api/admin/dashboard returns 200 with the old token after change"},
+    {"assertion": "warn_admin_password_expiry emails once and dedupes within 24h", "evidence": "test_warn_admin_password_expiry_sends_and_dedupes PASS — subject matches 'expires in ... day(s)'"},
+    {"assertion": "password_expires_in_days returned on login when password is 85d old (4-6 days left)", "evidence": "test_admin_login_returns_password_expires_in_days_when_near_expiry PASS"},
+    {"assertion": "sarah@test.com regression — user login unchanged, no admin-expiry keys leak", "evidence": "test_user_login_unaffected_by_admin_expiry_policy PASS"},
+    {"assertion": "All 7 scheduler jobs registered on startup", "evidence": "test_scheduler_has_seven_jobs_registered PASS — all 7 'Added job' log lines present"}
+  ],
+  "backend_test_results": [
+    {"file": "/app/backend/tests/test_jwt_rotation_and_admin_password_expiry.py", "junit": "/app/test_reports/pytest/jwt_rotation_admin_expiry.xml", "passed": 11, "failed": 0, "skipped": 0, "duration_s": 137}
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_jwt_rotation_and_admin_password_expiry.py",
+    "/app/test_reports/pytest/jwt_rotation_admin_expiry.xml",
+    "/app/test_reports/iteration_13.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py L173-294: _jwt_state / rotate_jwt_secret_if_due is well-designed — atomic-on-persist (rolls back in-memory if db write fails), grace window respected in _iter_jwt_verification_secrets, audit trail is a single row per rotation. No issues.",
+    "server.py L983-1043 admin_login: correctly (a) lazy-backfills password_last_changed_at only when missing, (b) issues a short-lived 15-minute password_change_token scoped='password_change' when age>=90d and withholds the session token, (c) exposes password_expires_in_days as a non-blocking banner hint on normal logins. No leak of admin-expiry keys into user login (verified).",
+    "server.py L1053-1142 admin_change_password: dual-flow (change_token vs self-service), verifies scope='password_change' before accepting a change_token, unsets password_warned_at on change so the next warn cycle starts fresh, emits admin_password_changed audit with self_service flag, and returns a fresh session token so the client doesn't need a second round-trip. Clean.",
+    "server.py L5639-5681 warn_admin_password_expiry: threshold math (max_age - warn_window) is correct; already-expired admins are skipped (login flow handles them); 24h dedup via password_warned_at is correct. No issues.",
+    "server.py L5905-5951 scheduler: 7 jobs all with replace_existing=True and stable ids — safe against restart storms. No issues."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_jwt_rotation_and_admin_password_expiry.py — NEW (11 tests, ~430 lines)",
+    "/app/test_reports/pytest/jwt_rotation_admin_expiry.xml — junit result",
+    "/app/test_reports/iteration_13.json — this report"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "n/a (backend-only scope)"},
+  "seed_data_creation": "No permanent seed data. The tests mutate moverinfo1@gmail.com's password + password_last_changed_at + password_warned_at during execution, and a module-scoped autouse fixture snapshots the original values and restores them on teardown (verified post-run: password verifies against QA96LYnQizfV@NY, plc=None as originally, warned=None, db.secrets restored to env JWT_SECRET with no previous/grace).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Rate-limit awareness: /api/auth/admin/login has slowapi limit 3/minute per IP. The test file sleeps 65s in two places to avoid tripping it. Total suite runtime is ~2m17s because of these sleeps. If you re-run in isolation you don't need to wait — but if you chain other admin_login tests in the same minute you may hit 429. In-process rotation: because the running backend service (supervisor-managed) has its own _jwt_state in memory, mutating server._jwt_state from the test process does NOT affect the running service — this is intentional and matches the review-request instructions. db.secrets IS shared, though, so the teardown restores it to the env JWT_SECRET single-key state on completion. Do NOT restart the backend in the middle of this suite (the running service will re-hydrate _jwt_state from db.secrets and could pick up an intermediate rotation state). Warning-email test uses monkeypatch on server.send_email so SMTP flakiness is not a factor.",
+  "rca_of_issue": "N/A — no bugs found. Feature is correctly implemented per Option A / Option A spec."
+}

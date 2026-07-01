@@ -70,7 +70,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   adminLogin: async (email: string, password: string) => {
     const response = await api.post('/auth/admin/login', { email, password });
-    const { token, admin } = response.data;
+    // Post-expiry short-circuit: backend refuses to hand out a full session
+    // token if the admin's password is >90d old and returns a scoped
+    // `password_change_token` instead. Surface the raw payload so the login
+    // screen can route to the change-password screen.
+    if (response.data?.must_change_password) {
+      return response.data;
+    }
+    const { token, admin, password_expires_in_days } = response.data;
     await AsyncStorage.setItem('adminToken', token);
     await AsyncStorage.setItem('admin', JSON.stringify(admin));
     // Also hydrate the auth store so downstream screens (support chat,

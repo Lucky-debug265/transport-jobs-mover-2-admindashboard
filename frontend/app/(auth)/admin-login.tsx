@@ -36,7 +36,21 @@ export default function AdminLoginScreen() {
 
     setLoading(true);
     try {
-      await adminLogin(email, password);
+      const result: any = await adminLogin(email, password);
+      // Backend forces password change every 90 days. When expired the
+      // login response carries `must_change_password + password_change_token`
+      // instead of a full session — route the admin through the change screen.
+      if (result?.must_change_password) {
+        router.replace({
+          pathname: '/(auth)/admin-change-password',
+          params: {
+            change_token: result.password_change_token,
+            admin_id: result.admin?.id,
+            email: result.admin?.email,
+          },
+        });
+        return;
+      }
       router.replace('/(admin)/dashboard');
     } catch (error: any) {
       Alert.alert('Login Failed', error.response?.data?.detail || 'Invalid credentials');

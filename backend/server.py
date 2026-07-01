@@ -29,6 +29,7 @@ import math
 import smtplib
 import ssl
 import socket
+import secrets
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 import asyncio
@@ -129,22 +130,170 @@ def create_access_token(data: dict, expires_delta: timedelta = timedelta(days=7)
     to_encode = data.copy()
     expire = datetime.utcnow() + expires_delta
     to_encode.update({"exp": expire})
-    return jwt.encode(to_encode, JWT_SECRET, algorithm=JWT_ALGORITHM)
+    # Always sign with the CURRENT secret from the runtime rotation state.
+    # See `_jwt_state` / `get_jwt_signing_secret` below — during a grace
+    # window the previous secret is still accepted for verification.
+    secret = get_jwt_signing_secret()
+    return jwt.encode(to_encode, secret, algorithm=JWT_ALGORITHM)
+
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    token = credentials.credentials
+    # Try the current signing secret first; fall back to the previous one if
+    # we're still inside the 7-day grace window after a rotation. This lets
+    # tokens issued moments before the rotation continue to work until they
+    # expire naturally.
+    for secret in _iter_jwt_verification_secrets():
+        try:
+            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
+            user_id = payload.get("user_id")
+            user_type = payload.get("user_type")
+            if not user_id:
+                raise HTTPException(status_code=401, detail="Invalid token")
+            return {"user_id": user_id, "user_type": user_type}
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=401, detail="Token expired")
+        except jwt.InvalidTokenError:
+            # Wrong secret — try the next one in the chain.
+            continue
+    # No secret in the chain could verify the token — reject.
+    raise HTTPException(status_code=401, detail="Invalid token")
+
+
+# ---------- JWT secret rotation state ----------
+# Persisted in Mongo (`secrets` collection, doc key='jwt_secret') so a
+# container restart doesn't reset the schedule and doesn't invalidate every
+# outstanding token by re-reading the .env value. Rotation cadence: every
+# 30 days; the previous secret remains valid for a 7-day grace window.
+JWT_ROTATION_INTERVAL = timedelta(days=30)
+JWT_ROTATION_GRACE = timedelta(days=7)
+
+_jwt_state: dict = {
+    "current": JWT_SECRET,
+    "previous": None,          # string or None
+    "rotated_at": None,        # datetime when we last rotated
+    "grace_until": None,       # datetime after which `previous` stops being accepted
+}
+
+
+def get_jwt_signing_secret() -> str:
+    """Return the secret used to SIGN new tokens (always the current one)."""
+    return _jwt_state["current"]
+
+
+def _iter_jwt_verification_secrets():
+    """Yield secrets in the order they should be tried for VERIFICATION:
+    current first, then previous (only if still inside the grace window)."""
+    yield _jwt_state["current"]
+    prev = _jwt_state.get("previous")
+    grace_until = _jwt_state.get("grace_until")
+    if prev and grace_until and datetime.utcnow() < grace_until:
+        yield prev
+
+
+async def _load_jwt_state_from_db():
+    """On startup, hydrate `_jwt_state` from Mongo so rotations survive
+    container restarts. First-time boot uses the .env value and stamps
+    `rotated_at = now` so we don't immediately rotate on the next tick."""
     try:
-        payload = jwt.decode(credentials.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-        user_id = payload.get("user_id")
-        user_type = payload.get("user_type")
-        if not user_id:
-            raise HTTPException(status_code=401, detail="Invalid token")
-        return {"user_id": user_id, "user_type": user_type}
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except jwt.InvalidTokenError:
-        raise HTTPException(status_code=401, detail="Invalid token")
+        doc = await db.secrets.find_one({"key": "jwt_secret"})
+    except Exception as e:
+        logger.warning(f"_load_jwt_state_from_db: read failed: {e}")
+        return
+    now = datetime.utcnow()
+    if doc:
+        _jwt_state["current"] = doc.get("current") or JWT_SECRET
+        _jwt_state["previous"] = doc.get("previous")
+        _jwt_state["rotated_at"] = doc.get("rotated_at") or now
+        gu = doc.get("grace_until")
+        _jwt_state["grace_until"] = gu if isinstance(gu, datetime) else None
+        logger.info(
+            f"JWT state loaded: rotated_at={_jwt_state['rotated_at']} "
+            f"grace_until={_jwt_state['grace_until']}"
+        )
+    else:
+        # First boot with this feature — persist the .env value as current.
+        _jwt_state["current"] = JWT_SECRET
+        _jwt_state["previous"] = None
+        _jwt_state["rotated_at"] = now
+        _jwt_state["grace_until"] = None
+        try:
+            await db.secrets.update_one(
+                {"key": "jwt_secret"},
+                {"$set": {
+                    "key": "jwt_secret",
+                    "current": JWT_SECRET,
+                    "previous": None,
+                    "rotated_at": now,
+                    "grace_until": None,
+                }},
+                upsert=True,
+            )
+            logger.info("JWT state initialized on first boot")
+        except Exception as e:
+            logger.error(f"Failed to persist initial JWT state: {e}")
+
+
+async def rotate_jwt_secret_if_due():
+    """Daily job: if `rotated_at` is older than JWT_ROTATION_INTERVAL,
+    rotate the JWT secret. Previous secret is retained for JWT_ROTATION_GRACE
+    days so tokens signed before rotation continue to work.
+    Safe to call more often — no-op if not yet due."""
+    try:
+        now = datetime.utcnow()
+        rotated_at = _jwt_state.get("rotated_at") or (now - JWT_ROTATION_INTERVAL - timedelta(days=1))
+        if now - rotated_at < JWT_ROTATION_INTERVAL:
+            return  # Not due yet.
+
+        new_secret = secrets.token_urlsafe(48)
+        old_current = _jwt_state["current"]
+
+        _jwt_state["previous"] = old_current
+        _jwt_state["current"] = new_secret
+        _jwt_state["rotated_at"] = now
+        _jwt_state["grace_until"] = now + JWT_ROTATION_GRACE
+
+        try:
+            await db.secrets.update_one(
+                {"key": "jwt_secret"},
+                {"$set": {
+                    "current": new_secret,
+                    "previous": old_current,
+                    "rotated_at": now,
+                    "grace_until": now + JWT_ROTATION_GRACE,
+                }},
+                upsert=True,
+            )
+        except Exception as e:
+            # Rollback in-memory if persistence failed so we don't diverge.
+            _jwt_state["current"] = old_current
+            _jwt_state["previous"] = None
+            _jwt_state["rotated_at"] = rotated_at
+            _jwt_state["grace_until"] = None
+            logger.error(f"JWT rotation persistence FAILED — rolled back: {e}")
+            return
+
+        await db.audit_logs.insert_one({
+            "actor_id": "system",
+            "actor_type": "system",
+            "action": "jwt_secret_rotated",
+            "entity": "secret",
+            "entity_id": "jwt_secret",
+            "details": {
+                "rotated_at": now.isoformat(),
+                "grace_until": (now + JWT_ROTATION_GRACE).isoformat(),
+            },
+            "created_at": now,
+        })
+        logger.info(
+            f"JWT secret rotated. Previous secret honoured until {now + JWT_ROTATION_GRACE}"
+        )
+    except Exception as e:
+        logger.exception(f"rotate_jwt_secret_if_due failed: {e}")
+
+
 
 def serialize_doc(doc):
     if doc is None:
@@ -813,6 +962,22 @@ async def login(request: Request, data: UserLogin):
         }
     }
 
+ADMIN_PASSWORD_MAX_AGE = timedelta(days=90)
+ADMIN_PASSWORD_WARN_WINDOW = timedelta(days=7)
+
+
+def _admin_password_age(admin: dict) -> timedelta:
+    """Return the age of the admin's current password. Missing timestamp is
+    treated as 'just now' so pre-existing accounts get a grace period on
+    first observation (we stamp them at login time below)."""
+    ts = admin.get("password_last_changed_at")
+    if isinstance(ts, datetime):
+        return datetime.utcnow() - ts
+    # Backfill lazily on next login (in admin_login below) so we don't
+    # force-expire everyone the first time the feature ships.
+    return timedelta(seconds=0)
+
+
 @api_router.post("/auth/admin/login")
 @limiter.limit("3/minute")
 async def admin_login(request: Request, data: UserLogin):
@@ -826,16 +991,154 @@ async def admin_login(request: Request, data: UserLogin):
     
     if not admin or not verify_password(password, admin['password']):
         raise HTTPException(status_code=401, detail="Invalid admin credentials")
-    
+
+    # Lazy back-fill: if the account has no `password_last_changed_at`
+    # (pre-feature account), stamp it now so the 90-day clock starts fresh
+    # instead of instantly expiring the account.
+    if not isinstance(admin.get("password_last_changed_at"), datetime):
+        await db.admins.update_one(
+            {"_id": admin["_id"]},
+            {"$set": {"password_last_changed_at": datetime.utcnow()}},
+        )
+        admin["password_last_changed_at"] = datetime.utcnow()
+
+    # If the password is older than the max age, force a change before we
+    # hand out a full session token. We return a short-lived
+    # `password_change_token` scoped to the change endpoint.
+    age = _admin_password_age(admin)
+    if age >= ADMIN_PASSWORD_MAX_AGE:
+        change_token = create_access_token(
+            {
+                "user_id": str(admin["_id"]),
+                "user_type": "admin_pw_change",
+                "role": admin.get("role", "support"),
+                "scope": "password_change",
+            },
+            expires_delta=timedelta(minutes=15),
+        )
+        return {
+            "must_change_password": True,
+            "reason": "password_expired",
+            "password_change_token": change_token,
+            "admin": {
+                "id": str(admin["_id"]),
+                "email": admin["email"],
+                "role": admin["role"],
+            },
+        }
+
     token = create_access_token({"user_id": str(admin['_id']), "user_type": "admin", "role": admin['role']})
     
+    days_until_expiry = max(0, (ADMIN_PASSWORD_MAX_AGE - age).days)
     return {
         "token": token,
         "admin": {
             "id": str(admin['_id']),
             "email": admin['email'],
             "role": admin['role']
-        }
+        },
+        # Non-blocking hint the frontend can render as a banner when the
+        # password is nearing expiry.
+        "password_expires_in_days": days_until_expiry,
+    }
+
+
+class AdminChangePasswordRequest(BaseModel):
+    admin_id: Optional[str] = None
+    change_token: Optional[str] = None
+    current_password: str
+    new_password: str
+
+
+@api_router.post("/auth/admin/change-password")
+async def admin_change_password(data: AdminChangePasswordRequest, credentials: HTTPAuthorizationCredentials = Depends(security)):
+    """Change an admin's password. Two flows are supported:
+    1. Post-expiry: caller has a `password_change_token` from admin_login,
+       does NOT yet have a full session. `admin_id + change_token` in body.
+    2. Self-service: caller is already authenticated as admin and passes
+       their bearer token in Authorization; body has current+new password.
+    Rejects reused passwords and passwords shorter than 10 chars.
+    """
+    if len(data.new_password) < 10:
+        raise HTTPException(status_code=400, detail="Password must be at least 10 characters")
+    if data.new_password == data.current_password:
+        raise HTTPException(status_code=400, detail="New password must differ from the current password")
+
+    admin: Optional[dict] = None
+    # Flow 1 — bring your own change_token (post-expiry).
+    if data.change_token:
+        for secret in _iter_jwt_verification_secrets():
+            try:
+                payload = jwt.decode(data.change_token, secret, algorithms=[JWT_ALGORITHM])
+                if payload.get("scope") != "password_change":
+                    continue
+                admin = await db.admins.find_one({"_id": ObjectId(payload["user_id"])})
+                if admin:
+                    break
+            except jwt.InvalidTokenError:
+                continue
+        if not admin:
+            raise HTTPException(status_code=401, detail="Invalid or expired change token")
+    else:
+        # Flow 2 — regular admin session.
+        if not credentials:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        current_user = await get_current_user(credentials)
+        if current_user["user_type"] != "admin":
+            raise HTTPException(status_code=403, detail="Admin access required")
+        admin = await db.admins.find_one({"_id": ObjectId(current_user["user_id"])})
+        if not admin:
+            raise HTTPException(status_code=404, detail="Admin not found")
+
+    if not verify_password(data.current_password, admin["password"]):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+
+    now = datetime.utcnow()
+    await db.admins.update_one(
+        {"_id": admin["_id"]},
+        {"$set": {
+            "password": get_password_hash(data.new_password),
+            "password_last_changed_at": now,
+        }, "$unset": {"password_warned_at": ""}},
+    )
+    await db.audit_logs.insert_one({
+        "actor_id": str(admin["_id"]),
+        "actor_type": "admin",
+        "action": "admin_password_changed",
+        "entity": "admin",
+        "entity_id": str(admin["_id"]),
+        "details": {"self_service": data.change_token is None},
+        "created_at": now,
+    })
+    # Notify the admin that the password was changed.
+    try:
+        asyncio.create_task(send_email(
+            admin["email"],
+            "Mover Admin — password changed",
+            email_template(
+                "Password changed",
+                f"<p>Hi,</p><p>Your Mover admin password was just changed. "
+                f"If this wasn't you, contact the Mover security team immediately.</p>"
+                f"<p><em>Time:</em> {now.isoformat()} UTC</p>"
+            ),
+            category="transactional",
+        ))
+    except Exception:
+        pass
+
+    # Hand back a fresh full session token so the caller doesn't need a
+    # second round-trip.
+    new_token = create_access_token(
+        {"user_id": str(admin["_id"]), "user_type": "admin", "role": admin["role"]},
+    )
+    return {
+        "message": "Password changed successfully",
+        "token": new_token,
+        "admin": {
+            "id": str(admin["_id"]),
+            "email": admin["email"],
+            "role": admin["role"],
+        },
     }
 
 
@@ -5333,6 +5636,52 @@ async def dispatch_pending_notification_emails():
 
 
 
+async def warn_admin_password_expiry():
+    """Daily: email admins whose password is within 7 days of expiring.
+    Deduped via `password_warned_at` so we don't spam. Reset on password
+    change (see admin_change_password $unset)."""
+    try:
+        now = datetime.utcnow()
+        warn_threshold_low = now - (ADMIN_PASSWORD_MAX_AGE - ADMIN_PASSWORD_WARN_WINDOW)
+        # Admins whose password_last_changed_at is between (max_age - 7d) and (max_age),
+        # i.e. inside the warn window but not yet expired.
+        cursor = db.admins.find({
+            "password_last_changed_at": {"$lte": warn_threshold_low},
+        })
+        async for admin in cursor:
+            plc = admin.get("password_last_changed_at")
+            if not isinstance(plc, datetime):
+                continue
+            age = now - plc
+            if age >= ADMIN_PASSWORD_MAX_AGE:
+                continue  # Already expired — login flow forces change; no warn needed.
+            last_warn = admin.get("password_warned_at")
+            if isinstance(last_warn, datetime) and (now - last_warn) < timedelta(days=1):
+                continue  # Warned in the last 24h.
+            days_left = (ADMIN_PASSWORD_MAX_AGE - age).days
+            asyncio.create_task(send_email(
+                admin["email"],
+                f"Mover Admin — password expires in {days_left} day(s)",
+                email_template(
+                    "Password expiring soon",
+                    f"<p>Hi admin,</p>"
+                    f"<p>Your Mover admin password will expire in "
+                    f"<strong>{days_left} day(s)</strong>. "
+                    f"Sign in and change it before then to avoid being locked out.</p>"
+                    f"<p>You'll be prompted to change it automatically on your next "
+                    f"login once it expires — but changing it early is safer.</p>"
+                ),
+                category="transactional",
+            ))
+            await db.admins.update_one(
+                {"_id": admin["_id"]},
+                {"$set": {"password_warned_at": now}},
+            )
+    except Exception as e:
+        logger.exception(f"warn_admin_password_expiry failed: {e}")
+
+
+
 async def auto_resolve_stale_support():
     """Every 30 min: auto-resolve active support chats AND open disputes that
     have been idle for more than 2 days (no new messages / no activity).
@@ -5549,6 +5898,10 @@ async def start_scheduler():
     """Phase 2: launch background scheduler for reminder & auto-complete jobs (every 5 min)."""
     if scheduler.running:
         return
+    # Hydrate JWT rotation state before we start signing any tokens so a
+    # container restart doesn't invalidate existing sessions.
+    await _load_jwt_state_from_db()
+
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
     # Notification → email fan-out. Every minute, sweep fresh in-app
@@ -5559,6 +5912,23 @@ async def start_scheduler():
         "interval",
         minutes=1,
         id="dispatch_pending_notification_emails",
+        replace_existing=True,
+    )
+    # JWT secret rotation — evaluate daily; only rotates when >=30 days
+    # since the last rotation. Grace of 7 days for the previous secret.
+    scheduler.add_job(
+        rotate_jwt_secret_if_due,
+        "interval",
+        hours=24,
+        id="rotate_jwt_secret_if_due",
+        replace_existing=True,
+    )
+    # Admin password expiry warnings — daily.
+    scheduler.add_job(
+        warn_admin_password_expiry,
+        "interval",
+        hours=24,
+        id="warn_admin_password_expiry",
         replace_existing=True,
     )
     # Auto-resolve support chats / disputes that have been idle for >2 days.
