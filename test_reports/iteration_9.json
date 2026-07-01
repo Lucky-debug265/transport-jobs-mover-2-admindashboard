@@ -1,0 +1,44 @@
+{
+  "summary": "Verified the new notification->email fan-out scheduler (dispatch_pending_notification_emails) end-to-end via pytest. All 6 assertions PASS. (1) APScheduler registration confirmed in /var/log/supervisor/backend.err.log — 'Added job \"dispatch_pending_notification_emails\"' + startup line 'Phase 2 scheduler started: ... + notification email fan-out (1 min) ...'. (2) Direct invocation with a fresh quote_received notification on sarah@test.com dispatches send_email() for BOTH sarah@test.com (subject 'Mover — You received a new quote') AND moverinfo1@gmail.com (subject '[Mover Admin] You received a new quote'), and flips notifications.$.emailed to True in db.users. (3) A second immediate invocation is a no-op (0 additional send_email calls) — emailed=True filter + _ADMIN_EMAILED_NOTIF_IDS cache. (4) Admin exclusion holds: 'user_registered' type sends to sarah but does NOT trigger any [Mover Admin] email. (5) Baseline exclusion holds: created_at 24h in the past yields zero emails but the notification is still marked emailed=True so it never re-scans. (6) Regression: _complete_job_internal still calls send_email directly and does not depend on the sweep scheduler.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "verified_assertions": [
+    {"assertion": "APScheduler registers 'dispatch_pending_notification_emails' on startup", "evidence": "backend.err.log line: 'Added job \"dispatch_pending_notification_emails\" to job store \"default\"'"},
+    {"assertion": "Startup summary mentions 'notification email fan-out (1 min)'", "evidence": "backend.err.log line: 'Phase 2 scheduler started: ... + notification email fan-out (1 min) + ...'"},
+    {"assertion": "Sweep runs every 60s in prod scheduler", "evidence": "backend.err.log shows recurring 'Running job dispatch_pending_notification_emails ... interval[0:01:00]'"},
+    {"assertion": "User email dispatched for quote_received notification", "evidence": "captured send_email(to='sarah@test.com', subject='Mover — You received a new quote')"},
+    {"assertion": "Admin email dispatched for same notification with [Mover Admin] prefix", "evidence": "captured send_email(to='moverinfo1@gmail.com', subject='[Mover Admin] You received a new quote')"},
+    {"assertion": "notification.emailed flipped to True after dispatch", "evidence": "Mongo re-query confirmed emailed=True on the seeded TEST_ notification id"},
+    {"assertion": "Idempotency — second sweep dispatches 0 additional emails", "evidence": "len(captured) unchanged between first and second _run()"},
+    {"assertion": "Admin exclusion — user_registered does NOT fan out to admin", "evidence": "captured emails contain only sarah@test.com, zero moverinfo1@gmail.com entries"},
+    {"assertion": "Baseline exclusion — created_at before baseline yields zero emails", "evidence": "captured = [] after invocation with a 1-day-old notification"},
+    {"assertion": "Pre-baseline notification still marked emailed=True (no future re-scan)", "evidence": "Mongo re-query returned emailed=True on the old TEST_ notification"},
+    {"assertion": "Job-completion email path is independent of the sweep scheduler", "evidence": "inspect.getsource(_complete_job_internal) contains 'send_email' but not 'dispatch_pending_notification_emails'"}
+  ],
+  "backend_test_results": {
+    "file": "/app/backend/tests/test_notification_email_dispatch.py",
+    "junit": "/app/test_reports/pytest/notification_email_dispatch.xml",
+    "passed": 6,
+    "failed": 0
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_notification_email_dispatch.py",
+    "/app/test_reports/pytest/notification_email_dispatch.xml",
+    "/app/test_reports/iteration_9.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "dispatch_pending_notification_emails (server.py:5152) is defensively coded: try/except at top-level, per-user mark-emailed writes, fire-and-forget send_email via asyncio.create_task — SMTP failures cannot break the sweep. Good.",
+    "_ADMIN_EMAILED_NOTIF_IDS (server.py:5095) is a process-local set that grows unbounded until restart. In prod that's fine because NOTIFICATION_EMAIL_BASELINE moves forward on every restart and the volume per day is small, but consider a size cap (e.g. functools.lru_cache-style eviction or trimming when >10k entries) for very long-lived processes.",
+    "_ADMIN_EMAIL_EXCLUDED_TYPES (server.py:5088) is a well-scoped allow-list-of-exclusions: user_registered, driver_registered, email_verified, verification_code. Aligns with the spec.",
+    "NOTIFICATION_EMAIL_BASELINE (server.py:5083) uses datetime.utcnow() at module import time — this is the correct 'startup baseline' pattern and prevents historic notification back-fill spam on first deploy.",
+    "_friendly_notif_subject falls back to a 8-word truncation of the message when the type is unknown — safe default; no PII risk since messages are already user-facing.",
+    "Notifications are updated with array_filters (server.py:5245) using notifications.$[el].emailed — atomic bulk update per user. Good."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "n/a (backend-only test scope)"},
+  "seed_data_creation": "Each test seeds TEST_-prefixed notifications on sarah@test.com and cleans them (both before and after) via a per-test fixture. No residual test data.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Regression file: /app/backend/tests/test_notification_email_dispatch.py. Runs in <1s. The tests import server.py directly and monkeypatch server.send_email with an async recorder so SMTP state is irrelevant. If server.py is refactored: (a) keep NOTIFICATION_EMAIL_BASELINE as a module attr (tests override it via monkeypatch); (b) keep _ADMIN_EMAILED_NOTIF_IDS as a module attr (tests clear it in an autouse fixture); (c) keep send_email as a bare module-level name (tests monkeypatch server.send_email). The tests use a single persistent asyncio loop (_LOOP) to avoid motor's 'Event loop is closed' error across multiple invocations."
+}

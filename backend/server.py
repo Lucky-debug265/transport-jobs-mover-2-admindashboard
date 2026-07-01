@@ -5076,6 +5076,183 @@ async def check_auto_complete_jobs():
         logger.exception(f"check_auto_complete_jobs failed: {e}")
 
 
+# ---------- Notification → email fan-out (every ~1 min) ----------
+# Baseline: only notifications created AFTER this timestamp are ever emailed.
+# Prevents historical (already-shown) notifications from spamming inboxes on
+# first deploy of the feature.
+NOTIFICATION_EMAIL_BASELINE = datetime.utcnow()
+
+# Notification types that MUST NOT trigger an email to admins. The user
+# explicitly excluded registrations. We keep a small allow-list-of-exclusions
+# so future types default to being emailed.
+_ADMIN_EMAIL_EXCLUDED_TYPES = {
+    "user_registered", "driver_registered", "email_verified", "verification_code",
+}
+
+# Cache of notification IDs we've already fanned-out to admins so a delayed
+# second sweep doesn't double-email them. Bounded by process lifetime; on
+# restart, the baseline moves forward so the cache doesn't need to persist.
+_ADMIN_EMAILED_NOTIF_IDS: set[str] = set()
+
+
+def _friendly_notif_subject(ntype: str, fallback_msg: str) -> str:
+    """Map an internal notification `type` to a human-friendly email subject."""
+    mapping = {
+        "new_job": "New job available",
+        "quote_received": "You received a new quote",
+        "quote_accepted": "Your quote was accepted",
+        "payment_received": "Payment received",
+        "payment_success": "Payment confirmed",
+        "job_started": "Your job has started",
+        "driver_arrived": "Your driver has arrived",
+        "job_completed": "Job completed",
+        "auto_completed": "Job auto-completed",
+        "job_refund": "Refund issued for your job",
+        "refund_processed": "Your refund has been processed",
+        "credit_issued": "Wallet credit issued",
+        "wallet_payment": "Wallet payment",
+        "wallet_refund": "Wallet refund",
+        "withdrawal": "Withdrawal update",
+        "withdrawal_approved": "Withdrawal approved",
+        "earning": "Payout released",
+        "driver_cancelled": "Driver cancelled — action needed",
+        "driver_cancelled_mid_job": "Driver cancelled during job",
+        "driver_no_show": "Driver no-show reported",
+        "late_report": "Late-driver report filed",
+        "start_reminder": "Reminder: your job hasn't started",
+        "dispute_opened": "A dispute was opened",
+        "verification_approved": "You're verified!",
+        "verification_declined": "Verification update",
+        "account_blocked": "Account status update",
+        "new_message": "New message on Mover",
+        "support_message": "New support message",
+        "suggestion_response": "Response to your suggestion",
+    }
+    subject = mapping.get(ntype)
+    if subject:
+        return f"Mover — {subject}"
+    # Fallback: derive from first 6 words of the message
+    words = (fallback_msg or "Notification").split()
+    short = " ".join(words[:8])
+    return f"Mover — {short[:80]}"
+
+
+def _coerce_dt(value) -> Optional[datetime]:
+    """Accept either datetime or ISO string, return a datetime or None."""
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", ""))
+        except Exception:
+            return None
+    return None
+
+
+async def dispatch_pending_notification_emails():
+    """Every minute: read fresh in-app notifications and email them out.
+    - Users/drivers receive an email per notification pushed to their doc.
+    - Full-access admins receive a per-event email for ANY new notification
+      whose type is NOT in _ADMIN_EMAIL_EXCLUDED_TYPES.
+    - Notifications are marked `emailed=True` in-place so the next sweep skips them.
+    - Anything older than NOTIFICATION_EMAIL_BASELINE is ignored (baseline is set on
+      process startup, so no back-fill spam).
+    Best-effort: SMTP failures never impact in-app notification delivery.
+    """
+    try:
+        # Users with at least one un-emailed, in-window notification.
+        cursor = db.users.find({
+            "email": {"$exists": True, "$ne": None},
+            "notifications": {"$elemMatch": {"emailed": {"$ne": True}}},
+        })
+
+        admins_cache: Optional[list] = None  # lazy-load
+
+        async for u in cursor:
+            uid = u["_id"]
+            user_email = u.get("email")
+            user_name = u.get("full_name") or "there"
+            notifications = u.get("notifications", []) or []
+
+            fresh_ids: list = []
+            for n in notifications:
+                if n.get("emailed") is True:
+                    continue
+                created_at = _coerce_dt(n.get("created_at"))
+                if not created_at or created_at < NOTIFICATION_EMAIL_BASELINE:
+                    # Still mark it emailed so we don't scan it again forever.
+                    fresh_ids.append(n.get("id"))
+                    continue
+
+                ntype = n.get("type", "notification")
+                message = n.get("message") or ""
+                subject = _friendly_notif_subject(ntype, message)
+
+                # --- user/driver email ---
+                if user_email:
+                    body_html = email_template(
+                        subject,
+                        (
+                            f"<p>Hi {user_name},</p>"
+                            f"<p>{message}</p>"
+                            f"<p>Open the Mover app to see the full details.</p>"
+                        ),
+                    )
+                    asyncio.create_task(send_email(
+                        user_email, subject, body_html, category="transactional",
+                    ))
+
+                # --- admin fan-out ---
+                nid = n.get("id")
+                if (
+                    ntype not in _ADMIN_EMAIL_EXCLUDED_TYPES
+                    and nid
+                    and nid not in _ADMIN_EMAILED_NOTIF_IDS
+                ):
+                    if admins_cache is None:
+                        admins_cache = await db.admins.find({
+                            "role": {"$in": ["full_access", "superadmin"]},
+                        }).to_list(100)
+                    if admins_cache:
+                        admin_subject = f"[Mover Admin] {subject.replace('Mover — ', '')}"
+                        admin_html = email_template(
+                            admin_subject,
+                            (
+                                f"<p>Hello admin,</p>"
+                                f"<p><strong>Event:</strong> {ntype}</p>"
+                                f"<p><strong>Recipient:</strong> {user_name} &lt;{user_email}&gt;</p>"
+                                f"<p><strong>Message:</strong> {message}</p>"
+                                f"<p>Open the admin dashboard for the full context.</p>"
+                            ),
+                        )
+                        for admin in admins_cache:
+                            aemail = admin.get("email")
+                            if not aemail:
+                                continue
+                            asyncio.create_task(send_email(
+                                aemail, admin_subject, admin_html,
+                                category="transactional",
+                            ))
+                    _ADMIN_EMAILED_NOTIF_IDS.add(nid)
+
+                fresh_ids.append(nid)
+
+            # Mark processed notifications as emailed=True (single write per user).
+            if fresh_ids:
+                try:
+                    await db.users.update_one(
+                        {"_id": uid},
+                        {"$set": {"notifications.$[el].emailed": True}},
+                        array_filters=[{"el.id": {"$in": [i for i in fresh_ids if i]}}],
+                    )
+                except Exception as e:
+                    logger.warning(f"dispatch_pending_notification_emails: mark-emailed failed for {uid}: {e}")
+    except Exception as e:
+        logger.exception(f"dispatch_pending_notification_emails failed: {e}")
+
+
+
+
 async def auto_resolve_stale_support():
     """Every 30 min: auto-resolve active support chats AND open disputes that
     have been idle for more than 2 days (no new messages / no activity).
@@ -5294,6 +5471,16 @@ async def start_scheduler():
         return
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
+    # Notification → email fan-out. Every minute, sweep fresh in-app
+    # notifications and email users/drivers (per-notification) and admins
+    # (per-event, excluding registration types).
+    scheduler.add_job(
+        dispatch_pending_notification_emails,
+        "interval",
+        minutes=1,
+        id="dispatch_pending_notification_emails",
+        replace_existing=True,
+    )
     # Auto-resolve support chats / disputes that have been idle for >2 days.
     # Runs every 30 min so the lag is at most that.
     scheduler.add_job(
@@ -5313,7 +5500,7 @@ async def start_scheduler():
         replace_existing=True,
     )
     scheduler.start()
-    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + 2-day stale support auto-resolve (30 min) + 30-day support cleanup (hourly)")
+    logger.info("Phase 2 scheduler started: not-started reminder + auto-complete (5 min) + notification email fan-out (1 min) + 2-day stale support auto-resolve (30 min) + 30-day support cleanup (hourly)")
 
 # Include router and middleware
 app.include_router(api_router)
