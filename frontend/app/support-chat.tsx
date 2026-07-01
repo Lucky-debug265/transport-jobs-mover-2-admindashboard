@@ -219,7 +219,11 @@ export default function SupportChatScreen() {
                   <View
                     style={[
                       styles.msgBubble,
-                      isMine ? styles.msgBubbleMine : styles.msgBubbleOther,
+                      isMine
+                        ? styles.msgBubbleMine
+                        : isAdmin
+                          ? styles.msgBubbleAdmin
+                          : styles.msgBubblePeer,
                     ]}
                   >
                     {!isMine && (
@@ -327,15 +331,23 @@ const styles = StyleSheet.create({
   msgBubble: { maxWidth: '82%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
   // Self — solid green, right-aligned.
   msgBubbleMine: { backgroundColor: COLORS.primary, borderTopRightRadius: 4 },
-  // Everyone else — soft lavender/blue tint. The role badge (user / driver /
-  // MOVER ADMIN) inside the bubble identifies who is speaking, so we don't
-  // need to tint backgrounds differently per role. Keeps the chat looking
-  // identical across user / driver / admin viewing surfaces.
-  msgBubbleOther: {
+  // Messages FROM an admin (as viewed by user/driver, or by other admins):
+  // soft lavender-blue tint. Clearly distinct from "peer" messages so
+  // recipients can immediately identify official replies.
+  msgBubbleAdmin: {
     backgroundColor: COLORS.info + '15',
     borderTopLeftRadius: 4,
     borderWidth: 1,
-    borderColor: COLORS.info + '40',
+    borderColor: COLORS.info + '55',
+  },
+  // Messages from a user or driver (as viewed by any other party, including
+  // admin): warm amber tint. Gives admins an at-a-glance visual difference
+  // between customer/driver messages and their own admin replies.
+  msgBubblePeer: {
+    backgroundColor: COLORS.warning + '18',
+    borderTopLeftRadius: 4,
+    borderWidth: 1,
+    borderColor: COLORS.warning + '55',
   },
 
   // Header inside each non-self bubble: role badge + sender name.

@@ -7,7 +7,9 @@ interface User {
   email: string;
   full_name: string;
   surname?: string;
-  user_type: 'user' | 'driver';
+  // Admins get 'admin' when hydrated from adminLogin so downstream code
+  // (support chat, disputes) can gate behaviour off `user.user_type`.
+  user_type: 'user' | 'driver' | 'admin';
   is_verified: boolean;
   verification_status: string;
   verification_docs_uploaded?: boolean;
@@ -20,6 +22,7 @@ interface User {
   rating?: number;
   vehicle_type?: string;
   bus_seats?: string;
+  role?: string;
 }
 
 interface AuthState {
@@ -70,6 +73,24 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { token, admin } = response.data;
     await AsyncStorage.setItem('adminToken', token);
     await AsyncStorage.setItem('admin', JSON.stringify(admin));
+    // Also hydrate the auth store so downstream screens (support chat,
+    // disputes) can gate behaviour on `user.user_type === 'admin'`. Without
+    // this, admins previously appeared as an unauthenticated 'user' to any
+    // component reading useAuthStore.
+    const adminUser = {
+      id: admin.id,
+      email: admin.email,
+      full_name: admin.full_name || admin.email.split('@')[0] || 'Admin',
+      user_type: 'admin' as const,
+      is_verified: true,
+      verification_status: 'verified',
+      country: 'ZA',
+      province: '',
+      currency: 'ZAR',
+      currency_symbol: 'R',
+      role: admin.role,
+    };
+    set({ user: adminUser as any, token, isAuthenticated: true });
     return admin;
   },
 
@@ -82,9 +103,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const token = await AsyncStorage.getItem('token');
       const userStr = await AsyncStorage.getItem('user');
+      const adminToken = await AsyncStorage.getItem('adminToken');
+      const adminStr = await AsyncStorage.getItem('admin');
       if (token && userStr) {
         const user = JSON.parse(userStr);
         set({ user, token, isAuthenticated: true, isLoading: false });
+      } else if (adminToken && adminStr) {
+        // Rehydrate an admin session so useAuthStore().user is populated
+        // for the admin as well (fixes support-chat auth for admin).
+        const admin = JSON.parse(adminStr);
+        const adminUser = {
+          id: admin.id,
+          email: admin.email,
+          full_name: admin.full_name || admin.email.split('@')[0] || 'Admin',
+          user_type: 'admin' as const,
+          is_verified: true,
+          verification_status: 'verified',
+          country: 'ZA',
+          province: '',
+          currency: 'ZAR',
+          currency_symbol: 'R',
+          role: admin.role,
+        };
+        set({ user: adminUser as any, token: adminToken, isAuthenticated: true, isLoading: false });
       } else {
         set({ isLoading: false });
       }

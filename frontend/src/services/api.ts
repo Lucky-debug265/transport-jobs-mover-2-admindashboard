@@ -13,7 +13,15 @@ export const api = axios.create({
 api.interceptors.request.use(async (config) => {
   const token = await AsyncStorage.getItem('token');
   const adminToken = await AsyncStorage.getItem('adminToken');
-  if (adminToken && config.url?.includes('/admin')) {
+  // Admin sessions must reach BOTH `/admin/*` endpoints AND cross-role
+  // endpoints like the shared support chat (`/support/*`) where an admin is
+  // a legitimate party. Previously we only routed the admin token to URLs
+  // containing '/admin', which meant admin replies on support tickets went
+  // out unauthenticated → 401.
+  const useAdminToken =
+    adminToken &&
+    (config.url?.includes('/admin') || config.url?.includes('/support'));
+  if (useAdminToken) {
     config.headers.Authorization = `Bearer ${adminToken}`;
   } else if (token) {
     config.headers.Authorization = `Bearer ${token}`;

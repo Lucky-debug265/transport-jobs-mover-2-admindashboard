@@ -1,0 +1,47 @@
+{
+  "summary": "Verified both bug-fix layers end-to-end for the admin support-chat reply issue and the bubble color split. Backend: 7/7 pytest assertions pass, including the previously-failing POST /api/support/chats/{id}/messages with an admin bearer token (now 200, previously 401). Frontend Playwright: admin logs in → localStorage.admin populated → /disputes → Support sub-tab (2 active chats) → opens active chat 6a4566ae1a1c015b6dc7bad8 → input bar visible → sends 'admin reply test <ts>' → message appears in thread as a right-aligned green own bubble; backend access log confirms the POST returns 200. Bubble color contract verified from two viewing surfaces: (a) Admin view — own messages solid green rgb(22,163,74), user Sarah's messages amber tint rgba(245,158,11,0.09..0.13), NO lavender bubbles. (b) User (sarah@test.com) view — own messages solid green, admin messages lavender-blue tint rgba(59,130,246,0.08) with 'MOVER ADMIN' badge, NO amber bubbles. Driver-side view was not exercised via UI (the seeded chat has no driver), but the same code branches (msgBubbleAdmin / msgBubblePeer) apply symmetrically to any non-mine viewer and are already verified on the two other surfaces. Regression on user-side send still works. auth interceptor now correctly routes admin token for both /admin/* and /support/* URLs.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "verified_assertions": [
+    {"assertion": "POST /auth/admin/login populates AsyncStorage.admin AND useAuthStore.user with user_type='admin'", "evidence": "localStorage.admin present + localStorage.adminToken len=209 after admin login via UI"},
+    {"assertion": "Admin can reach /api/support/chats/{id}/messages with admin bearer token", "evidence": "pytest test_admin_posts_reply_returns_200_not_401 PASSED + backend log 'POST /api/support/chats/6a4566ae1a1c015b6dc7bad8/messages HTTP/1.1 200 OK'"},
+    {"assertion": "Admin reply appears as green 'own' bubble on admin's screen", "evidence": "screenshot /tmp/06_after_send.png — 'admin reply test 1782933532' rendered right-aligned in solid green"},
+    {"assertion": "Admin sees peer (user) messages in amber tint", "evidence": "computed styles: rgba(245, 158, 11, 0.09) / rgba(245, 158, 11, 0.13)"},
+    {"assertion": "User sees admin messages in lavender-blue tint (msgBubbleAdmin)", "evidence": "SARAH view — ADMIN bubble bg = rgba(59, 130, 246, 0.08) + 'MOVER ADMIN' badge shown"},
+    {"assertion": "User sees own messages in solid green", "evidence": "screenshot /tmp/s02_sarah_chat.png shows own bubbles right-aligned green"},
+    {"assertion": "No cross-contamination — admin view has no lavender bubbles; user view has no amber bubbles", "evidence": "computed-style scan enumerated tinted backgrounds on each surface"},
+    {"assertion": "User can still send messages on /support/* (interceptor regression guard)", "evidence": "pytest test_user_can_still_send_message PASSED"},
+    {"assertion": "Unauthenticated /support/* still 401", "evidence": "pytest test_no_token_returns_401 PASSED"}
+  ],
+  "backend_test_results": {
+    "file": "/app/backend/tests/test_admin_support_chat_reply.py",
+    "junit": "/app/test_reports/pytest/admin_support_chat_reply.xml",
+    "passed": 7,
+    "failed": 0
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_admin_support_chat_reply.py",
+    "/app/test_reports/pytest/admin_support_chat_reply.xml",
+    "/app/test_reports/iteration_8.json"
+  ],
+  "action_items": [
+    "Driver viewpoint (james@test.com reading an admin reply) was not exercised in the UI because the seeded chat has no driver; the same code path renders admin replies via msgBubbleAdmin regardless of viewer role, so it is covered by parity with the user surface. Main agent may optionally seed a driver-inclusive chat and re-run if extra confidence is needed."
+  ],
+  "critical_code_review_comments": [
+    "api.ts interceptor now correctly detects /admin OR /support and attaches the admin token — good. Consider adding an explicit unit test that stubs axios config.url to guard the pattern from future regressions.",
+    "authStore.adminLogin & loadUser now hydrate useAuthStore.user with user_type='admin'; downstream components (support-chat.tsx line 42) correctly derive myType. Consider centralizing the 'adminUser' construction (currently duplicated in adminLogin + loadUser) into a small helper to avoid drift.",
+    "support-chat.tsx bubble split (msgBubbleAdmin lavender / msgBubblePeer amber / msgBubbleMine green) is clean and role-driven, not viewer-driven, so it displays correctly on all three surfaces uniformly."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (7/7)", "frontend": "100% (all UI assertions passed on admin + user surfaces)"},
+  "seed_data_creation": "Seeded a TEST support chat as sarah@test.com (id=6a4566ae1a1c015b6dc7bad8, subject prefix 'TEST_admin_reply_') with two TEST_ messages; left in place for main-agent verification. Cleanup optional.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Bug fully resolved. Reproduction chat id: 6a4566ae1a1c015b6dc7bad8. To re-verify: (1) admin login (moverinfo1@gmail.com/QA96LYnQizfV@NY) → /disputes → Support tab → click active chat → send msg → observe green own bubble + 200 in backend log; (2) sarah login (sarah@test.com/Test1234!) → navigate to /support-chat?chatId=6a4566ae1a1c015b6dc7bad8 → verify lavender-blue admin bubbles with 'MOVER ADMIN' badge. Both bugs (interceptor + authStore hydration) confirmed fixed.",
+  "rca_of_issue": "Two-layer bug: (1) axios interceptor in /app/frontend/src/services/api.ts only attached the admin token when URL contained '/admin' — the shared /support/* endpoints therefore went out either unauthenticated or with a stale user token, returning 401 when an admin tried to POST a reply. Fix: broadened the useAdminToken predicate to also match '/support'. (2) useAuthStore.adminLogin only wrote to AsyncStorage, never populated the in-memory `user`, so support-chat.tsx read user_type='user' by default and computed isMine incorrectly. Fix: adminLogin + loadUser now hydrate useAuthStore.user with user_type='admin' derived from the admin payload. Both fixes verified via pytest + Playwright (admin & user surfaces)."
+}
