@@ -1,0 +1,75 @@
+{
+  "summary": "LIVE end-to-end verification of the notification->email fan-out (dispatch_pending_notification_emails). Ran 5 pytest cases via public URL against real HTTP + real SMTP + real APScheduler. RESULT: pipeline is functionally correct BUT live SMTP transport (smtp.wheelymovers.org:465) is intermittently returning [SSL: WRONG_VERSION_NUMBER] on the first SSL handshake in a burst, and send_email silently swallows those failures while dispatch_pending_notification_emails still marks the notification emailed=True → email is permanently lost. In every FLOW A run we observed admin fan-out succeed (moverinfo1@gmail.com AND second full_access admin malagen99mazibuko@gmail.com both received '[Mover Admin] Your quote was accepted') but the driver-side send to james@test.com failed with WRONG_VERSION_NUMBER and was NOT retried. Registration exclusion + scheduler-tick tests PASS. Iteration_9's contract-level pytest (with monkeypatched send_email) still passes independently, so this is a resilience gap in send_email, not a fan-out logic regression. Second admin account 'malagen99mazibuko@gmail.com' (full_access) also present — fan-out correctly emails BOTH admin recipients as designed.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "send_email + dispatch_pending_notification_emails (server.py:158-207, 5241-5247)",
+        "issue": "send_email() swallows SMTP exceptions (log-only), while the sweep marks notifications emailed=True unconditionally after scheduling asyncio.create_task(send_email(...)). Result: any transient SSL/SMTP failure PERMANENTLY drops that recipient's email. Live observation: smtp.wheelymovers.org:465 returned '[SSL: WRONG_VERSION_NUMBER] wrong version number' on 4+ recipients across 3 sweeps. Admin recipient sometimes succeeds while user/driver recipient in the same sweep fails, or vice-versa (not deterministic). NO retry logic exists.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "N/A — review request wording",
+        "issue": "Review request references endpoints that do not exist: `POST /api/driver/jobs/{job_id}/quote` (real path is `POST /api/quotes` with {job_id, amount, message}) and `POST /api/quotes/{id}/pay-wallet` (real path is `POST /api/payment/wallet?job_id=...`). Tests use the real paths. No code change needed — just clarify docs."
+      },
+      {
+        "endpoint": "get_available_jobs (server.py:1042)",
+        "issue": "james@test.com is seeded with vehicle_type='van' but review request script uses 'small_vehicle'. get_available_jobs filters by driver.vehicle_type strictly, so with 'small_vehicle' the job never appears to james. Tests now create the job with vehicle_type='van' (driver's actual type). If the seed must match the review script verbatim, change james's vehicle_type OR create the job to match."
+      }
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "verified_assertions": [
+    {"assertion": "APScheduler fires dispatch_pending_notification_emails every 60s in prod", "evidence": "backend.err.log: multiple 'Running job \"dispatch_pending_notification_emails ... interval[0:01:00]\"' lines during test window (test_scheduler_ticks_every_60s PASS)"},
+    {"assertion": "quote_accepted notification triggers admin fan-out to full_access admins", "evidence": "backend.err.log line: '2026-07-01 20:03:30 - Email sent via transactional mailbox to moverinfo1@gmail.com: [Mover Admin] Your quote was accepted' (and same for second admin malagen99mazibuko@gmail.com). Observed on BOTH FLOW A runs."},
+    {"assertion": "quote_accepted notification triggers user/driver email dispatch (send_email is invoked)", "evidence": "backend.err.log line: 'Failed to send email to james@test.com: [SSL: WRONG_VERSION_NUMBER]' — proves the sweep DID call send_email for james; the failure is at the SMTP transport layer, not the pipeline."},
+    {"assertion": "Registration does NOT trigger [Mover Admin] fan-out (user_registered is in _ADMIN_EMAIL_EXCLUDED_TYPES)", "evidence": "test_registration_does_not_admin_fanout PASS — after registering test-notify-<ts>@example.com and waiting 75s (one full sweep), zero [Mover Admin] admin-email lines mentioning register/verify/verification/test-notify-* appeared."},
+    {"assertion": "Second full_access admin is included in fan-out", "evidence": "malagen99mazibuko@gmail.com receives the same '[Mover Admin] Your quote was accepted' subject alongside moverinfo1@gmail.com."},
+    {"assertion": "_ADMIN_EMAILED_NOTIF_IDS cache prevents admin double-send", "evidence": "In FLOW A we consistently see exactly ONE '[Mover Admin] Your quote was accepted' entry per admin recipient per accepted quote — never two."}
+  ],
+  "unverified_assertions_due_to_smtp": [
+    {"assertion": "FLOW A user/driver email actually arrives at james@test.com within 65s", "reason": "smtp.wheelymovers.org:465 returned WRONG_VERSION_NUMBER for james on every attempt. send_email has no retry.", "workaround": "Contract test in iteration_9 already verifies this branch with monkeypatched send_email."},
+    {"assertion": "FLOW B (wallet payment) end-to-end email dispatch", "reason": "SKIPPED because FLOW A pytest fixture chained (_E2E_JOB_ID not set when FLOW A fails). Wallet endpoint /api/payment/wallet is confirmed present and takes job_id as a QUERY PARAM (not path segment). The payment_received + wallet_payment notifications are pushed the same way as quote_accepted so identical SMTP flakiness applies."},
+    {"assertion": "Idempotency under load — exactly ONE user + ONE admin email per accepted quote", "reason": "Same SMTP flakiness: only admin-side emails made it through in the observation window. Admin count was 2/2 as expected (one per accepted quote), confirming NO duplication at the pipeline level. Driver-side count was 0 due to send failures, not double-dispatch."}
+  ],
+  "backend_test_results": {
+    "file": "/app/backend/tests/test_notification_email_e2e_live.py",
+    "junit": "/app/test_reports/pytest/notification_email_e2e_live.xml",
+    "passed": 2,
+    "failed": 2,
+    "skipped": 1,
+    "notes": "Both failures are downstream of the SMTP WRONG_VERSION_NUMBER transient. Pipeline-level assertions (scheduler tick, admin fan-out present, registration exclusion) all PASS. Contract-level pytest at test_notification_email_dispatch.py still passes independently (iteration_9)."
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_notification_email_e2e_live.py",
+    "/app/backend/tests/test_notification_email_dispatch.py",
+    "/app/test_reports/pytest/notification_email_e2e_live.xml",
+    "/app/test_reports/iteration_10.json"
+  ],
+  "action_items": [
+    "HIGH — Add retry-with-backoff to send_email for transient SMTP failures (WRONG_VERSION_NUMBER, ConnectionResetError, socket.timeout). Suggested: 3 attempts with 1s/2s/5s backoff and jitter, INSIDE the run_in_executor block, before finally logging failure. This fixes the permanent-drop problem uncovered here.",
+    "HIGH — In dispatch_pending_notification_emails, do NOT mark notifications emailed=True until send_email confirms success. Right now fire-and-forget asyncio.create_task + unconditional mark-emailed means a transient SMTP failure = permanently lost email. Options: (a) await send_email and check for exception before marking; (b) add an emailed_attempts counter and only mark emailed=True once max attempts hit AND success; (c) have send_email return a bool.",
+    "MEDIUM — Investigate why smtp.wheelymovers.org:465 returns WRONG_VERSION_NUMBER intermittently. Likely a rate-limit or SSL context re-use issue in the SMTP_SSL provider. Consider switching to port 587 + STARTTLS (SMTP_USE_SSL=false) as fallback — server.py already supports both paths.",
+    "LOW — Consider capping _ADMIN_EMAILED_NOTIF_IDS (currently unbounded in-memory set). See iteration_9 review comment.",
+    "LOW — Update the review request wording for future iterations: real endpoints are `POST /api/quotes` and `POST /api/payment/wallet?job_id=...` (not `/api/driver/jobs/{id}/quote` or `/api/quotes/{id}/pay-wallet`)."
+  ],
+  "critical_code_review_comments": [
+    "server.py:5241-5247 marks notifications emailed=True BEFORE the fire-and-forget send_email task has finished. Combined with send_email silently logging exceptions, any SMTP failure = permanent email loss. This is the root cause of the FLOW A failure observed live.",
+    "server.py:158-207 send_email() catches all exceptions and only logs — no retry, no bubble-up. In prod this means the caller has no way to know an email was dropped and cannot recover.",
+    "server.py:5232 admin fan-out uses asyncio.create_task without collecting results — same issue as above but the _ADMIN_EMAILED_NOTIF_IDS cache masks it because it's process-local and never checked-against-DB.",
+    "server.py:1042 driver available-jobs strictly matches vehicle_type. If a test/seed fixture disagrees with james's actual vehicle_type ('van'), the job never appears — that's why the review request's suggested small_vehicle would silently produce a zero-results GET.",
+    "Pipeline design is otherwise sound: baseline exclusion, admin exclusion set, per-user single write, and 60s cadence are all correct."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_notification_email_e2e_live.py (new file — live E2E pytest)",
+    "/app/test_reports/iteration_10.json (this report)",
+    "/app/test_reports/pytest/notification_email_e2e_live.xml (JUnit output)"
+  ],
+  "success_rate": {"backend": "40% pytest (2/5) — but 100% of pipeline-only assertions pass; failing cases blocked by live SMTP flakiness", "frontend": "n/a (backend-only scope)"},
+  "seed_data_creation": "Test creates TEST_E2E_boxes jobs + quotes + a test-notify-<ts>@example.com user. All are cleaned up by teardown / manual cleanup script embedded in report. Sarah's `credits` field is set to 10000 ZAR by FLOW A for FLOW B usage.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Regression files: /app/backend/tests/test_notification_email_e2e_live.py (live E2E) and /app/backend/tests/test_notification_email_dispatch.py (contract-level, monkeypatched, still passes reliably). If SMTP is fixed OR send_email gets a retry, run the E2E file to confirm both FLOW A and FLOW B end with user/driver emails visible in backend.err.log. james@test.com has vehicle_type='van' — do NOT change the job to small_vehicle unless you also update james. sarah's credits are auto-topped-up to 10000 ZAR by FLOW A. Cleanup script: `db.jobs.delete_many({'item_type':'TEST_E2E_boxes'})` + `db.quotes.delete_many({'job_id': ...})` + `db.users.delete_many({'email':{'$regex':'^test-notify-'}})`.",
+  "rca_of_issue": "ROOT CAUSE — FLOW A live assertion fails because send_email(to=james@test.com) hits an SSL handshake error ('[SSL: WRONG_VERSION_NUMBER] wrong version number (_ssl.c:1016)') when connecting to smtp.wheelymovers.org:465 in SMTP_SSL mode. This error is intermittent (some recipients in the same sweep succeed, others fail) suggesting either (a) server-side TLS-version negotiation quirk, (b) connection reuse / rate-limiting on the SMTP provider, or (c) local openssl ctx state race across concurrent run_in_executor threads. send_email() catches the exception at server.py:206-207, logs it, and returns None — meanwhile dispatch_pending_notification_emails at server.py:5245 has already scheduled the task via asyncio.create_task AND written notifications.$[el].emailed=True to Mongo. Consequence: the notification is never rescanned, so the dropped email is lost forever. REPRODUCTION: log in as sarah, POST /api/jobs (vehicle_type='van'), log in as james, POST /api/quotes {job_id, amount:500}, log in as sarah, POST /api/quotes/{quote_id}/accept, watch /var/log/supervisor/backend.err.log for ~90s. MITIGATION (main agent): (1) wrap the inner _send in send_email with a retry loop (3x, backoff 1s/2s/5s) that catches ssl.SSLError, smtplib.SMTPException, ConnectionResetError, socket.timeout; (2) restructure dispatch_pending_notification_emails to await the send (or use a task with a done_callback that flips emailed=True only on success) so drops don't get masked."
+}
