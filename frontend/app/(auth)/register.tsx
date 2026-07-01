@@ -123,7 +123,18 @@ export default function RegisterScreen() {
 
   if (!userType) {
     return (
-      <View style={[styles.container, { paddingTop: insets.top + 20 }]}>
+      // Wrapped in a ScrollView so on smaller phones (e.g. iPhone SE / phones
+      // with tall system chrome) the "I'm a driver" card doesn't get clipped
+      // at the bottom of the screen.
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={[
+          styles.roleSelectContent,
+          { paddingTop: insets.top + 20, paddingBottom: insets.bottom + 32 },
+        ]}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Feather name="arrow-left" size={24} color={COLORS.black} />
         </TouchableOpacity>
@@ -159,7 +170,7 @@ export default function RegisterScreen() {
             <Text style={styles.typeDesc}>Find jobs and earn money moving things</Text>
           </TouchableOpacity>
         </View>
-      </View>
+      </ScrollView>
     );
   }
 
@@ -326,6 +337,14 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: 24,
     paddingHorizontal: 0,
+  },
+  // Content style for the role-selection ScrollView. `flexGrow: 1` keeps the
+  // layout looking full-height on tall phones while still allowing scroll on
+  // short phones where the two cards otherwise overflow.
+  roleSelectContent: {
+    flexGrow: 1,
+    paddingHorizontal: 0,
+    paddingBottom: 32,
   },
   backButton: {
     marginBottom: 20,
