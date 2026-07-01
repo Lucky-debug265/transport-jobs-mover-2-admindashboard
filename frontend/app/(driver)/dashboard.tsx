@@ -13,11 +13,11 @@ import {
   Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Feather } from '@expo/vector-icons';
+import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
 import { ReviewPrompt } from '../../src/components/ReviewPrompt';
-import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES } from '../../src/constants/theme';
+import { COLORS, SIZES, VEHICLE_TYPES, ITEM_TYPES, getVehicleIcon } from '../../src/constants/theme';
 import { JobCard } from '../../src/components/JobCard';
 import { useAuthStore } from '../../src/store/authStore';
 import { useT } from '../../src/store/languageStore';
@@ -408,11 +408,22 @@ export default function DriverDashboard() {
             <View style={styles.menuHeader}>
               <View style={styles.menuUserInfo}>
                 <View style={styles.menuAvatar}>
-                  <Feather name="truck" size={32} color={COLORS.primary} />
+                  {/* Vehicle icon reflects the driver's chosen vehicle_type
+                      dynamically via MaterialCommunityIcons; falls back to a
+                      generic truck if the profile has no vehicle_type set. */}
+                  <MaterialCommunityIcons
+                    name={getVehicleIcon(user?.vehicle_type || '') as any}
+                    size={32}
+                    color={COLORS.primary}
+                  />
                 </View>
                 <View>
                   <Text style={styles.menuUserName}>{user?.full_name} {user?.surname}</Text>
-                  <Text style={styles.menuUserEmail}>{user?.vehicle_type}</Text>
+                  <Text style={styles.menuUserEmail}>
+                    {VEHICLE_TYPES.find(v => v.id === user?.vehicle_type)?.label
+                      || user?.vehicle_type
+                      || 'Vehicle not set'}
+                  </Text>
                 </View>
               </View>
               <TouchableOpacity onPress={() => setShowMenu(false)}>
