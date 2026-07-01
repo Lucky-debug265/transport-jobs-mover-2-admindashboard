@@ -1,0 +1,45 @@
+{
+  "summary": "PAYSTACK LIVE-KEY SWAP VERIFIED — all 8 tests in tests/test_paystack_live_keys.py PASS. (a) server module loads sk_live_9c16… and pk_live_8424… correctly (server.PAYSTACK_SECRET_KEY.startswith('sk_live_') == True, same for public). (b) End-to-end live-key sanity: sarah→job→james quote R100 ZAR→sarah accept→POST /api/payment/initialize?job_id=… returned 200 with a valid authorization_url containing 'paystack.com', reference and access_code. Backend log confirms 'POST https://api.paystack.co/transaction/initialize HTTP/1.1 200 OK' and 'Paystack init → currency=ZAR amount_cents=10000 (R100.00)'. No 'Invalid key' / unauthorized responses from Paystack. We stopped short of consuming the authorization_url (no real card charge). (c) Webhook verifier at server.py:2812-2824 still HMACs with PAYSTACK_SECRET_KEY using sha512 + hmac.compare_digest — assertion passes on source. (d) Regression: auth/login, admin/dashboard, support/my-chats, admin/support/chats, driver/available-jobs all returned 200. Notification email fan-out scheduler observed running every 60s in backend log (no changes). Test-created job + quote cleaned from Mongo. NO CRITICAL OR MINOR ISSUES FOUND in the live-key swap.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "DELETE /api/jobs/{job_id}",
+        "issue": "Best-effort cleanup in the test tried to DELETE the accepted job (post accept + initialize) and got 400 Bad Request — expected because a driver_assigned job can no longer be user-deleted. Not a bug, just a test-cleanup limitation. I removed the test artefacts directly from Mongo (1 job + 1 quote tagged TEST_PAYSTACK_LIVE)."
+      }
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": [], "react_native_issues": []},
+  "verified_assertions": [
+    {"assertion": "server.PAYSTACK_SECRET_KEY starts with 'sk_live_' and PAYSTACK_PUBLIC_KEY starts with 'pk_live_'", "evidence": "test_backend_loads_live_paystack_keys PASS — module reloaded from current .env; assertions check the prefix directly."},
+    {"assertion": "Webhook uses PAYSTACK_SECRET_KEY + sha512 + compare_digest", "evidence": "test_webhook_uses_paystack_secret_key PASS — source-level regex on server.py:2812-2824."},
+    {"assertion": "POST /api/payment/initialize returns 200 with authorization_url on paystack.com when signed with the live secret key", "evidence": "test_payment_initialize_live_key_sanity PASS. Backend log: 'POST https://api.paystack.co/transaction/initialize HTTP/1.1 200 OK' + 'Paystack init → currency=ZAR amount_cents=10000 (R100.00)'. Ingress: 'POST /api/payment/initialize?job_id=… 200 OK'."},
+    {"assertion": "Paystack response contains reference and access_code (charge NOT consumed)", "evidence": "Same test — asserted data.get('reference') and data.get('access_code') truthy. We never opened the authorization_url in a browser and never POSTed to /charge."},
+    {"assertion": "auth/login, admin/dashboard, support chats, driver available-jobs all still 200", "evidence": "5 regression tests PASS (test_regression_*)"}
+  ],
+  "backend_test_results": [
+    {"file": "/app/backend/tests/test_paystack_live_keys.py", "junit": "/app/test_reports/pytest/paystack_live_keys.xml", "passed": 8, "failed": 0, "skipped": 0}
+  ],
+  "test_report_links": [
+    "/app/backend/tests/test_paystack_live_keys.py",
+    "/app/test_reports/pytest/paystack_live_keys.xml",
+    "/app/test_reports/iteration_12.json"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py:48-49 loads PAYSTACK_SECRET_KEY / PAYSTACK_PUBLIC_KEY via os.environ.get(..., '') — no default leaks into production. Correct.",
+    "server.py:2599-2624 sends currency=ZAR and Authorization: Bearer <secret> — the live key travels only over TLS to api.paystack.co. Correct.",
+    "server.py:2812-2824 webhook: PAYSTACK_SECRET_KEY.encode + hashlib.sha512 + hmac.compare_digest — matches Paystack HMAC-SHA512 signature spec. Correct."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_paystack_live_keys.py — NEW test file (8 tests covering env verification, live-key initialize, webhook verifier, and 5 regression endpoints).",
+    "/app/test_reports/pytest/paystack_live_keys.xml — junit result",
+    "/app/test_reports/iteration_12.json — this report"
+  ],
+  "success_rate": {"backend": "100% (8/8)", "frontend": "n/a (backend-only scope)"},
+  "seed_data_creation": "One TEST_PAYSTACK_LIVE-tagged job + one TEST_PAYSTACK_LIVE-messaged quote were created during the end-to-end initialize test. Both were removed from Mongo after the run (1 job + 1 quote deleted).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The live Paystack keys are now confirmed working end-to-end against api.paystack.co/transaction/initialize. If a future iteration needs to re-verify, re-run `pytest /app/backend/tests/test_paystack_live_keys.py -v` — it is idempotent (creates its own job/quote, cleans up best-effort; residual TEST_PAYSTACK_LIVE-tagged docs can be swept from Mongo with `additional_info == 'TEST_PAYSTACK_LIVE — do not fulfil'`). IMPORTANT: because the keys are LIVE, the test intentionally stops short of consuming the authorization_url — do NOT extend the test to open the URL or POST to /charge, that would attempt a real charge.",
+  "rca_of_issue": "N/A — no bug. Env swap from test→live keys behaves identically at Paystack's initialize endpoint; ZAR-in-cents amount computation was unchanged; webhook HMAC still keyed off PAYSTACK_SECRET_KEY."
+}
