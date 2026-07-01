@@ -5301,11 +5301,15 @@ async def dispatch_pending_notification_emails():
                             all_admin_ok = all_admin_ok and ok
                         if all_admin_ok:
                             _ADMIN_EMAILED_NOTIF_IDS.add(nid)
-                        # If admin sends failed, we leave nid OUT of the cache
-                        # so the NEXT sweep retries only the failed admin
-                        # recipients (user is already emailed — that's fine
-                        # because admin email idempotency is bounded by
-                        # _ADMIN_EMAILED_NOTIF_IDS being per-nid).
+                        # If one or more admin recipients fail this sweep,
+                        # `nid` is NOT added to the cache. However, once the
+                        # user email succeeds (below) the notification will
+                        # be flipped `emailed=True` and won't be scanned
+                        # again — so partial-admin failures are effectively
+                        # a best-effort. If you need strict at-least-once
+                        # semantics for admin fan-out, add a dedicated
+                        # `admin_emailed` boolean per notification and
+                        # widen the outer $elemMatch to include it.
 
                 if user_ok and nid:
                     successful_ids.append(nid)
