@@ -170,7 +170,6 @@ export const adminAPI = {
   getLateOffenders: () => api.get('/admin/late-report-offenders'),
   blockDriverLate: (id: string) => api.post(`/admin/drivers/${id}/block-late`),
   getLateBlockedDrivers: () => api.get('/admin/late-blocked-drivers'),
-  unblockDriver: (id: string) => api.post(`/admin/drivers/${id}/unblock`),
   getSuggestions: () => api.get('/admin/suggestions'),
   respondSuggestion: (id: string, response: string) => api.post(`/admin/suggestions/${id}/respond`, null, { params: { response } }),
   getRevenue: () => api.get('/admin/revenue'),

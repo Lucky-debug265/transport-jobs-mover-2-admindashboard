@@ -646,7 +646,7 @@ export default function JobDetailsScreen() {
                         <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} />
                       </TouchableOpacity>
                     ) : (
-                      <View style={styles.driverPhotoPlaceholder}>
+                      <View style={styles.driverPhotoPlaceholderLg}>
                         <Feather name="user" size={36} color={COLORS.white} />
                       </View>
                     )}
@@ -1630,7 +1630,7 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: COLORS.primary,
   },
-  driverPhotoPlaceholder: {
+  driverPhotoPlaceholderLg: {
     width: 72,
     height: 72,
     borderRadius: 36,
