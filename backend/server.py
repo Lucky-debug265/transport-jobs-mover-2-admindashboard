@@ -36,10 +36,17 @@ import asyncio
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+# Only load `.env` when MONGO_URL isn't already provided by the environment.
+# In production (Atlas / Kubernetes) the platform injects secrets directly,
+# so re-parsing a stale local `.env` would clobber them. In development the
+# variable is absent, so the local `.env` is loaded as before.
+if not os.environ.get("MONGO_URL"):
+    load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ["MONGODB_URI"]
+# MongoDB connection — prefer the deployment-standard MONGO_URL (Atlas
+# platform / Kubernetes secret) and fall back to the legacy MONGODB_URI
+# env var that older local `.env` files used.
+mongo_url = os.environ.get("MONGO_URL") or os.environ["MONGODB_URI"]
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ.get('DB_NAME', 'mover_db')]
 
