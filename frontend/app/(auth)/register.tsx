@@ -16,6 +16,7 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES } from '../../src/constants/theme';
+import { COUNTRIES_FALLBACK } from '../../src/constants/countries';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { Dropdown } from '../../src/components/Dropdown';
@@ -42,7 +43,13 @@ export default function RegisterScreen() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [showTerms, setShowTerms] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [countries, setCountries] = useState<any>({});
+  // Seed with the local fallback so the dropdowns are populated IMMEDIATELY
+  // on first render — even before (and even if) the /api/countries call
+  // succeeds. This is what makes the register page usable on the live app
+  // when the backend request is slow, blocked by CORS, or returns nothing.
+  const [countries, setCountries] = useState<Record<string, any>>(
+    () => COUNTRIES_FALLBACK,
+  );
   const [provinces, setProvinces] = useState<string[]>([]);
 
   useEffect(() => {
@@ -54,14 +61,23 @@ export default function RegisterScreen() {
       setProvinces(countries[formData.country].provinces);
       setFormData(prev => ({ ...prev, province: '' }));
     }
-  }, [formData.country]);
+  }, [formData.country, countries]);
 
   const loadCountries = async () => {
     try {
       const response = await dataAPI.getCountries();
-      setCountries(response.data.data);
+      // Backend returns { countries: [...], data: { <name>: {...} } }. Only
+      // overwrite the fallback if the API actually returned a non-empty
+      // object — otherwise a partial / erroring response would wipe the
+      // dropdown clean, which was the original bug on the live app.
+      const fresh = response?.data?.data;
+      if (fresh && typeof fresh === 'object' && Object.keys(fresh).length > 0) {
+        setCountries(fresh);
+      }
     } catch (error) {
-      console.error('Error loading countries:', error);
+      // Silently keep the bundled fallback — the user can still complete
+      // registration even when the network / backend is unreachable.
+      console.warn('Countries API unreachable, using bundled fallback:', error);
     }
   };
 
