@@ -1,0 +1,37 @@
+{
+  "summary": "Backend-only regression run for the two Cloud Build deployment blocker fixes: (1) strict DB_NAME env read in backend/server.py line 53, (2) .gitignore cleanup so .env is no longer excluded from the build context. All 5 requested assertions passed (9/9 pytest cases). Backend boots cleanly, /api/countries returns 22 countries, user/driver/admin logins succeed under the strict DB_NAME live, notification-email scheduler is running, `.env` is no longer git-ignored while credentials.json and memory/test_credentials.md .gitignore rules remain intact. Note: memory/test_credentials.md is already tracked in the git index from a prior commit, so `git check-ignore` without --no-index returns rc=1; the .gitignore rule itself IS present (verified with --no-index).",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_deployment_regression.py",
+    "/app/test_reports/pytest/deployment_regression.xml"
+  ],
+  "action_items": [
+    "Optional cleanup: /app/memory/test_credentials.md is currently TRACKED in git (in the index). The .gitignore rule at line 77 will only affect NEW instances; the file itself is still committed. If this file should never have been committed, run `git rm --cached memory/test_credentials.md` and commit. This is not blocking deployment but is a residual leak from before the .gitignore rule was added."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py:49 uses `os.environ['MONGODB_URI']` as fallback when MONGO_URL is missing — good, both strict-fails if neither is present.",
+    "backend/server.py:53 DB_NAME is now strict (`os.environ['DB_NAME']`) — no hardcoded 'mover_db' fallback. Verified via subprocess with cleared env raises KeyError('DB_NAME') as expected.",
+    "/app/.gitignore has been rewritten: `.env` / `.env.*` patterns removed, explicit comment at lines 87-91 documents the intentional non-exclusion for the Cloud Build pipeline. Credential-blob rules (line 80-85: *token.json*, credentials.json, *.pem, *.key, .credentials) remain intact."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_deployment_regression.py (new)"
+  ],
+  "success_rate": {
+    "backend": "100% (9/9 pytest cases passed)",
+    "frontend": "not tested (backend-only run)"
+  },
+  "seed_data_creation": "None. Existing accounts (sarah@test.com, james@test.com, moverinfo1@gmail.com) used for login regression.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Regression suite for the deploy-blocker fixes lives at /app/backend/tests/test_deployment_regression.py. Re-run with `EXPO_PUBLIC_BACKEND_URL=<url> pytest backend/tests/test_deployment_regression.py -v`. It covers: countries==22, strict-DB_NAME KeyError via subprocess, three login flows, scheduler log-grep, and three .gitignore assertions. The actual Cloud Build failure (broken npx binary in the deploy image) is container-level and cannot be verified from inside the sandbox — user must re-trigger Publish.",
+  "rca_of_issue": "N/A — this run confirms the two code-level fixes did not regress anything locally. Cloud Build container-level fix (npx / Expo tunnel entrypoint) is out-of-scope for sandbox verification."
+}

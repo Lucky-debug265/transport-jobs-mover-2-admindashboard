@@ -30,11 +30,6 @@ next-env.d.ts
 dist/
 dist
 
-# Environment files (comprehensive coverage)
-
-*token.json*
-*credentials.json*
-
 # Logs and debug files
 npm-debug.log*
 yarn-debug.log*
@@ -44,7 +39,6 @@ dump.rdb
 
 # System files
 .DS_Store
-*.pem
 
 # Python
 __pycache__/
@@ -79,63 +73,19 @@ agenthub/agents/youtube/db
 # Mobile development
 android-sdk/
 
-# Test credentials
+# Test credentials — never commit
 memory/test_credentials.md
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment files
-*.env
-*.env.*
--e 
-# Environment and credential files
-.env
-.env.*
-*.env
+
+# Specific credential blobs — never commit
+*token.json*
+*credentials.json*
 credentials.json
 *.pem
 *.key
 .credentials
--e 
-# Environment and credential files
-.env
-.env.*
-*.env
-credentials.json
-*.pem
-*.key
-.credentials
--e 
-# Environment and credential files
-.env
-.env.*
-*.env
-credentials.json
-*.pem
-*.key
-.credentials
+
+# NOTE: `.env` files are intentionally NOT excluded here. The Emergent Cloud
+# Build pipeline generates production `.env` files during deploy and needs
+# them in the build context. If you don't want a specific dev-only file
+# committed, use a name like `.env.local` (still tracked here) or add an
+# explicit line for it.

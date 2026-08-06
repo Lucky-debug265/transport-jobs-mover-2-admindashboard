@@ -48,7 +48,9 @@ if not os.environ.get("MONGO_URL"):
 # env var that older local `.env` files used.
 mongo_url = os.environ.get("MONGO_URL") or os.environ["MONGODB_URI"]
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ.get('DB_NAME', 'mover_db')]
+# DB name — strict env read (no hardcoded fallback) so production Atlas
+# clusters are never accidentally routed to a stray "mover_db" database.
+db = client[os.environ["DB_NAME"]]
 
 # App configuration
 JWT_SECRET = os.environ["JWT_SECRET"]
