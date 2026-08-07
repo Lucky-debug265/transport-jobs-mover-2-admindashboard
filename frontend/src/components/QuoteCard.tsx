@@ -57,6 +57,26 @@ export const QuoteCard: React.FC<QuoteCardProps> = ({
         <Text style={styles.price}>{currencySymbol}{quote.amount?.toFixed(2)}</Text>
       </View>
 
+      {/* Labour — how many extra people the driver is bringing to the job.
+          Only shown when the driver actually provided a value (>=0). Even a
+          value of 0 is displayed as "Just the driver" so the customer knows
+          the driver considered it. */}
+      {(typeof quote.labour === 'number' && quote.labour >= 0) && (
+        <View style={styles.labourRow}>
+          <View style={styles.labourIconWrap}>
+            <Feather name="users" size={16} color={COLORS.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.labourLabel}>Labour (extra people)</Text>
+            <Text style={styles.labourValue}>
+              {quote.labour === 0
+                ? 'Just the driver'
+                : `${quote.labour} extra ${quote.labour === 1 ? 'person' : 'people'}`}
+            </Text>
+          </View>
+        </View>
+      )}
+
       {quote.message && (
         <View style={styles.messageContainer}>
           <Text style={styles.messageLabel}>Message:</Text>
@@ -193,6 +213,33 @@ const styles = StyleSheet.create({
   message: {
     fontSize: 14,
     color: COLORS.darkGray,
+  },
+  labourRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+    marginBottom: 12,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.lightGray,
+  },
+  labourIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.primary + '15',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  labourLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 2,
+  },
+  labourValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.black,
   },
   vehiclePhotoWrap: {
     position: 'relative',

@@ -1,0 +1,40 @@
+{
+  "summary": "Tested OPTIONAL `labour` field on quotes end-to-end. Backend: 13/13 pytest cases PASSED covering POST /api/quotes (labour omitted → null; labour=0/2/5 → stored; labour=-1 → coerced to null; labour='abc' → 422; labour=3.7 → no crash), PUT /api/quotes/{id} (labour=4 persists; PUT without labour preserves prior value; labour=0 on update persists as 0), GET /api/jobs/{id} exposes labour in quotes[], legacy Mongo-inserted quote (no labour key) returns labour=null, and regression (job status → has_quote, notification pushed, driver_currency snapshot preserved, commission/earnings computed). Frontend UI: sarah logged in and QuoteCard rendered correctly across three jobs — labour=2 shows 'Labour (extra people)' + '2 extra people'; labour=0 shows 'Labour (extra people)' + 'Just the driver'; legacy quote (no labour) renders the card WITHOUT the labour row. All screenshots confirm visual correctness. No blocking bugs found. Minor code-review notes: `labour: -1` on POST is coerced to null (spec-compliant) but the same negative on PUT is silently ignored (no persistence, no error) — treated as 'no change', which is inconsistent with create but outside the review-request assertions. No deprecated Expo packages detected in touched files. No testID attributes on QuoteCard or driver job-details.tsx interactive elements (pre-existing, not introduced by this change) — noted for future testability.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "PUT /api/quotes/{id}", "issue": "Inconsistent negative-labour handling: POST -1 → stored as null; PUT -1 → silently ignored (no change), unlike POST. Not required by spec but worth aligning for consistency."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "QuoteCard.tsx", "issues": ["No testID attributes on labour row / accept button — makes future automated regression testing harder. Suggest adding testID='quote-labour-row' and testID='quote-labour-value'."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_quote_labour.py",
+    "/app/test_reports/pytest/quote_labour.xml"
+  ],
+  "action_items": [
+    "OPTIONAL polish: align PUT /api/quotes/{id} negative labour behaviour with POST — currently PUT silently ignores `labour: -1` instead of coercing to null.",
+    "OPTIONAL: add testID attributes on QuoteCard labour row and quote submit inputs in driver job-details.tsx for durable UI test hooks."
+  ],
+  "critical_code_review_comments": [
+    "server.py L2628 correctly guards `isinstance(data.labour, int) and data.labour >= 0` on POST — negative and non-int silently persist as null. Good.",
+    "server.py L2701 update path uses same guard but does NOT write when guard fails, so `None` in body = 'no change' (matches spec).",
+    "QuoteCard.tsx L64 uses `typeof quote.labour === 'number' && quote.labour >= 0` — this correctly hides the row for legacy quotes and matches backend contract.",
+    "job-details.tsx (driver) input restricts to digits via regex and maxLength=2, so users can't submit non-integer / 3-digit values from UI. Backend guard is still needed for direct API callers and is present."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_quote_labour.py (new)"
+  ],
+  "success_rate": {"backend": "100% (13/13)", "frontend": "100% (6/6 UI assertions across 3 scenarios)"},
+  "seed_data_creation": "Created 3 test jobs (TEST_UI_A_labour2, TEST_UI_B_labour0, TEST_UI_C_legacy) plus 2 API-created quotes and 1 Mongo-inserted legacy quote for UI testing. All cleaned up after tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend labour handling is solid on POST and PUT. If polishing, align negative-labour behaviour on PUT. Frontend QuoteCard correctly gates the labour row on `typeof quote.labour === 'number'`. testIDs are missing across the flow — non-blocking but adding them will speed up future automated tests. Test file /app/backend/tests/test_quote_labour.py is safe to re-run; it creates and tears down its own data.",
+  "rca_of_issue": "N/A — no bug reproduction requested."
+}

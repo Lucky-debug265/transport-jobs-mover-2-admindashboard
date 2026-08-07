@@ -618,10 +618,16 @@ class QuoteCreate(BaseModel):
     job_id: str
     amount: float
     message: Optional[str] = None
+    # Optional labour headcount — the number of extra people the driver is
+    # bringing to help with the job. Surfaced to the customer alongside the
+    # quote so they can factor manpower into their decision. 0/None means
+    # "just the driver".
+    labour: Optional[int] = None
 
 class QuoteUpdate(BaseModel):
     amount: float
     message: Optional[str] = None
+    labour: Optional[int] = None
 
 class ChatMessage(BaseModel):
     job_id: str
@@ -2619,6 +2625,7 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
         "commission": commission,
         "driver_earnings": driver_earnings,
         "message": data.message,
+        "labour": (data.labour if isinstance(data.labour, int) and data.labour >= 0 else None),
         "status": "pending",
         "created_at": datetime.utcnow()
     }
@@ -2680,16 +2687,23 @@ async def update_quote(quote_id: str, data: QuoteUpdate, current_user: dict = De
     
     commission = data.amount * APP_COMMISSION_RATE
     driver_earnings = data.amount - commission
-    
+
+    update_doc = {
+        "amount": data.amount,
+        "commission": commission,
+        "driver_earnings": driver_earnings,
+        "message": data.message,
+        "updated_at": datetime.utcnow(),
+    }
+    # Only overwrite `labour` when the driver actively supplied a value on
+    # this update. `None` should be treated as "no change" so drivers who
+    # skip the field don't accidentally wipe a previously-entered value.
+    if isinstance(data.labour, int) and data.labour >= 0:
+        update_doc["labour"] = data.labour
+
     await db.quotes.update_one(
         {"_id": ObjectId(quote_id)},
-        {"$set": {
-            "amount": data.amount,
-            "commission": commission,
-            "driver_earnings": driver_earnings,
-            "message": data.message,
-            "updated_at": datetime.utcnow()
-        }}
+        {"$set": update_doc},
     )
     
     return {"message": "Quote updated successfully"}

@@ -38,6 +38,9 @@ export default function DriverJobDetailsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [quoteAmount, setQuoteAmount] = useState('');
   const [quoteMessage, setQuoteMessage] = useState('');
+  // Optional labour headcount — number of extra people the driver is
+  // bringing to help with the job. Empty string means "not specified".
+  const [quoteLabour, setQuoteLabour] = useState('');
   const [submittingQuote, setSubmittingQuote] = useState(false);
   const [chatMessage, setChatMessage] = useState('');
   const [sendingMessage, setSendingMessage] = useState(false);
@@ -256,10 +259,19 @@ export default function DriverJobDetailsScreen() {
                 job_id: id,
                 amount,
                 message: quoteMessage,
+                // Optional: only send when the driver typed a valid non-
+                // negative integer. Empty / non-numeric → omitted, backend
+                // stores null and the customer won't see the labour row.
+                ...(quoteLabour.trim() !== '' &&
+                  Number.isInteger(Number(quoteLabour)) &&
+                  Number(quoteLabour) >= 0
+                  ? { labour: parseInt(quoteLabour, 10) }
+                  : {}),
               });
               Alert.alert('Success', 'Quote submitted successfully!');
               setQuoteAmount('');
               setQuoteMessage('');
+              setQuoteLabour('');
               loadJob();
             } catch (error: any) {
               Alert.alert('Error', error.response?.data?.detail || 'Failed to submit quote');
@@ -284,6 +296,14 @@ export default function DriverJobDetailsScreen() {
       await quoteAPI.update(myQuote.id, {
         amount,
         message: quoteMessage,
+        // Same optional labour handling as the create path — empty leaves
+        // the existing value untouched (backend treats absent/None as
+        // "no change").
+        ...(quoteLabour.trim() !== '' &&
+          Number.isInteger(Number(quoteLabour)) &&
+          Number(quoteLabour) >= 0
+          ? { labour: parseInt(quoteLabour, 10) }
+          : {}),
       });
       Alert.alert('Success', 'Quote updated successfully!');
       setEditingQuote(false);
@@ -500,6 +520,18 @@ export default function DriverJobDetailsScreen() {
                   {job.currency_symbol}{myQuote.driver_earnings?.toFixed(2)}
                 </Text>
               </View>
+              {/* Labour surfaced on the driver's own quote card so they can
+                  confirm what the customer will see. Hidden when unset. */}
+              {typeof myQuote.labour === 'number' && myQuote.labour >= 0 && (
+                <View style={styles.quoteAmountRow}>
+                  <Text style={styles.quoteLabel}>Labour (extra people)</Text>
+                  <Text style={styles.quoteAmountValue}>
+                    {myQuote.labour === 0
+                      ? 'Just you'
+                      : `${myQuote.labour} extra ${myQuote.labour === 1 ? 'person' : 'people'}`}
+                  </Text>
+                </View>
+              )}
               <View style={[
                 styles.quoteStatusBadge,
                 { backgroundColor: myQuote.status === 'accepted' || myQuote.status === 'paid' ? COLORS.primary : COLORS.warning }
@@ -516,6 +548,11 @@ export default function DriverJobDetailsScreen() {
                 onPress={() => {
                   setQuoteAmount(myQuote.amount.toString());
                   setQuoteMessage(myQuote.message || '');
+                  setQuoteLabour(
+                    typeof myQuote.labour === 'number'
+                      ? String(myQuote.labour)
+                      : '',
+                  );
                   setEditingQuote(true);
                 }}
               />
@@ -555,6 +592,24 @@ export default function DriverJobDetailsScreen() {
               onChangeText={setQuoteMessage}
               multiline
               style={{ height: 80, textAlignVertical: 'top' }}
+            />
+            {/* Optional labour headcount — extra people the driver plans to
+                bring to the job. Numeric only; empty = not specified. The
+                customer sees this on the quote card so manpower factors
+                into their decision. */}
+            <Input
+              label="Labour — extra people (Optional)"
+              placeholder="e.g. 2 (leave blank if just you)"
+              value={quoteLabour}
+              onChangeText={(txt) => {
+                // Restrict to digits so we don't ship "twenty" to the
+                // backend and lose the parse on the display side.
+                const cleaned = txt.replace(/[^0-9]/g, '');
+                setQuoteLabour(cleaned);
+              }}
+              keyboardType="number-pad"
+              leftIcon="users"
+              maxLength={2}
             />
             
             {quoteAmount && parseFloat(quoteAmount) > 0 && (
