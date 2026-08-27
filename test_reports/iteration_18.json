@@ -1,0 +1,37 @@
+{
+  "summary": "Tested the new `labour` field surfaced on the admin In-Progress board end-to-end. Backend: 5/5 pytest cases PASSED — GET /api/admin/in-progress returns `labour: 3` for a paid+started job whose accepted quote has labour=3, `labour: 0` for labour=0 quote, and `labour: null` for a legacy quote inserted directly without a `labour` key (no crash). Regression fields (id, job_id_short, user_name, driver_name, amount_paid, currency_symbol, item_type, status, pickup_checkbox, driver_dropoff_checkbox, complete_checkbox, badge) all remain populated. Non-admin (customer) receives 403. Frontend: logged in as admin via /api/auth/admin/login, navigated to /(admin)/in-progress with 3 seeded jobs — the labour=3 card renders 'Extra people: 3 extra people' with a users icon; the labour=0 card renders 'Extra people: Just the driver'; the legacy card renders NO 'Extra people:' row (verified: 'Extra people:' text appears exactly 2 times across the 3 cards). All other rows (Customer, Driver, Paid, Item) and the three checkboxes (Pickup, Driver Drop-Off, Complete) still render correctly. No crashes, no red screens, no deprecated Expo packages introduced. All seeded test data cleaned up post-test.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "(admin)/in-progress.tsx", "issues": ["Labour row has no testID (e.g., testID='inprogress-labour-row-<jobId>'). Non-blocking but adding one would allow durable regression selectors instead of relying on innerText scraping."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_admin_in_progress_labour.py",
+    "/app/test_reports/pytest/admin_in_progress_labour.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: add testID='inprogress-labour-value' to the labour row Text in /app/frontend/app/(admin)/in-progress.tsx L286 for future automated UI regression."
+  ],
+  "critical_code_review_comments": [
+    "server.py L3710 correctly queries the accepted/paid/completed/cancelled quote and extracts `labour` with `quote.get('labour') if quote else None` — safe against missing key and missing quote.",
+    "server.py L3741 emits the `labour` field on every response item — no conditional omission, so the frontend can rely on the key being present (as `null` if unset).",
+    "in-progress.tsx L282 gates on `typeof job.labour === 'number' && job.labour >= 0` — this correctly hides the row for legacy quotes (null/undefined) and matches the backend contract. Consistent with the customer-side QuoteCard.tsx L64 pattern from iteration_17.",
+    "Copy is grammatically correct: '1 extra person' (singular), '3 extra people' (plural), 'Just the driver' when labour=0."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_admin_in_progress_labour.py (new)"
+  ],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "100% (6/6 visual assertions across 3 scenarios)"},
+  "seed_data_creation": "Seeded 3 in-progress jobs (labour=3, labour=0, legacy no-labour) directly in Mongo via pytest fixture teardown for backend tests, plus a temporary UI-seed batch (also cleaned up) for the frontend visual check. All test data removed post-run.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend GET /api/admin/in-progress now emits `labour` (int|null) from the accepted quote. The admin UI at /(admin)/in-progress renders an 'Extra people:' row only when labour is a non-negative number. Test file /app/backend/tests/test_admin_in_progress_labour.py is safe to re-run — it seeds 3 jobs directly in Mongo, hits the API, and tears down. No behavioural changes to the checkbox toggling flow. Reminder: the admin login endpoint is /api/auth/admin/login (NOT /api/auth/login — the latter returns 401 with 'This is an admin account. Please use the Admin Login page.').",
+  "rca_of_issue": "N/A — feature-add verification, no bug reproduction requested."
+}

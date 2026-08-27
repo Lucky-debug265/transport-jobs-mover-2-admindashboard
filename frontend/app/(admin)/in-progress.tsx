@@ -25,6 +25,9 @@ interface InProgressJob {
   user_name: string;
   driver_name: string;
   amount_paid: number;
+  // Extra people the driver committed to bring (from the accepted quote's
+  // labour field). Null when the driver skipped it on the quote.
+  labour?: number | null;
   currency_symbol: string;
   item_type: string;
   status: string;
@@ -270,6 +273,20 @@ export default function InProgressScreen() {
                       <Text style={styles.rowLabel}>Item:</Text>
                       <Text style={styles.rowValue}>
                         {ITEM_TYPE_LABELS[job.item_type] || job.item_type}
+                      </Text>
+                    </View>
+                  )}
+                  {/* Labour surfaced from the accepted quote. Rendered only
+                      when the driver actually specified a value so old
+                      quotes without the field don't display "null". */}
+                  {typeof job.labour === 'number' && job.labour >= 0 && (
+                    <View style={styles.row}>
+                      <Feather name="users" size={14} color={COLORS.gray} />
+                      <Text style={styles.rowLabel}>Extra people:</Text>
+                      <Text style={styles.rowValue}>
+                        {job.labour === 0
+                          ? 'Just the driver'
+                          : `${job.labour} extra ${job.labour === 1 ? 'person' : 'people'}`}
                       </Text>
                     </View>
                   )}

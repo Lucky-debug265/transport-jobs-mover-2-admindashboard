@@ -3709,6 +3709,10 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
 
         quote = await db.quotes.find_one({"job_id": str(job["_id"]), "status": {"$in": ["accepted", "paid", "completed", "cancelled"]}})
         amount_paid = quote["amount"] if quote else 0
+        # Extra people the driver committed to bring, surfaced from the
+        # accepted quote so admins can see manpower at a glance on the
+        # in-progress board. None when the driver skipped the field.
+        labour = quote.get("labour") if quote else None
 
         is_completed = job.get("status") == "completed"
         is_cancelled_mid = bool(job.get("cancelled_mid_job", False))
@@ -3734,6 +3738,7 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
             "user_name": user_name,
             "driver_name": driver_name,
             "amount_paid": amount_paid,
+            "labour": labour,
             "currency_symbol": job.get("currency_symbol", "$"),
             "currency": job.get("currency", "USD"),
             "item_type": job.get("item_type", ""),
