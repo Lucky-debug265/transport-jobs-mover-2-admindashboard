@@ -13,8 +13,8 @@ import { Feather } from '@expo/vector-icons';
 import { COLORS, SIZES } from '../constants/theme';
 import { jobAPI } from '../services/api';
 
-const APP_STORE_URL = 'https://apps.apple.com/app/com.mover.app';
-const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.mover.app';
+const APP_STORE_URL = 'https://apps.apple.com/app/org.wheelymovers.mover';
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=org.wheelymovers.mover';
 
 export const ReviewPrompt: React.FC = () => {
   const [visible, setVisible] = useState(false);
