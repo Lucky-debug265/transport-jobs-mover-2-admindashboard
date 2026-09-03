@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query, Body
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query, Body, WebSocket, WebSocketDisconnect
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import HTMLResponse, StreamingResponse
 from dotenv import load_dotenv
@@ -87,6 +87,72 @@ security = HTTPBearer(auto_error=False)
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+
+# ============== WEBSOCKET CONNECTION MANAGER ==============
+# Real-time chat broadcast layer. This is ADDITIVE to the existing REST
+# endpoints — REST still handles auth, persistence, notifications, and
+# unread counters. After each successful message insert we call
+# `ws_manager.broadcast(room, payload)` so any connected client instantly
+# receives the new message and can skip a poll.
+#
+# Rooms are namespaced strings, e.g. "job:<jobId>" or "support:<chatId>".
+class WSConnectionManager:
+    def __init__(self):
+        # room -> set of connected WebSockets
+        self.rooms: Dict[str, set] = {}
+        self._lock = asyncio.Lock()
+
+    async def connect(self, room: str, websocket: WebSocket):
+        await websocket.accept()
+        async with self._lock:
+            self.rooms.setdefault(room, set()).add(websocket)
+
+    async def disconnect(self, room: str, websocket: WebSocket):
+        async with self._lock:
+            if room in self.rooms:
+                self.rooms[room].discard(websocket)
+                if not self.rooms[room]:
+                    self.rooms.pop(room, None)
+
+    async def broadcast(self, room: str, payload: dict):
+        """Fire-and-forget broadcast. Never raises — dropped sockets are pruned."""
+        conns = list(self.rooms.get(room, ()))
+        if not conns:
+            return
+        dead = []
+        for ws in conns:
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.append(ws)
+        if dead:
+            async with self._lock:
+                for ws in dead:
+                    self.rooms.get(room, set()).discard(ws)
+
+
+ws_manager = WSConnectionManager()
+
+
+def _authenticate_ws_token(token: str) -> Optional[dict]:
+    """Decode a JWT provided via the WebSocket `?token=` query param.
+    Uses the same rotation-aware verification chain as REST requests."""
+    if not token:
+        return None
+    for secret in _iter_jwt_verification_secrets():
+        try:
+            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
+            user_id = payload.get("user_id")
+            if not user_id:
+                return None
+            return {"user_id": user_id, "user_type": payload.get("user_type")}
+        except jwt.ExpiredSignatureError:
+            return None
+        except jwt.InvalidTokenError:
+            continue
+    return None
+
+
 
 # ============== HELPER FUNCTIONS ==============
 # GPS / Geocoding settings (Phase 2)
@@ -437,30 +503,12 @@ def email_template(title: str, body: str, cta_text: str = "", cta_url: str = "")
     """
 
 # ============== COUNTRIES AND CURRENCIES DATA ==============
-COUNTRIES_DATA = {
-    "South Africa": {"currency": "ZAR", "symbol": "R", "provinces": ["Eastern Cape", "Free State", "Gauteng", "KwaZulu-Natal", "Limpopo", "Mpumalanga", "North West", "Northern Cape", "Western Cape"]},
-    "United States": {"currency": "USD", "symbol": "$", "provinces": ["Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington", "West Virginia", "Wisconsin", "Wyoming"]},
-    "United Kingdom": {"currency": "GBP", "symbol": "£", "provinces": ["England", "Scotland", "Wales", "Northern Ireland"]},
-    "Nigeria": {"currency": "NGN", "symbol": "₦", "provinces": ["Abia", "Adamawa", "Akwa Ibom", "Anambra", "Bauchi", "Bayelsa", "Benue", "Borno", "Cross River", "Delta", "Ebonyi", "Edo", "Ekiti", "Enugu", "FCT", "Gombe", "Imo", "Jigawa", "Kaduna", "Kano", "Katsina", "Kebbi", "Kogi", "Kwara", "Lagos", "Nasarawa", "Niger", "Ogun", "Ondo", "Osun", "Oyo", "Plateau", "Rivers", "Sokoto", "Taraba", "Yobe", "Zamfara"]},
-    "Kenya": {"currency": "KES", "symbol": "KSh", "provinces": ["Nairobi", "Central", "Coast", "Eastern", "North Eastern", "Nyanza", "Rift Valley", "Western"]},
-    "Ghana": {"currency": "GHS", "symbol": "GH₵", "provinces": ["Ashanti", "Brong-Ahafo", "Central", "Eastern", "Greater Accra", "Northern", "Upper East", "Upper West", "Volta", "Western"]},
-    "Canada": {"currency": "CAD", "symbol": "C$", "provinces": ["Alberta", "British Columbia", "Manitoba", "New Brunswick", "Newfoundland and Labrador", "Nova Scotia", "Ontario", "Prince Edward Island", "Quebec", "Saskatchewan"]},
-    "Australia": {"currency": "AUD", "symbol": "A$", "provinces": ["New South Wales", "Victoria", "Queensland", "Western Australia", "South Australia", "Tasmania", "Northern Territory", "Australian Capital Territory"]},
-    "Germany": {"currency": "EUR", "symbol": "€", "provinces": ["Baden-Württemberg", "Bavaria", "Berlin", "Brandenburg", "Bremen", "Hamburg", "Hesse", "Lower Saxony", "Mecklenburg-Vorpommern", "North Rhine-Westphalia", "Rhineland-Palatinate", "Saarland", "Saxony", "Saxony-Anhalt", "Schleswig-Holstein", "Thuringia"]},
-    "France": {"currency": "EUR", "symbol": "€", "provinces": ["Île-de-France", "Auvergne-Rhône-Alpes", "Hauts-de-France", "Nouvelle-Aquitaine", "Occitanie", "Grand Est", "Provence-Alpes-Côte d'Azur", "Pays de la Loire", "Bretagne", "Normandie", "Bourgogne-Franche-Comté", "Centre-Val de Loire", "Corse"]},
-    "India": {"currency": "INR", "symbol": "₹", "provinces": ["Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka", "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu", "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi"]},
-    "Brazil": {"currency": "BRL", "symbol": "R$", "provinces": ["Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal", "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul", "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro", "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina", "São Paulo", "Sergipe", "Tocantins"]},
-    "Mexico": {"currency": "MXN", "symbol": "$", "provinces": ["Aguascalientes", "Baja California", "Baja California Sur", "Campeche", "Chiapas", "Chihuahua", "Coahuila", "Colima", "Durango", "Guanajuato", "Guerrero", "Hidalgo", "Jalisco", "México", "Mexico City", "Michoacán", "Morelos", "Nayarit", "Nuevo León", "Oaxaca", "Puebla", "Querétaro", "Quintana Roo", "San Luis Potosí", "Sinaloa", "Sonora", "Tabasco", "Tamaulipas", "Tlaxcala", "Veracruz", "Yucatán", "Zacatecas"]},
-    "Japan": {"currency": "JPY", "symbol": "¥", "provinces": ["Hokkaido", "Aomori", "Iwate", "Miyagi", "Akita", "Yamagata", "Fukushima", "Ibaraki", "Tochigi", "Gunma", "Saitama", "Chiba", "Tokyo", "Kanagawa", "Niigata", "Toyama", "Ishikawa", "Fukui", "Yamanashi", "Nagano", "Gifu", "Shizuoka", "Aichi", "Mie", "Shiga", "Kyoto", "Osaka", "Hyogo", "Nara", "Wakayama", "Tottori", "Shimane", "Okayama", "Hiroshima", "Yamaguchi", "Tokushima", "Kagawa", "Ehime", "Kochi", "Fukuoka", "Saga", "Nagasaki", "Kumamoto", "Oita", "Miyazaki", "Kagoshima", "Okinawa"]},
-    "China": {"currency": "CNY", "symbol": "¥", "provinces": ["Beijing", "Shanghai", "Tianjin", "Chongqing", "Hebei", "Shanxi", "Liaoning", "Jilin", "Heilongjiang", "Jiangsu", "Zhejiang", "Anhui", "Fujian", "Jiangxi", "Shandong", "Henan", "Hubei", "Hunan", "Guangdong", "Hainan", "Sichuan", "Guizhou", "Yunnan", "Shaanxi", "Gansu", "Qinghai"]},
-    "United Arab Emirates": {"currency": "AED", "symbol": "د.إ", "provinces": ["Abu Dhabi", "Dubai", "Sharjah", "Ajman", "Umm Al Quwain", "Ras Al Khaimah", "Fujairah"]},
-    "Saudi Arabia": {"currency": "SAR", "symbol": "﷼", "provinces": ["Riyadh", "Makkah", "Madinah", "Eastern Province", "Asir", "Tabuk", "Hail", "Northern Borders", "Jazan", "Najran", "Al-Bahah", "Al-Jawf", "Qassim"]},
-    "Egypt": {"currency": "EGP", "symbol": "E£", "provinces": ["Cairo", "Alexandria", "Giza", "Shubra El Kheima", "Port Said", "Suez", "Luxor", "Aswan"]},
-    "Zimbabwe": {"currency": "ZWL", "symbol": "Z$", "provinces": ["Bulawayo", "Harare", "Manicaland", "Mashonaland Central", "Mashonaland East", "Mashonaland West", "Masvingo", "Matabeleland North", "Matabeleland South", "Midlands"]},
-    "Botswana": {"currency": "BWP", "symbol": "P", "provinces": ["Central", "Ghanzi", "Kgalagadi", "Kgatleng", "Kweneng", "North-East", "North-West", "South-East", "Southern"]},
-    "Namibia": {"currency": "NAD", "symbol": "N$", "provinces": ["Erongo", "Hardap", "Karas", "Kavango East", "Kavango West", "Khomas", "Kunene", "Ohangwena", "Omaheke", "Omusati", "Oshana", "Oshikoto", "Otjozondjupa", "Zambezi"]},
-    "Mozambique": {"currency": "MZN", "symbol": "MT", "provinces": ["Cabo Delgado", "Gaza", "Inhambane", "Manica", "Maputo", "Maputo City", "Nampula", "Niassa", "Sofala", "Tete", "Zambezia"]},
-}
+# Country → currency + provinces lookup. Extracted to `data/countries.py`
+# as the first step of the routers split so external modules (e.g.
+# `routers/countries.py`) can share a single source of truth without
+# importing this monolith. This re-export keeps every existing
+# `COUNTRIES_DATA[...]` reference inside server.py working unchanged.
+from data.countries import COUNTRIES_DATA  # noqa: E402
 
 
 # ============== EXCHANGE RATE HELPER ==============
@@ -3195,7 +3243,26 @@ async def send_message(data: ChatMessage, current_user: dict = Depends(get_curre
     }
     
     await db.messages.insert_one(message_doc)
-    
+
+    # Broadcast to any live WebSocket subscribers in this job's room.
+    # Non-blocking failure — REST still returned success and the receiver
+    # will pick this up on their next poll if the broadcast dropped.
+    try:
+        await ws_manager.broadcast(f"job:{data.job_id}", {
+            "type": "message",
+            "data": {
+                "id": str(message_doc.get("_id")) if message_doc.get("_id") else None,
+                "job_id": data.job_id,
+                "sender_id": current_user["user_id"],
+                "sender_name": f"{user['full_name']} {user['surname']}",
+                "sender_type": current_user["user_type"],
+                "message": data.message,
+                "created_at": message_doc["created_at"].isoformat(),
+            },
+        })
+    except Exception as e:
+        logger.debug(f"job-chat WS broadcast failed: {e}")
+
     # Notify the other party
     recipient_id = job["assigned_driver_id"] if is_user else job["user_id"]
     notification = {
@@ -3346,27 +3413,10 @@ async def create_suggestion(data: SuggestionCreate, current_user: dict = Depends
     return {"message": "Suggestion submitted successfully"}
 
 # ============== DATA ENDPOINTS ==============
-@api_router.get("/countries")
-async def get_countries():
-    return {
-        "countries": list(COUNTRIES_DATA.keys()),
-        "data": COUNTRIES_DATA
-    }
-
-@api_router.get("/countries/{country}/provinces")
-async def get_provinces(country: str):
-    if country not in COUNTRIES_DATA:
-        raise HTTPException(status_code=404, detail="Country not found")
-    return {"provinces": COUNTRIES_DATA[country]["provinces"]}
-
-@api_router.get("/countries/{country}/currency")
-async def get_currency(country: str):
-    if country not in COUNTRIES_DATA:
-        raise HTTPException(status_code=404, detail="Country not found")
-    return {
-        "currency": COUNTRIES_DATA[country]["currency"],
-        "symbol": COUNTRIES_DATA[country]["symbol"]
-    }
+# Country / province / currency endpoints have moved to
+# `routers/countries.py` and are wired in via `app.include_router` below.
+# The route paths (`/api/countries`, `/api/countries/{country}/provinces`,
+# `/api/countries/{country}/currency`) and response shapes are unchanged.
 
 
 @api_router.get("/exchange-rates")
@@ -4418,6 +4468,25 @@ async def send_support_message(
     }
     res = await db.support_messages.insert_one(msg)
 
+    # Broadcast to any live WebSocket subscribers in this support room.
+    # Additive to unread counters + notifications below.
+    try:
+        await ws_manager.broadcast(f"support:{chat_id}", {
+            "type": "message",
+            "data": {
+                "id": str(res.inserted_id),
+                "chat_id": chat_id,
+                "sender_id": current_user["user_id"],
+                "sender_type": ut,
+                "sender_name": sender_name,
+                "content": content,
+                "photos": photos,
+                "created_at": now.isoformat(),
+            },
+        })
+    except Exception as e:
+        logger.debug(f"support-chat WS broadcast failed: {e}")
+
     # Update chat metadata + unread counters for the OTHER parties + bell notifications
     preview = (content or "[photo]")[:120]
     update = {
@@ -4565,6 +4634,109 @@ async def resolve_support_chat(chat_id: str, current_user: dict = Depends(get_cu
     })
 
     return {"message": "Chat resolved", "id": chat_id}
+
+
+# ============== WEBSOCKET ENDPOINTS (Real-time chat) ==============
+# These are ADDITIVE: they complement the REST endpoints above without
+# replacing them. Clients still POST via REST for auth/persistence and
+# receive an instant echo via the WS room they subscribed to.
+#
+# Auth: JWT is passed as ?token=<jwt> because browsers/RN can't set custom
+# Authorization headers on WebSocket handshakes.
+#
+# Client protocol (both endpoints):
+#   → server sends {"type":"connected"} on handshake
+#   → server sends {"type":"message", "data": {...msg}} for every new msg
+#   ← client sends {"type":"ping"} periodically to keep the socket warm
+
+@api_router.websocket("/ws/support-chat/{chat_id}")
+async def ws_support_chat(websocket: WebSocket, chat_id: str, token: str = Query("")):
+    # Accept first, then close with a specific code. Some ingresses collapse
+    # pre-accept close codes into a generic HTTP 403 during the WebSocket
+    # handshake — accepting first ensures the client sees our 4-digit reason.
+    await websocket.accept()
+    user = _authenticate_ws_token(token)
+    if not user:
+        await websocket.close(code=4401)
+        return
+    # Verify caller is a party to the chat
+    try:
+        chat = await db.support_chats.find_one({"_id": ObjectId(chat_id)})
+    except Exception:
+        await websocket.close(code=4404)
+        return
+    if not chat or not _chat_party_check(chat, user):
+        await websocket.close(code=4403)
+        return
+
+    room = f"support:{chat_id}"
+    # Already accepted — register into the room directly without re-accepting.
+    async with ws_manager._lock:
+        ws_manager.rooms.setdefault(room, set()).add(websocket)
+    try:
+        await websocket.send_json({"type": "connected", "room": room})
+        while True:
+            # We don't require any client → server message, but drain pings.
+            msg = await websocket.receive_text()
+            if msg == "ping" or (msg.startswith("{") and '"ping"' in msg):
+                try:
+                    await websocket.send_json({"type": "pong"})
+                except Exception:
+                    break
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug(f"support WS closed: {e}")
+    finally:
+        await ws_manager.disconnect(room, websocket)
+
+
+@api_router.websocket("/ws/job-chat/{job_id}")
+async def ws_job_chat(websocket: WebSocket, job_id: str, token: str = Query("")):
+    # Accept first (see note on support-chat WS above).
+    await websocket.accept()
+    user = _authenticate_ws_token(token)
+    if not user:
+        await websocket.close(code=4401)
+        return
+    try:
+        job = await db.jobs.find_one({"_id": ObjectId(job_id)})
+    except Exception:
+        await websocket.close(code=4404)
+        return
+    if not job:
+        await websocket.close(code=4404)
+        return
+    if job.get("payment_status") != "paid":
+        await websocket.close(code=4403)
+        return
+    is_user = job.get("user_id") == user["user_id"]
+    is_driver = job.get("assigned_driver_id") == user["user_id"]
+    if not is_user and not is_driver:
+        await websocket.close(code=4403)
+        return
+
+    room = f"job:{job_id}"
+    async with ws_manager._lock:
+        ws_manager.rooms.setdefault(room, set()).add(websocket)
+    try:
+        await websocket.send_json({"type": "connected", "room": room})
+        while True:
+            msg = await websocket.receive_text()
+            if msg == "ping" or (msg.startswith("{") and '"ping"' in msg):
+                try:
+                    await websocket.send_json({"type": "pong"})
+                except Exception:
+                    break
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        logger.debug(f"job WS closed: {e}")
+    finally:
+        await ws_manager.disconnect(room, websocket)
+
+
+
 
 
 @api_router.get("/support/unread-count")
@@ -5982,6 +6154,11 @@ async def start_scheduler():
 
 # Include router and middleware
 app.include_router(api_router)
+
+# Modular routers (extracted from the monolith). Each new file under
+# `routers/` should be `include_router`-ed here.
+from routers import countries as _countries_router  # noqa: E402
+app.include_router(_countries_router.router)
 
 app.add_middleware(
     CORSMiddleware,

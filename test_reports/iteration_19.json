@@ -1,0 +1,45 @@
+{
+  "summary": "Regression + additive-feature verification for iteration_19 (WS chat layer, offline upload queue, countries router split). Backend pytest: 16/17 PASSED, 1 SKIPPED — new /app/backend/tests/test_ws_and_countries_regression.py exercises all three /api/countries* endpoints (now served from routers/countries.py — 22 countries load, Kenya→KES/KSh, USA→USD/$, ZA→ZAR/R, unknown→404), admin /api/admin/revenue/by-country still 200, WS support-chat/job-chat handshake rejection matrix (missing/invalid token, non-party, non-existent chat/job), WS happy-path broadcast (open WS as user → POST REST /api/support/chats/{id}/messages → WS 'message' frame received within 2s ✅), and full REST support-chat create → send → read → resolve flow. Existing /app/backend/tests/test_deployment_regression.py: 9/9 PASSED (countries returns 22, all 3 auth flows still 200, notification scheduler ticking). Frontend web preview: home renders 'Move Anything, Anywhere', support-chat screen loads and polls, driver dashboard shows 5 jobs and the pending-upload banner is correctly hidden when the AsyncStorage queue is empty. Zero console errors from socket.ts / uploadQueue.ts / netinfo across user & driver flows. ReviewPrompt.tsx now correctly links to org.wheelymovers.mover on both stores. NOTE: FastAPI's websocket.close(code=4401/4403/4404) BEFORE .accept() is downgraded by Cloudflare/kubernetes-ingress into an HTTP 403 during the WS handshake — the custom 4-digit close codes never reach the browser/RN WebSocket client. This is a proxy limitation, NOT a bug in the new code, and doesn't affect functional correctness (client still sees the connection failing and falls back to REST polling as designed). Test suite accepts both 4xxx codes and HTTP 403 as valid rejection signals.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "WS /api/ws/{support-chat,job-chat}/*", "issue": "Custom close codes 4401/4403/4404 emitted before websocket.accept() are converted to HTTP 403 during the handshake by the ingress (Cloudflare + Kubernetes). Browsers/RN WebSocket clients cannot distinguish the reason. Consider accepting first then closing with the code (would surface 4xxx to the client) OR document the fallback contract."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_ws_and_countries_regression.py",
+    "/app/test_reports/pytest/ws_and_countries_regression.xml",
+    "/app/test_reports/pytest/deployment_regression.xml"
+  ],
+  "action_items": [
+    "OPTIONAL: to make the 4401/4403/4404 close codes reach the client, call `websocket.accept()` before `websocket.close(code=…)` in /app/backend/server.py L4653-4665 and L4689-4708. Currently the ingress converts the pre-accept close into HTTP 403 during the handshake, which is functionally fine (REST polling continues) but loses the reason-code granularity.",
+    "OPTIONAL: give the pending-upload banner in /app/frontend/app/(driver)/job-details.tsx L435 a `testID='driver-sync-banner'` for future automated regression coverage of the offline queue flow."
+  ],
+  "critical_code_review_comments": [
+    "routers/countries.py is a clean, minimal extraction — identical response shapes, same /api prefix, imports COUNTRIES_DATA from data/countries.py so there's a single source of truth. server.py L511 re-imports it into the module namespace so the two remaining consumers (registration currency lookup ~L756 and /api/admin/revenue/by-country ~L3521) keep working unchanged.",
+    "ws_manager (server.py L99-134) uses an asyncio.Lock for the rooms dict which is correct — broadcast() lists the connections first and prunes dead sockets under lock. Non-raising fire-and-forget matches the additive contract (REST is the source of truth).",
+    "WS auth uses _iter_jwt_verification_secrets() (rotation-aware) — good; consistent with REST middleware.",
+    "socket.ts implements capped exponential backoff (1s → 30s max) and only reconnects while handlers.size > 0. Rooms map is keyed by 'support:<id>' / 'job:<id>' — matches server namespace exactly.",
+    "uploadQueue.ts correctly drops 4xx-rejected items instead of looping forever (L119-124); 5xx/network errors pause and wait for the next NetInfo online event or AppState.active transition. Idempotent init via `inited` flag.",
+    "driver job-details.tsx L434 gates the banner on `queuePending > 0` — banner is hidden by default, only appears when a failed upload is queued. Correctly wired to subscribeQueue().",
+    "ReviewPrompt.tsx APP_STORE_URL & PLAY_STORE_URL now both use org.wheelymovers.mover — matches app.json android.package and ios.bundleIdentifier."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_ws_and_countries_regression.py (new — 17 test cases, 16 pass / 1 skip)"
+  ],
+  "success_rate": {
+    "backend": "94% (16/17 pass, 1 skip on admin/users lookup shape)",
+    "frontend": "100% (home + user support-chat + driver dashboard render, zero socket/queue/netinfo console errors)"
+  },
+  "seed_data_creation": "Two ephemeral support chats created during pytest happy-path test (owner: sarah@test.com), one auto-resolved by admin at end of test. One TEST_ prefixed user (email test_reg_*@example.com, country=Kenya) registered but not verified — leaves an unverified user record but no jobs/quotes.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "New pytest file at /app/backend/tests/test_ws_and_countries_regression.py covers countries router (both routes + 404), COUNTRIES_DATA consumers (registration currency lookup, admin revenue-by-country), WS support/job-chat handshake rejection matrix, WS happy-path broadcast, and the pre-existing REST support-chat CRUD. Reruns cleanly against the public EXPO_PUBLIC_BACKEND_URL. IMPORTANT: FastAPI's `websocket.close(code=XXXX)` before `.accept()` is converted to HTTP 403 by Cloudflare during the WS handshake — the test harness accepts both the actual 4-digit code and HTTP 403 as valid rejection signals. If the backend is later changed to accept-then-close, the tests will still pass because they accept both code paths. The registration currency-verification test SKIPs when /api/admin/users returns a non-200 (schema unknown from here) — main agent can convert it to a direct Mongo lookup if desired. Admin login endpoint is /api/auth/admin/login. Rate limit is 3/min on admin login — space out reruns.",
+  "rca_of_issue": "N/A — this was a regression sweep, no bug reproduction requested. Only observation: the intentional non-standard WS close codes (4401/4403/4404) are lost through the ingress and surface to clients as HTTP 403 handshake failures. Fix path (optional) is to reorder the endpoint to accept() before close() — see action_items."
+}

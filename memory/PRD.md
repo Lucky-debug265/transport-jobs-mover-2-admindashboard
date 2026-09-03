@@ -1,0 +1,91 @@
+# Mover — Product Requirements Document
+
+## App Overview
+Mover is a multi-role mobile marketplace (Admin / User / Driver) built with Expo React Native + FastAPI + MongoDB. Users post moving jobs, drivers submit quotes with optional labour headcount, admins mediate disputes and monitor in-progress jobs.
+
+## Current Feature Set (production-ready)
+
+### User
+- Post jobs, receive & accept driver quotes, pay via Paystack (LIVE), Paystack callback + wallet credits
+- Drop-off confirmation modal, live job chat (now real-time via WebSockets), dispute/support chat
+- Multi-currency display via exchange-rate service; register/login with country → currency mapping
+
+### Driver
+- Submit / edit quotes with optional labour field, start & arrive workflow with photo proof (1–3 pickup, ≥2 drop-off)
+- **NEW: Offline photo queue** — pickup/drop-off submissions auto-save to AsyncStorage on network failure and re-sync on reconnect via NetInfo + AppState hooks; visible warning banner shows pending count
+- GPS mismatch detection, cancel job, withdraw earnings, review pending balance
+
+### Admin
+- Full dashboard, revenue by country, in-progress jobs with granular driver/user completion checkboxes + labour visibility
+- Disputes & support chat management: 3-role bubble scheme, resolve button, 2-day stale auto-resolve, 30-day auto-purge
+- Notification fan-out to full-access admins via APScheduler
+- Change password (forced on first login after rotation), audit logs
+
+### Cross-cutting
+- **NEW: Real-time chat via WebSockets** at `/api/ws/support-chat/{id}` and `/api/ws/job-chat/{id}` — REST polling kept as safety-net (15s cadence for support, driver by loadJob for job)
+- Rotating JWT secret (30-day cadence, 7-day grace), rotating admin password (90-day)
+- Live SMTP dispatch (info@ + support@ mailboxes), 6-digit email verification
+- Dynamic MongoDB connection (Atlas → local fallback)
+- Live Paystack keys, Play/App Store review prompt with correct package identity
+
+## Architecture
+```
+/app
+├── backend
+│   ├── server.py                # Monolith (~6000 lines, split in progress)
+│   ├── data/countries.py        # NEW — COUNTRIES_DATA moved here
+│   ├── routers/countries.py     # NEW — first extracted router (seed)
+│   └── tests/                   # 20+ regression tests
+└── frontend
+    ├── app.json                 # android.package = org.wheelymovers.mover
+    ├── app/                     # expo-router screens
+    └── src
+        ├── services/api.ts
+        ├── services/socket.ts       # NEW — WebSocket helper w/ reconnect
+        ├── services/uploadQueue.ts  # NEW — offline photo queue
+        └── ...
+```
+
+## Recent Changes (this session)
+
+### Android Package Rename — Play Console fix
+- `expo.android.package`: `com.mover.app` → `org.wheelymovers.mover` (matches iOS)
+- Play Store & App Store URLs in `ReviewPrompt.tsx` updated
+- Zero remaining references to old package name anywhere in source
+
+### Real-Time Chat (WebSockets)
+- Backend: `WSConnectionManager` + 2 endpoints on api_router (accept-first for ingress compatibility)
+- Broadcast is fired after successful REST message insert, so persistence + notifications + unread counters remain source of truth
+- Frontend: `subscribeToRoom("support:<id>", handler)` / `subscribeToRoom("job:<id>", handler)` with exponential-backoff reconnect + 25s heartbeat
+- Support chat poll interval dropped from 3s → 15s (safety net)
+- Job-details screens (user + driver) refresh via WS event
+
+### Offline Photo Queue
+- `uploadQueue.ts` — AsyncStorage-backed FIFO queue with pluggable executor
+- NetInfo `isConnected` + AppState 'active' triggers auto-flush
+- 4xx server rejects drop from queue; 5xx / network errors retry
+- Wired into driver `submitStartJob` + `submitArrived` (only kicks in when `!error?.response`, i.e. true network failure)
+- UI: amber sync banner in driver job-details when `queuePending > 0`
+
+### Server Refactor Seed
+- 3 `/api/countries*` endpoints extracted to `routers/countries.py`
+- `COUNTRIES_DATA` moved to `data/countries.py`, still imported by server.py for existing consumers (registration flow, revenue-by-country)
+- Includes documented pattern for future extraction of auth/, jobs/, chat/, admin/ routers
+
+## Testing Status
+- `/app/test_reports/iteration_19.json` — 16/17 backend tests PASS, 1 SKIPPED (non-blocking user-registration currency assertion), 9/9 deployment regression PASS, frontend web preview PASS, zero console errors
+- Known non-blocking observation: FastAPI 4-digit WS close codes were downgraded by ingress → fixed by accepting-then-closing
+
+## Deployment
+- Ready for a new build via **Emergent Publish button** (top-right). The AAB it generates will carry `org.wheelymovers.mover` and no `com.mover.app.firebaseinitprovider` conflict.
+- Firebase (optional): if native push/analytics is needed, upload a new `google-services.json` tied to `org.wheelymovers.mover` before the next production build.
+
+## Credentials
+- Admin: `moverinfo1@gmail.com` / `QA96LYnQizfV@NY`
+- Test User: `sarah@test.com` / `Test1234!`
+- Test Driver: `james@test.com` / `Test1234!`
+
+## Open Backlog
+- Firebase reconnect for `org.wheelymovers.mover` (needs new google-services.json from user)
+- Continue routers/ extraction: auth → jobs → chat → admin → support
+- Native push notifications (requires user to deploy + generate build + provide Firebase file)

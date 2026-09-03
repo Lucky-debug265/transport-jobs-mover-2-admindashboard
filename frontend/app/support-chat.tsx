@@ -17,6 +17,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { COLORS, SIZES } from '../src/constants/theme';
 import { Header } from '../src/components/Header';
 import { supportAPI } from '../src/services/api';
+import { subscribeToRoom } from '../src/services/socket';
 import { useAuthStore } from '../src/store/authStore';
 import { formatLocalTime } from '../src/utils/relativeTime';
 
@@ -69,11 +70,35 @@ export default function SupportChatScreen() {
 
   useEffect(() => {
     load(true);
-    pollRef.current = setInterval(() => load(false), 3000);
+    // Slow poll acts purely as a safety net (unread counters, chat status,
+    // dropped WS frames). Real-time updates come via the WS subscription.
+    pollRef.current = setInterval(() => load(false), 15000);
+
+    // Real-time WS subscription for THIS chat room. Appends new messages
+    // instantly without waiting for the next poll. If a message arrives
+    // that's already in state (duplicate echo from our own send), skip.
+    let unsubscribe: (() => void) | null = null;
+    if (chatId) {
+      unsubscribe = subscribeToRoom(
+        `support:${chatId}`,
+        (msg) => {
+          if (msg?.type !== 'message' || !msg.data) return;
+          const incoming = msg.data;
+          setMessages(prev => {
+            if (prev.some(m => m.id === incoming.id)) return prev;
+            return [...prev, incoming];
+          });
+          setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
+        },
+        { useAdminToken: myType === 'admin' }
+      );
+    }
+
     return () => {
       if (pollRef.current) clearInterval(pollRef.current);
+      if (unsubscribe) unsubscribe();
     };
-  }, [load]);
+  }, [load, chatId, myType]);
 
   const send = async () => {
     const text = input.trim();

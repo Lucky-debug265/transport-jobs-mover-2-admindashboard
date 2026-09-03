@@ -22,6 +22,8 @@ import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { Input } from '../../src/components/Input';
 import { jobAPI, quoteAPI, chatAPI } from '../../src/services/api';
+import { subscribeToRoom } from '../../src/services/socket';
+import { enqueueAction, registerExecutor, initAutoFlush, subscribeQueue, QueuedAction } from '../../src/services/uploadQueue';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
@@ -47,6 +49,11 @@ export default function DriverJobDetailsScreen() {
   const [editingQuote, setEditingQuote] = useState(false);
   const [cancellingJob, setCancellingJob] = useState(false);
   const [startingJob, setStartingJob] = useState(false);
+  // Offline queue: pending count is shown as a small banner so drivers
+  // know their submissions are queued and syncing when the network is
+  // flaky. The executor is registered once on mount; auto-flush hooks
+  // into NetInfo + AppState.
+  const [queuePending, setQueuePending] = useState(0);
   const [showPickupPhotoModal, setShowPickupPhotoModal] = useState(false);
   const [pickupPhotos, setPickupPhotos] = useState<string[]>([]);
   const [arriving, setArriving] = useState(false);
@@ -83,6 +90,37 @@ export default function DriverJobDetailsScreen() {
 
   useEffect(() => {
     if (id) loadJob();
+  }, [id]);
+
+  // Real-time job chat subscription. When the user sends a new message
+  // we refresh the job doc so the new message appears in the chat panel
+  // without waiting for a manual reload.
+  useEffect(() => {
+    if (!id) return;
+    const unsubscribe = subscribeToRoom(`job:${id}`, (msg) => {
+      if (msg?.type === 'message') {
+        loadJob();
+      }
+    });
+    return unsubscribe;
+  }, [id]);
+
+  // Offline upload queue: register the executor once and subscribe to
+  // pending count. On network failure driver submissions are queued and
+  // auto-retried when connectivity returns.
+  useEffect(() => {
+    initAutoFlush();
+    registerExecutor(async (action: QueuedAction) => {
+      if (action.type === 'driverStart') {
+        await jobAPI.driverStart(action.jobId, action.photos, action.lat, action.lng);
+      } else if (action.type === 'driverArrived') {
+        await jobAPI.driverArrived(action.jobId, action.lat, action.lng, action.photos);
+      }
+      // Refresh the currently viewed job in case this was for it
+      if (action.jobId === id) loadJob();
+    });
+    const unsub = subscribeQueue(q => setQueuePending(q.length));
+    return unsub;
   }, [id]);
 
   const onRefresh = useCallback(() => {
@@ -177,7 +215,32 @@ export default function DriverJobDetailsScreen() {
       Alert.alert('Job Started', 'The customer has been notified that you have started the job.' + mismatchMsg);
       loadJob();
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
+      // Distinguish network errors (no response) from server-side rejects.
+      // On network failure we queue the payload locally so the driver
+      // doesn't lose their photos — it will auto-sync when back online.
+      const noNetwork = !error?.response;
+      if (noNetwork) {
+        try {
+          const gps = await captureGPS().catch(() => null);
+          await enqueueAction({
+            type: 'driverStart',
+            jobId: id as string,
+            photos: pickupPhotos,
+            lat: gps?.lat,
+            lng: gps?.lng,
+          });
+          setShowPickupPhotoModal(false);
+          setPickupPhotos([]);
+          Alert.alert(
+            'Saved Offline',
+            'No internet detected. Your pickup photos are saved and will auto-sync when you\'re back online.'
+          );
+        } catch (e) {
+          Alert.alert('Error', 'Failed to save offline. Please try again.');
+        }
+      } else {
+        Alert.alert('Error', error.response?.data?.detail || 'Failed to start job');
+      }
     } finally {
       setStartingJob(false);
     }
@@ -229,7 +292,29 @@ export default function DriverJobDetailsScreen() {
       );
       loadJob();
     } catch (e: any) {
-      Alert.alert('Error', e.response?.data?.detail || 'Failed to mark arrival');
+      const noNetwork = !e?.response;
+      if (noNetwork) {
+        try {
+          const gps = await captureGPS().catch(() => null);
+          await enqueueAction({
+            type: 'driverArrived',
+            jobId: id as string,
+            photos: dropoffPhotos,
+            lat: gps?.lat,
+            lng: gps?.lng,
+          });
+          setShowDropoffPhotoModal(false);
+          setDropoffPhotos([]);
+          Alert.alert(
+            'Saved Offline',
+            'No internet detected. Your drop-off photos are saved and will auto-sync when you\'re back online.'
+          );
+        } catch {
+          Alert.alert('Error', 'Failed to save offline. Please try again.');
+        }
+      } else {
+        Alert.alert('Error', e.response?.data?.detail || 'Failed to mark arrival');
+      }
     } finally {
       setArriving(false);
     }
@@ -346,6 +431,14 @@ export default function DriverJobDetailsScreen() {
   return (
     <View style={styles.container}>
       <Header title="Job Details" showBack />
+      {queuePending > 0 && (
+        <View style={styles.syncBanner}>
+          <Feather name="cloud" size={14} color={COLORS.white} />
+          <Text style={styles.syncBannerText}>
+            {queuePending} pending upload{queuePending === 1 ? '' : 's'} — will auto-sync when online
+          </Text>
+        </View>
+      )}
       
       <ScrollView
         style={styles.content}
@@ -980,6 +1073,20 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: COLORS.background,
+  },
+  syncBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    backgroundColor: COLORS.warning,
+  },
+  syncBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.white,
   },
   loadingContainer: {
     flex: 1,

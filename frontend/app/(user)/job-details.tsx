@@ -23,6 +23,7 @@ import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { QuoteCard } from '../../src/components/QuoteCard';
 import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/services/api';
+import { subscribeToRoom } from '../../src/services/socket';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
@@ -128,6 +129,20 @@ export default function JobDetailsScreen() {
 
   useEffect(() => {
     if (id) loadJob();
+  }, [id]);
+
+  // Real-time job chat subscription. When the driver sends a new message
+  // we refresh the job doc so the new message appears in the chat panel
+  // without waiting for a manual reload. Safe to run for any job status —
+  // WS handshake will fail cleanly if chat isn't open yet.
+  useEffect(() => {
+    if (!id) return;
+    const unsubscribe = subscribeToRoom(`job:${id}`, (msg) => {
+      if (msg?.type === 'message') {
+        loadJob();
+      }
+    });
+    return unsubscribe;
   }, [id]);
 
   // Auto-open the "Driver completed drop-off, please confirm" modal once the
