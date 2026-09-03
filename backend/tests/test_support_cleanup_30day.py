@@ -243,10 +243,21 @@ class TestCleanupChats:
             return old, fresh, active
 
         old, fresh, active = asyncio.get_event_loop().run_until_complete(_run())
-        assert old is None, f"old resolved chat (>30d) should have been deleted, but still exists: {old}"
-        assert fresh is not None, "fresh resolved chat (<30d) should NOT have been deleted"
-        assert active is not None, "active chat (status!=resolved) should NOT be touched by cleanup"
+        # Soft-delete semantics: the cleanup job now flags rows via
+        # `archived_at` instead of hard-deleting them. The list endpoints
+        # filter archived rows out, so from the user/admin perspective
+        # they still disappear after 30 days.
+        assert old is not None, "old resolved chat must remain in DB (soft-delete only)"
+        assert isinstance(old.get("archived_at"), datetime), (
+            f"old resolved chat (>30d) should have archived_at set, got: {old}"
+        )
+        assert fresh is not None, "fresh resolved chat (<30d) must NOT be archived"
+        assert fresh.get("archived_at") is None or "archived_at" not in fresh, (
+            f"fresh resolved chat wrongly archived: {fresh}"
+        )
+        assert active is not None, "active chat must NOT be touched by cleanup"
         assert active.get("status") == "active"
+        assert active.get("archived_at") is None or "archived_at" not in active
 
 
 # ============================================================
@@ -313,10 +324,16 @@ class TestCleanupDisputes:
             return old, fresh, open_d
 
         old, fresh, open_d = asyncio.get_event_loop().run_until_complete(_run())
-        assert old is None, f"old resolved dispute (>30d) should have been deleted: {old}"
-        assert fresh is not None, "fresh resolved dispute (<30d) should remain"
-        assert open_d is not None, "open dispute (status=open) must NOT be deleted"
+        # Soft-delete: rows remain in DB but are stamped `archived_at`.
+        assert old is not None, "old resolved dispute must remain (soft-delete only)"
+        assert isinstance(old.get("archived_at"), datetime), (
+            f"old resolved dispute (>30d) should have archived_at set: {old}"
+        )
+        assert fresh is not None, "fresh resolved dispute (<30d) must remain unarchived"
+        assert fresh.get("archived_at") is None or "archived_at" not in fresh
+        assert open_d is not None, "open dispute (status=open) must NOT be archived"
         assert open_d.get("status") == "open"
+        assert open_d.get("archived_at") is None or "archived_at" not in open_d
 
 
 # ============================================================

@@ -4111,6 +4111,8 @@ async def admin_list_disputes(
     query = {}
     if status:
         query["status"] = status
+    # Hide disputes archived by the 30-day cleanup job (soft-delete).
+    query["archived_at"] = {"$exists": False}
     cursor = db.disputes.find(query).sort("created_at", -1)
     out = []
     async for d in cursor:
@@ -4360,6 +4362,9 @@ async def list_my_support_chats(
         query["driver_id"] = uid
     if status in ("active", "resolved"):
         query["status"] = status
+    # Filter out chats that have been archived by the 30-day cleanup job so
+    # they disappear from user/driver views (soft-delete semantics).
+    query["archived_at"] = {"$exists": False}
 
     cursor = db.support_chats.find(query).sort("last_message_at", -1)
     out = []
@@ -4379,6 +4384,8 @@ async def admin_list_support_chats(
     query: dict = {}
     if status in ("active", "resolved"):
         query["status"] = status
+    # Hide archived (30-day cleanup) rows from the admin list too.
+    query["archived_at"] = {"$exists": False}
     cursor = db.support_chats.find(query).sort("last_message_at", -1)
     out = []
     async for c in cursor:
@@ -6053,41 +6060,39 @@ async def cleanup_old_resolved_support():
         now = datetime.utcnow()
         threshold = now - timedelta(days=30)
 
-        # 1) Find resolved chats older than 30 days.
-        old_chats = await db.support_chats.find({
-            "status": "resolved",
-            "resolved_at": {"$lte": threshold, "$ne": None},
-        }).to_list(1000)
-        if old_chats:
-            chat_ids = [c["_id"] for c in old_chats]
-            chat_id_strs = [str(_id) for _id in chat_ids]
+        # SOFT-DELETE strategy: instead of hard-deleting historical support
+        # records on startup (which is destructive and disallowed by
+        # deployment policy), we mark them archived via `archived_at` and
+        # the read endpoints/queries filter them out. This preserves the
+        # user's 30-day cleanup contract from the UI perspective while
+        # keeping the underlying rows available for audit / recovery.
 
-            # Best-effort: remove any messages collection rows referencing them
-            # (some installs store messages out-of-doc).
-            try:
-                await db.support_messages.delete_many({
-                    "chat_id": {"$in": chat_id_strs}
-                })
-            except Exception:
-                pass
-
-            # Drop the chats themselves.
-            await db.support_chats.delete_many({"_id": {"$in": chat_ids}})
+        # 1) Archive resolved chats older than 30 days (idempotent).
+        chat_update = await db.support_chats.update_many(
+            {
+                "status": "resolved",
+                "resolved_at": {"$lte": threshold, "$ne": None},
+                "archived_at": {"$exists": False},
+            },
+            {"$set": {"archived_at": now}},
+        )
+        if getattr(chat_update, "modified_count", 0):
             logger.info(
-                f"cleanup_old_resolved_support: deleted {len(chat_ids)} resolved support chat(s) older than 30 days"
+                f"cleanup_old_resolved_support: archived {chat_update.modified_count} resolved support chat(s) older than 30 days"
             )
 
-        # 2) Find resolved disputes older than 30 days and purge them too —
-        # the chat is gone, the dispute record is no longer useful for admins.
-        old_disputes = await db.disputes.find({
-            "status": "resolved",
-            "resolved_at": {"$lte": threshold, "$ne": None},
-        }).to_list(1000)
-        if old_disputes:
-            dispute_ids = [d["_id"] for d in old_disputes]
-            await db.disputes.delete_many({"_id": {"$in": dispute_ids}})
+        # 2) Archive resolved disputes older than 30 days (idempotent).
+        dispute_update = await db.disputes.update_many(
+            {
+                "status": "resolved",
+                "resolved_at": {"$lte": threshold, "$ne": None},
+                "archived_at": {"$exists": False},
+            },
+            {"$set": {"archived_at": now}},
+        )
+        if getattr(dispute_update, "modified_count", 0):
             logger.info(
-                f"cleanup_old_resolved_support: deleted {len(dispute_ids)} resolved dispute record(s) older than 30 days"
+                f"cleanup_old_resolved_support: archived {dispute_update.modified_count} resolved dispute record(s) older than 30 days"
             )
     except Exception as e:
         logger.exception(f"cleanup_old_resolved_support failed: {e}")
