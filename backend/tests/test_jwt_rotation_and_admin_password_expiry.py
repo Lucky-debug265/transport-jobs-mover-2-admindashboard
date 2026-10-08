@@ -157,8 +157,8 @@ def test_jwt_rotation_grace_window_full_lifecycle():
     assert prev_secret == old_secret, "previous must be the old secret"
     assert isinstance(grace_until, datetime)
     delta = grace_until - datetime.utcnow()
-    assert timedelta(days=6, hours=23) <= delta <= timedelta(days=7, minutes=1), \
-        f"grace_until should be ~now+7d, got delta={delta}"
+    assert timedelta(days=89, hours=23) <= delta <= timedelta(days=90, minutes=1), \
+        f"grace_until should be ~now+90d (matches max 90-day user session), got delta={delta}"
 
     # db.secrets should reflect the same.
     doc = _sync_db.secrets.find_one({"key": "jwt_secret"})

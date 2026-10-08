@@ -212,14 +212,40 @@ def create_access_token(data: dict, expires_delta: timedelta = timedelta(days=7)
     return jwt.encode(to_encode, secret, algorithm=JWT_ALGORITHM)
 
 
+# How long user & driver sessions last before the app forces a fresh login.
+# Admin sessions deliberately stay at the shorter 7-day default of
+# `create_access_token` because admin credentials carry higher blast radius.
+USER_SESSION_DURATION = timedelta(days=90)
+
+
+async def create_user_session_token(user: dict) -> str:
+    """Build a 90-day session token for a user or driver.
+
+    Embeds the user's current `token_version` into the payload so that the
+    "Log out from all devices" action can invalidate every outstanding
+    token by simply incrementing `token_version` in the user document —
+    no server-side token blacklist required.
+    """
+    token_version = int(user.get("token_version") or 0)
+    return create_access_token(
+        {
+            "user_id": str(user["_id"]),
+            "user_type": user["user_type"],
+            "tv": token_version,
+        },
+        expires_delta=USER_SESSION_DURATION,
+    )
+
+
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
     if not credentials:
         raise HTTPException(status_code=401, detail="Not authenticated")
     token = credentials.credentials
     # Try the current signing secret first; fall back to the previous one if
-    # we're still inside the 7-day grace window after a rotation. This lets
-    # tokens issued moments before the rotation continue to work until they
-    # expire naturally.
+    # we're still inside the grace window after a rotation. This lets tokens
+    # issued moments before the rotation continue to work until they expire
+    # naturally. Grace is sized to match the max user-session lifetime
+    # (90 days) so long-lived mobile sessions survive scheduled rotations.
     for secret in _iter_jwt_verification_secrets():
         try:
             payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
@@ -227,6 +253,32 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             user_type = payload.get("user_type")
             if not user_id:
                 raise HTTPException(status_code=401, detail="Invalid token")
+
+            # Enforce `token_version` for user/driver sessions so that the
+            # "Log out from all devices" action in profile actually revokes
+            # every outstanding token. Admin tokens don't carry a version
+            # claim (shorter 7-day lifetime makes blast radius acceptable).
+            if user_type in ("user", "driver"):
+                try:
+                    user_doc = await db.users.find_one(
+                        {"_id": ObjectId(user_id)},
+                        {"token_version": 1},
+                    )
+                except Exception:
+                    user_doc = None
+                if not user_doc:
+                    raise HTTPException(status_code=401, detail="Invalid token")
+                payload_tv = int(payload.get("tv") or 0)
+                current_tv = int(user_doc.get("token_version") or 0)
+                if payload_tv < current_tv:
+                    # Token was issued before a global sign-out; force a
+                    # fresh login. 401 lets the client fall back to the
+                    # login screen naturally.
+                    raise HTTPException(
+                        status_code=401,
+                        detail="Session revoked. Please sign in again.",
+                    )
+
             return {"user_id": user_id, "user_type": user_type}
         except jwt.ExpiredSignatureError:
             raise HTTPException(status_code=401, detail="Token expired")
@@ -241,9 +293,11 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 # Persisted in Mongo (`secrets` collection, doc key='jwt_secret') so a
 # container restart doesn't reset the schedule and doesn't invalidate every
 # outstanding token by re-reading the .env value. Rotation cadence: every
-# 30 days; the previous secret remains valid for a 7-day grace window.
+# 30 days; the previous secret is retained for 90 days — matching the max
+# user/driver session lifetime so a scheduled rotation never kicks a
+# phone-logged-in user back to the login screen prematurely.
 JWT_ROTATION_INTERVAL = timedelta(days=30)
-JWT_ROTATION_GRACE = timedelta(days=7)
+JWT_ROTATION_GRACE = timedelta(days=90)
 
 _jwt_state: dict = {
     "current": JWT_SECRET,
@@ -773,7 +827,10 @@ async def register(request: Request, data: UserRegister):
         "blocked_until": None,
         "rating": 0.0,
         "total_ratings": 0,
-        "notifications": []
+        "notifications": [],
+        # Session versioning — incremented by "Log out from all devices" to
+        # instantly revoke every outstanding 90-day token for this account.
+        "token_version": 0,
     }
     
     if data.user_type == "driver":
@@ -846,7 +903,7 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
         raise HTTPException(status_code=404, detail="Account not found")
     if user.get("email_verified"):
         # Already verified — idempotent success so the frontend can continue.
-        token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+        token = await create_user_session_token(user)
         return {"message": "Email already verified", "token": token}
     
     expected = user.get("email_verification_code") or ""
@@ -894,7 +951,7 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
         category="transactional",
     ))
     
-    token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+    token = await create_user_session_token(user)
     return {
         "message": "Email verified successfully",
         "token": token,
@@ -993,7 +1050,7 @@ async def login(request: Request, data: UserLogin):
         elif blocked_until and datetime.utcnow() >= blocked_until:
             await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
     
-    token = create_access_token({"user_id": str(user['_id']), "user_type": user['user_type']})
+    token = await create_user_session_token(user)
     
     # A driver counts as "has uploaded documents" once verification_docs exists
     # and has at least one populated field, OR verification_submitted_at is set.
@@ -1024,6 +1081,62 @@ async def login(request: Request, data: UserLogin):
             "bus_seats": user.get('bus_seats')
         }
     }
+
+
+@api_router.post("/auth/logout-everywhere")
+async def logout_everywhere(current_user: dict = Depends(get_current_user)):
+    """Revoke every outstanding session for the calling user/driver.
+
+    Increments the user's `token_version`; any JWT with a `tv` claim older
+    than the new version will be rejected by `get_current_user`. The
+    caller's current token also stops working, which is intentional — the
+    client is expected to clear local storage and send the user back to
+    the login screen immediately after this call succeeds.
+
+    Admins cannot use this endpoint because admin tokens don't carry a
+    version claim; admin sessions are 7-day short-lived by design.
+    """
+    if current_user["user_type"] not in ("user", "driver"):
+        raise HTTPException(
+            status_code=403,
+            detail="Only users and drivers can revoke sessions. Admins should sign out normally.",
+        )
+    try:
+        oid = ObjectId(current_user["user_id"])
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid user id")
+
+    now = datetime.utcnow()
+    res = await db.users.update_one(
+        {"_id": oid},
+        {
+            "$inc": {"token_version": 1},
+            "$set": {"token_version_bumped_at": now},
+        },
+    )
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    # Audit trail so the user (and support) can see when a global sign-out
+    # happened — useful if the user is investigating a suspected hijack.
+    try:
+        await db.audit_logs.insert_one({
+            "actor_id": current_user["user_id"],
+            "actor_type": current_user["user_type"],
+            "action": "logout_everywhere",
+            "entity": "user",
+            "entity_id": current_user["user_id"],
+            "details": {},
+            "created_at": now,
+        })
+    except Exception:
+        pass
+
+    return {
+        "message": "All sessions revoked. You'll need to sign in again on every device.",
+        "revoked_at": now.isoformat(),
+    }
+
 
 ADMIN_PASSWORD_MAX_AGE = timedelta(days=90)
 ADMIN_PASSWORD_WARN_WINDOW = timedelta(days=7)

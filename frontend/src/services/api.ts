@@ -56,6 +56,10 @@ export const authAPI = {
   resetPassword: (email: string, code: string, new_password: string) => api.post('/auth/reset-password', { email, code, new_password }),
   verifyEmail: (email: string, code: string) => api.post('/auth/verify-email', { email, code }),
   resendVerification: (email: string) => api.post('/auth/resend-verification', { email }),
+  // Revoke every outstanding 90-day session for the current user/driver by
+  // bumping their `token_version` server-side. The caller's own token also
+  // stops working — frontend should clear local storage immediately after.
+  logoutEverywhere: () => api.post('/auth/logout-everywhere'),
 };
 
 // User APIs
