@@ -60,6 +60,10 @@ export const authAPI = {
   // bumping their `token_version` server-side. The caller's own token also
   // stops working — frontend should clear local storage immediately after.
   logoutEverywhere: () => api.post('/auth/logout-everywhere'),
+  // Google sign-in: exchange the one-time session_id from the Google redirect.
+  googleSession: (session_id: string, user_type?: string | null) =>
+    api.post('/auth/session', { session_id, user_type: user_type || null }),
+  googleComplete: (data: any) => api.post('/auth/google/complete', data),
 };
 
 // User APIs

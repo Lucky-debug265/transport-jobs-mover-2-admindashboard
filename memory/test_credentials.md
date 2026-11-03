@@ -21,5 +21,12 @@
 - Password: `Test1234!`
 - Note: Only exists where manually registered. Not seeded automatically.
 
+## Google Sign-in (Emergent managed) — Users & Drivers only
+- No app password. Real Google login can't be automated; to test the sign-up completion
+  path, insert a doc into `google_pending_signups`
+  `{ticket, email, full_name, surname, picture, created_at, expires_at(+30m, naive UTC)}`
+  then POST `/api/auth/google/complete` with that `signup_ticket`.
+- Existing accounts signing in with Google keep their role (user/driver). Admin emails are refused.
+
 ## Previously-Rotated Admin Credentials (dev history)
 - Historical password from previous manual rotation: `QA96LYnQizfV@NY` — may still work on dev DB if rotation hasn't wiped it.

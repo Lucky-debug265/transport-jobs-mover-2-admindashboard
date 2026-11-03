@@ -1,0 +1,44 @@
+{
+  "summary": "Tested Emergent-managed Google sign-in for users and drivers. Backend: 12/12 pytest passed. Covered: /auth/session (bogus session -> 401, empty -> 401, missing body -> 422); /auth/google/complete with seeded tickets (user -> approved/verified, driver -> pending/is_verified false, email_verified true, ZAR currency, 90-day JWT with tv=0, ticket consumed); ticket reuse -> 401, expired -> 401, unknown -> 401, terms false -> 400, admin -> 400, blank fields -> 400, existing email -> 400; the Google token works on /user/profile and returns 401 after logout-everywhere; sarah's login payload is unchanged. Frontend at 390x844, all checks passed: /login shows the 'or' divider and the Google button (342x52) and redirects to accounts.google.com via auth.emergentagent.com; sarah's email login lands on the dashboard; /register user form shows the Google button above the form and stores pendingGoogleRole=user; on /google-complete, role selection, name prefill, dropdowns, terms and Create Account work (user lands on /dashboard, driver on /verification); with no ticket it shows 'This sign-up link has expired.'; /#session_id=bogus calls /api/auth/session (401), does not crash and removes session_id from the URL. Main gap: on web, error alerts never appear because Alert.alert does nothing in react-native-web. Deprecated packages detected: none. SafeAreaView issues detected: Dropdown.tsx uses SafeAreaView from react-native (existing issue).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/google/complete", "issue": "Race condition: the endpoint checks the ticket with find_one, inserts the user, then deletes the ticket. Two submits at once (e.g. a double tap) can both pass and create two users with the same email, because db.users has no unique index on email. Fix: claim the ticket atomically with find_one_and_delete at the start (or add a unique index on users.email)."},
+      {"endpoint": "POST /api/auth/session", "issue": "resp.json() is not wrapped in error handling. If Emergent returns 200 with a body that is not JSON, the endpoint returns 500 instead of 401."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Google error alerts on web (_layout.tsx:49, google-complete.tsx:71/75/92, login.tsx:41, register.tsx:40)", "issue": "Alert.alert does nothing in react-native-web. Confirmed: /#session_id=bogus got a 401 but showed no message (it silently landed on the landing page). Submitting google-complete without accepting the terms also showed nothing. On web, users get no feedback when Google sign-in fails or validation errors occur.", "testID": "google-terms-checkbox", "priority": "MEDIUM"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "google-complete", "issues": ["The full name, surname, address and phone inputs, the country and province dropdowns, the Create Account button and the back button have no testID."]},
+      {"screen": "driver verification (existing screen, seen after Google driver sign-up)", "issues": ["Input left icons show as '?'. Console: '\"[object Object]\" is not a valid icon name for family \"feather\"'. An icon prop is being passed an object instead of a string."]}
+    ],
+    "react_native_issues": [
+      {"component": "SafeAreaView in Dropdown", "issue": "Imports the deprecated SafeAreaView from 'react-native'. Use the one from react-native-safe-area-context instead. Reference: /app/frontend/src/components/Dropdown.tsx:9"},
+      {"component": "Alert.alert on web", "issue": "Alert.alert is a no-op on react-native-web, so the Google flow errors are invisible in the web preview. Reference: /app/frontend/app/_layout.tsx:49"}
+    ]
+  },
+  "test_report_links": ["/app/backend/tests/test_google_signin.py", "/app/backend/tests/seed_google_ticket.py", "/app/test_reports/pytest/pytest_google_signin.xml"],
+  "action_items": [
+    "Add a cross-platform alert helper (window.alert on web, Alert.alert on native) and use it in _layout.tsx, google-complete.tsx, login.tsx and register.tsx so Google errors are visible on web.",
+    "In /auth/google/complete, claim the ticket atomically with find_one_and_delete before inserting the user (and/or add a unique index on users.email) to prevent duplicate accounts from a double submit.",
+    "Wrap resp.json() in /auth/session in try/except and return 401 when the body is not valid JSON.",
+    "Import SafeAreaView in Dropdown.tsx from react-native-safe-area-context.",
+    "Add testIDs to the google-complete inputs, dropdowns and Create Account button.",
+    "Fix the feather icon prop on the driver verification inputs (an object is being passed as the icon name)."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 6485 lines and should be split into modules (existing problem).",
+    "Google-created accounts get a random password hash, which is fine: they can set a password via Forgot Password.",
+    "On /auth/session, an existing account keeps its stored role even when the flow started from the register screen with a different role. This matches the user's choice, but nothing tells the user it happened."
+  ],
+  "updated_files": ["/app/backend/tests/test_google_signin.py (new)", "/app/backend/tests/seed_google_ticket.py (new helper)"],
+  "success_rate": {"backend": "100% (12/12)", "frontend": "100% of requested flows work; error alerts not visible on web"},
+  "seed_data_creation": "Created TEST_-prefixed google_pending_signups tickets and gtest_*@example.com users. All were deleted by id or ticket afterwards; the database was checked and has 0 left. Sarah and James were not modified, and logout-everywhere was not called on them.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Real Google OAuth can't be automated. Seed tickets with `python /app/backend/tests/seed_google_ticket.py seed N`, then open /google-complete?ticket=<t>&email=<e>&full_name=..&surname=..&user_type=. Clean up with `... cleanup`. Backend DB env key is MONGODB_URI (no MONGO_URL). The Dropdown on web opens a modal; select options with get_by_text(...).last."
+}

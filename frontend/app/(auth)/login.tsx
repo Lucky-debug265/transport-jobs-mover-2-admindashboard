@@ -18,6 +18,9 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
+import { GoogleButton, OrDivider } from '../../src/components/GoogleButton';
+import { signInWithGoogle, googleErrorMessage } from '../../src/services/googleAuth';
+import { showAlert } from '../../src/utils/alert';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -28,6 +31,19 @@ export default function LoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogle = async () => {
+    setGoogleLoading(true);
+    try {
+      // Existing accounts keep their role; new ones choose it on the next screen.
+      await signInWithGoogle(router, null);
+    } catch (error) {
+      showAlert('Google Sign-In', googleErrorMessage(error));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   const handleLogin = async () => {
     const trimmedEmail = email.trim().toLowerCase();
@@ -131,6 +147,9 @@ export default function LoginScreen() {
             style={styles.loginButton}
           />
 
+          <OrDivider />
+          <GoogleButton onPress={handleGoogle} loading={googleLoading} style={styles.googleButton} />
+
           <View style={styles.registerContainer}>
             <Text style={styles.registerText}>Don&apos;t have an account? </Text>
             <TouchableOpacity onPress={() => router.push('/(auth)/register')}>
@@ -194,6 +213,8 @@ const styles = StyleSheet.create({
   },
   loginButton: {
     marginTop: 8,
+  },
+  googleButton: {
     marginBottom: 24,
   },
   registerContainer: {

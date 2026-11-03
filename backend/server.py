@@ -1051,36 +1051,220 @@ async def login(request: Request, data: UserLogin):
             await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
     
     token = await create_user_session_token(user)
-    
+    return {"token": token, "user": build_session_user_payload(user)}
+
+
+def build_session_user_payload(user: dict) -> dict:
+    """User object returned alongside a session token (password + Google login)."""
     # A driver counts as "has uploaded documents" once verification_docs exists
     # and has at least one populated field, OR verification_submitted_at is set.
     vdocs = user.get('verification_docs') or {}
     verification_docs_uploaded = bool(
         user.get('verification_submitted_at') or any((vdocs or {}).values())
     )
-
     return {
-        "token": token,
-        "user": {
-            "id": str(user['_id']),
-            "email": user['email'],
-            "full_name": user['full_name'],
-            "surname": user['surname'],
-            "user_type": user['user_type'],
-            "is_verified": user.get('is_verified', False),
-            "verification_status": user.get('verification_status', 'pending'),
-            "verification_docs_uploaded": verification_docs_uploaded,
-            "decline_reason": user.get('decline_reason'),
-            "country": user['country'],
-            "province": user['province'],
-            "currency": user.get('currency', 'USD'),
-            "currency_symbol": user.get('currency_symbol', '$'),
-            "profile_photo": user.get('profile_photo'),
-            "rating": user.get('rating', 0),
-            "vehicle_type": user.get('vehicle_type'),
-            "bus_seats": user.get('bus_seats')
-        }
+        "id": str(user['_id']),
+        "email": user['email'],
+        "full_name": user['full_name'],
+        "surname": user.get('surname', ''),
+        "user_type": user['user_type'],
+        "is_verified": user.get('is_verified', False),
+        "verification_status": user.get('verification_status', 'pending'),
+        "verification_docs_uploaded": verification_docs_uploaded,
+        "decline_reason": user.get('decline_reason'),
+        "country": user['country'],
+        "province": user['province'],
+        "currency": user.get('currency', 'USD'),
+        "currency_symbol": user.get('currency_symbol', '$'),
+        "profile_photo": user.get('profile_photo'),
+        "rating": user.get('rating', 0),
+        "vehicle_type": user.get('vehicle_type'),
+        "bus_seats": user.get('bus_seats')
     }
+
+
+# ─── Google sign-in (Emergent managed) ──────────────────────────────────
+# Flow: the app sends the one-time `session_id` from the Google redirect.
+# We exchange it with Emergent exactly once, then either sign in the
+# existing account (same 90-day JWT + token_version as password login) or
+# hand back a short-lived `signup_ticket` so the app can collect the
+# details every Mover account needs (role, country, province, terms).
+EMERGENT_SESSION_DATA_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
+GOOGLE_SIGNUP_TICKET_TTL = timedelta(minutes=30)
+
+
+class GoogleSessionRequest(BaseModel):
+    session_id: str
+    user_type: Optional[str] = None  # 'user' | 'driver' when started from sign-up
+
+
+class GoogleCompleteRequest(BaseModel):
+    signup_ticket: str
+    user_type: str
+    full_name: str
+    surname: str
+    physical_address: str
+    country: str
+    province: str
+    phone: Optional[str] = None
+    terms_accepted: bool
+
+
+@api_router.post("/auth/session")
+@limiter.limit("10/minute")
+async def google_session(request: Request, data: GoogleSessionRequest):
+    session_id = (data.session_id or "").strip()
+    if not session_id:
+        raise HTTPException(status_code=401, detail="Missing session")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(EMERGENT_SESSION_DATA_URL, headers={"X-Session-ID": session_id})
+    except httpx.HTTPError as e:
+        logger.warning(f"Google session exchange failed: {e}")
+        raise HTTPException(status_code=401, detail="Google sign-in failed. Please try again.")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=401, detail="Google sign-in expired. Please try again.")
+
+    try:
+        profile = resp.json() or {}
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Google sign-in failed. Please try again.")
+    email = (profile.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=401, detail="Google account has no email address")
+
+    user = await db.users.find_one({"email": email})
+    if not user:
+        if await db.admins.find_one({"email": email}):
+            raise HTTPException(status_code=403, detail="Admin accounts must sign in through the admin portal.")
+        name = (profile.get("name") or "").strip()
+        first, _, rest = name.partition(" ")
+        ticket = secrets.token_urlsafe(32)
+        now = datetime.utcnow()
+        await db.google_pending_signups.insert_one({
+            "ticket": ticket,
+            "email": email,
+            "full_name": first,
+            "surname": rest,
+            "picture": profile.get("picture"),
+            "created_at": now,
+            "expires_at": now + GOOGLE_SIGNUP_TICKET_TTL,
+        })
+        return {
+            "requires_profile": True,
+            "signup_ticket": ticket,
+            "email": email,
+            "full_name": first,
+            "surname": rest,
+            "user_type": data.user_type if data.user_type in ("user", "driver") else None,
+        }
+
+    if user.get("is_blocked"):
+        blocked_until = user.get("blocked_until")
+        if blocked_until and datetime.utcnow() < blocked_until:
+            raise HTTPException(status_code=403, detail=f"Account blocked until {blocked_until}")
+        elif blocked_until:
+            await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
+
+    # Google has already confirmed this address, so an account still waiting
+    # on its 6-digit code can be marked verified.
+    updates: Dict[str, Any] = {"google_linked": True, "last_google_login_at": datetime.utcnow()}
+    unset: Dict[str, Any] = {}
+    if user.get("email_verified") is False:
+        updates.update({"email_verified": True, "email_verified_at": datetime.utcnow()})
+        unset = {"email_verification_code": "", "email_verification_expires_at": "", "email_verification_attempts": ""}
+    if not user.get("profile_photo") and profile.get("picture"):
+        updates["profile_photo"] = profile["picture"]
+    op: Dict[str, Any] = {"$set": updates}
+    if unset:
+        op["$unset"] = unset
+    await db.users.update_one({"_id": user["_id"]}, op)
+    user.update(updates)
+
+    token = await create_user_session_token(user)
+    return {"token": token, "user": build_session_user_payload(user)}
+
+
+@api_router.post("/auth/google/complete")
+@limiter.limit("10/minute")
+async def google_complete_signup(request: Request, data: GoogleCompleteRequest):
+    if data.user_type not in ("user", "driver"):
+        raise HTTPException(status_code=400, detail="Please choose user or driver")
+    if not data.terms_accepted:
+        raise HTTPException(status_code=400, detail="You must accept the terms and conditions")
+    if not all(v.strip() for v in (data.full_name, data.surname, data.physical_address, data.country, data.province)):
+        raise HTTPException(status_code=400, detail="Please fill in all required fields")
+
+    pending = await db.google_pending_signups.find_one_and_delete({"ticket": data.signup_ticket})
+    if not pending or pending["expires_at"] < datetime.utcnow():
+        raise HTTPException(status_code=401, detail="Sign-up session expired. Please continue with Google again.")
+    email = pending["email"]
+    if await db.users.find_one({"email": email}):
+        raise HTTPException(status_code=400, detail="Email already registered. Please sign in instead.")
+
+    country_data = COUNTRIES_DATA.get(data.country, {"currency": "USD", "symbol": "$"})
+    now = datetime.utcnow()
+    user_doc = {
+        "full_name": data.full_name.strip(),
+        "surname": data.surname.strip(),
+        "email": email,
+        "physical_address": data.physical_address.strip(),
+        "country": data.country,
+        "province": data.province,
+        # Random unusable password — Google users can set one via "Forgot password".
+        "password": get_password_hash(secrets.token_urlsafe(32)),
+        "auth_provider": "google",
+        "google_linked": True,
+        "user_type": data.user_type,
+        "terms_accepted": True,
+        "currency": country_data["currency"],
+        "currency_symbol": country_data["symbol"],
+        "created_at": now,
+        "is_verified": data.user_type == "user",
+        "verification_status": "approved" if data.user_type == "user" else "pending",
+        "email_verified": True,
+        "email_verified_at": now,
+        "profile_photo": pending.get("picture"),
+        "phone": data.phone,
+        "wallet_balance": 0.0,
+        "credits": 0.0,
+        "is_blocked": False,
+        "blocked_until": None,
+        "rating": 0.0,
+        "total_ratings": 0,
+        "notifications": [],
+        "token_version": 0,
+    }
+    if data.user_type == "driver":
+        user_doc.update({
+            "vehicle_type": None,
+            "bus_seats": None,
+            "verification_docs": None,
+            "available_balance": 0.0,
+            "pending_balance": 0.0,
+            "total_revenue": 0.0,
+            "bank_details": None,
+            "fleet_info": None
+        })
+    result = await db.users.insert_one(user_doc)
+    user_doc["_id"] = result.inserted_id
+
+    welcome_body = f"""
+        <p>Hi {user_doc['full_name']},</p>
+        <p>Welcome to Mover! Your account is ready.</p>
+        <p><strong>Account Type:</strong> {'Moving Customer' if data.user_type == 'user' else 'Driver'}</p>
+        <p><strong>Location:</strong> {data.province}, {data.country}</p>
+        {'<p>As a driver, please complete your verification documents in the app to start receiving jobs.</p>' if data.user_type == 'driver' else '<p>You can now start posting jobs and getting quotes from nearby drivers!</p>'}
+    """
+    asyncio.create_task(send_email(
+        email,
+        "Welcome to Mover!",
+        email_template("Welcome to Mover!", welcome_body),
+        category="transactional",
+    ))
+
+    token = await create_user_session_token(user_doc)
+    return {"token": token, "user": build_session_user_payload(user_doc)}
 
 
 @api_router.post("/auth/logout-everywhere")
@@ -6219,6 +6403,11 @@ async def start_scheduler():
     # Hydrate JWT rotation state before we start signing any tokens so a
     # container restart doesn't invalidate existing sessions.
     await _load_jwt_state_from_db()
+    try:
+        await db.google_pending_signups.create_index("ticket", unique=True)
+        await db.google_pending_signups.create_index("expires_at", expireAfterSeconds=0)
+    except Exception as e:
+        logger.warning(f"google_pending_signups index setup skipped: {e}")
 
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)

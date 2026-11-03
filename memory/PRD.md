@@ -72,7 +72,18 @@ Mover is a multi-role mobile marketplace (Admin / User / Driver) built with Expo
 - `COUNTRIES_DATA` moved to `data/countries.py`, still imported by server.py for existing consumers (registration flow, revenue-by-country)
 - Includes documented pattern for future extraction of auth/, jobs/, chat/, admin/ routers
 
+### Google Sign-in (Emergent managed) — Users & Drivers
+- "Continue with Google" on Login (role from existing account; new accounts pick role) and Register (role already chosen)
+- Backend: `POST /api/auth/session` (exchanges one-time session_id → existing account gets 90-day JWT with `tv`; new email gets 30-min `signup_ticket` in `google_pending_signups`, TTL index), `POST /api/auth/google/complete` (role, name, address, country, province, terms → creates account, email_verified=true, drivers pending verification)
+- Frontend: `src/services/googleAuth.ts`, `app/(auth)/google-complete.tsx`, root layout handles web redirect + Android cold-start deep link; `src/utils/alert.ts` for web-safe alerts
+- Admin emails refused; "Log out everywhere" revokes Google sessions too
+
+### Deployment fixes
+- Root `.gitignore` no longer excludes `.env` files (was stripping config from cloud build)
+- Removed hand-written `frontend/eas.json` (pipeline generates its own)
+
 ## Testing Status
+- `/app/test_reports/iteration_21.json` — Google sign-in 12/12 backend PASS, frontend flows PASS; web alert + ticket race + non-JSON 500 fixed afterwards
 - `/app/test_reports/iteration_19.json` — 16/17 backend tests PASS, 1 SKIPPED (non-blocking user-registration currency assertion), 9/9 deployment regression PASS, frontend web preview PASS, zero console errors
 - Known non-blocking observation: FastAPI 4-digit WS close codes were downgraded by ingress → fixed by accepting-then-closing
 

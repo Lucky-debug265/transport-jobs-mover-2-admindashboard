@@ -23,11 +23,26 @@ import { Dropdown } from '../../src/components/Dropdown';
 import { useAuthStore } from '../../src/store/authStore';
 import { dataAPI } from '../../src/services/api';
 import { DRIVER_TERMS, CUSTOMER_TERMS } from '../../src/constants/legal';
+import { GoogleButton, OrDivider } from '../../src/components/GoogleButton';
+import { signInWithGoogle, googleErrorMessage } from '../../src/services/googleAuth';
+import { showAlert } from '../../src/utils/alert';
 
 export default function RegisterScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const register = useAuthStore((state) => state.register);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const handleGoogle = async () => {
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle(router, userType);
+    } catch (error) {
+      showAlert('Google Sign-In', googleErrorMessage(error));
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
   
   const [userType, setUserType] = useState<'user' | 'driver' | null>(null);
   const [formData, setFormData] = useState({
@@ -210,6 +225,9 @@ export default function RegisterScreen() {
           </Text>
           <Text style={styles.subtitle}>Create your account to get started</Text>
         </View>
+
+        <GoogleButton onPress={handleGoogle} loading={googleLoading} />
+        <OrDivider />
 
         <View style={styles.form}>
           <Input
