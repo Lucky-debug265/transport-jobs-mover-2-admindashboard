@@ -805,6 +805,32 @@ agent_communication:
     - agent: "testing"
       message: "✅ PHASE 4 SUPPORT-CHAT BACKEND COMPLETE — All 8 endpoint groups (A–H) verified against /app/backend_test_phase4.py + supplementary non-party 403 verification. 79/79 automated checks PASS + 3 extra non-party 403 checks PASS (GET, POST messages, POST resolve all return 403 'Not authorized' for a freshly registered non-party user). KEY VERIFICATIONS: (A) POST /api/jobs/{id}/disputes now returns {message, id, chat_id}; dispute.chat_id ↔ chat.dispute_id matched; chat seeded with 2 messages (sender_type='system' + sender_type='user' with opener's text); 2nd open → 400. (B) /api/support/my-chats: user/driver get own chats; admin → 403; ?status filter works. (C) /api/admin/support/chats admin-only; each item has unread_admin. (D) GET /chat/{id} zeroes only the caller's counter (user/driver/admin tested independently); non-party → 403. (E) POST /messages: empty content+photos → 400; user post → driver+admin unread+=1; driver post → user+admin unread+=1; admin post (with photo) → user+driver unread+=1; last_message_at/preview updated; bell notifications (type='support_message') created for the other parties; resolved chat → 400 'read-only'; non-party → 403. (F) POST /resolve: any party may resolve; cascades to dispute (status=resolved); job.has_open_dispute cleared; audit_logs entry written (action='resolve_support_chat', actor_type matches caller); 2nd resolve → 400; subsequent POST /messages → 400. (G) POST /api/admin/disputes/{id}/resolve now cascade-resolves the linked support_chat (verified end-to-end). (H) /api/support/unread-count returns correct sums per role (user/driver/admin) across active chats, 0 when all resolved. Feature is production-ready."
 
+  - task: "Driver Verification - Partial Save + Admin Email Notification"
+    implemented: true
+    working: true
+    file: "backend/server.py, frontend/app/(driver)/verification.tsx"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: false
+    status_history:
+        - working: "NA"
+          agent: "main"
+          comment: |
+            Two features added:
+            1. BACKEND — GET /api/driver/verification: returns which of the 5 required docs are present (boolean flags), vehicle_type, phone, license_plate, verification_status, all_docs_complete. No base64 payloads.
+            2. BACKEND — POST /api/driver/verify updated: all 5 doc fields are now Optional. On submission, new docs are MERGED with existing ones (partial save). After merge, if ALL 5 required docs just became complete for the first time, an email is fired to every full_access admin. Returns {message, docs_present, all_docs_complete, admin_notified}.
+            3. FRONTEND — verification.tsx rewritten: loads existing status on mount, shows progress bar (X/5), allows saving with 0-4 docs (no hard "all required" block), stays on page after save, shows inline success banner, doc cards show "Already submitted" vs "Ready to save" vs "Tap to upload".
+            
+            TEST FOCUS:
+            - GET /api/driver/verification as james → should return all docs present (james is fully verified)
+            - POST /api/driver/verify with just vehicle_type+phone → should keep existing docs, all_docs_complete=true, admin_notified=false (already complete before)
+            - Create a NEW driver (no docs), POST /api/driver/verify with 3 of 5 docs → all_docs_complete=false, admin_notified=false, docs_present shows 3 true
+            - Continue with same driver, POST with remaining 2 docs → all_docs_complete=true, admin_notified=true (first time all complete)
+            - POST again (all complete already) → admin_notified=false (no double-email)
+            - Frontend: verification page loads with progress bar showing 0/5 for new driver, 5/5 for james
+            - Frontend: save partial → stays on page, shows "Documents saved" banner
+            - Frontend: save all → shows "All documents submitted" banner, progress shows 5/5
+
 agent_communication:
     - agent: "main"
       message: "Login fix applied: 1) Emails now trimmed+lowercased in both register and login. 2) Admin email on user login page now gives helpful message. 3) Theme changed to #16A34A. 4) Admin Login link added to login page. Please test all 3 login flows and take screenshots. Credentials: User=sarah@test.com/Test1234!, Driver=james@test.com/Test1234!, Admin=moverinfo1@gmail.com/QA96LYnQizfV@NY (admin login page). IMPORTANT: On the login page, type the credentials, do NOT paste. If login fails, try registering a new account first."

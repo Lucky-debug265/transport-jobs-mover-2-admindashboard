@@ -652,14 +652,14 @@ class DriverVerification(BaseModel):
     vehicle_type: str
     bus_seats: Optional[str] = None
     bakkie_size: Optional[str] = None
-    license_doc: str  # base64
-    roadworthy_doc: str  # base64
-    police_clearance_doc: str  # base64
-    id_doc: str  # base64
-    profile_photo: str  # base64
+    license_doc: Optional[str] = None      # base64 — optional for partial saves
+    roadworthy_doc: Optional[str] = None   # base64
+    police_clearance_doc: Optional[str] = None  # base64
+    id_doc: Optional[str] = None           # base64
+    profile_photo: Optional[str] = None    # base64
     phone: Optional[str] = None
     license_plate: Optional[str] = None
-    vehicle_photo: Optional[str] = None  # base64
+    vehicle_photo: Optional[str] = None    # base64
 
 class FleetRegistration(BaseModel):
     company_name: str
@@ -1677,43 +1677,144 @@ async def clear_all_notifications(current_user: dict = Depends(get_current_user)
 
 
 # ============== DRIVER ENDPOINTS ==============
+
+_REQUIRED_DOC_KEYS = ["license", "roadworthy", "police_clearance", "id_doc", "profile_photo"]
+
+
+@api_router.get("/driver/verification")
+async def get_verification_status(current_user: dict = Depends(get_current_user)):
+    """Return which verification documents have already been uploaded (no base64 payloads)."""
+    if current_user["user_type"] != "driver":
+        raise HTTPException(status_code=403, detail="Only drivers can access this endpoint")
+
+    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    if not driver:
+        raise HTTPException(status_code=404, detail="Driver not found")
+
+    existing_docs = driver.get("verification_docs") or {}
+    docs_present = {k: bool(existing_docs.get(k)) for k in _REQUIRED_DOC_KEYS}
+    docs_present["vehicle_photo"] = bool(existing_docs.get("vehicle_photo"))
+    all_docs_complete = all(docs_present.get(k, False) for k in _REQUIRED_DOC_KEYS)
+
+    submitted_at = driver.get("verification_submitted_at")
+    return {
+        "verification_status": driver.get("verification_status", "pending"),
+        "docs_present": docs_present,
+        "all_docs_complete": all_docs_complete,
+        "vehicle_type": driver.get("vehicle_type"),
+        "bus_seats": driver.get("bus_seats"),
+        "bakkie_size": driver.get("bakkie_size"),
+        "phone": driver.get("phone"),
+        "license_plate": driver.get("license_plate"),
+        "verification_submitted_at": submitted_at.isoformat() if submitted_at else None,
+        "decline_reason": driver.get("decline_reason"),
+    }
+
+
 @api_router.post("/driver/verify")
 async def submit_verification(data: DriverVerification, current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can submit verification")
-    
+
+    # Fetch existing driver record so we can merge docs instead of overwriting
+    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    existing_docs = driver.get("verification_docs") or {}
+
+    # Were all required docs already present BEFORE this call?
+    all_complete_before = all(bool(existing_docs.get(k)) for k in _REQUIRED_DOC_KEYS)
+
+    # Merge: keep existing doc if a new one is not provided
+    merged_docs = {
+        "license":           data.license_doc            if data.license_doc            is not None else existing_docs.get("license"),
+        "roadworthy":        data.roadworthy_doc         if data.roadworthy_doc         is not None else existing_docs.get("roadworthy"),
+        "police_clearance":  data.police_clearance_doc   if data.police_clearance_doc   is not None else existing_docs.get("police_clearance"),
+        "id_doc":            data.id_doc                 if data.id_doc                 is not None else existing_docs.get("id_doc"),
+        "profile_photo":     data.profile_photo          if data.profile_photo          is not None else existing_docs.get("profile_photo"),
+        "vehicle_photo":     data.vehicle_photo          if data.vehicle_photo          is not None else existing_docs.get("vehicle_photo"),
+    }
+
+    update_fields: dict = {
+        "vehicle_type": data.vehicle_type,
+        "verification_docs": merged_docs,
+        "verification_status": "pending",
+        "verification_submitted_at": datetime.utcnow(),
+    }
+    # Only overwrite optional scalar fields when explicitly provided
+    if data.bus_seats is not None:
+        update_fields["bus_seats"] = data.bus_seats
+    if data.bakkie_size is not None:
+        update_fields["bakkie_size"] = data.bakkie_size
+    if data.phone is not None:
+        update_fields["phone"] = data.phone
+    if data.license_plate is not None:
+        update_fields["license_plate"] = data.license_plate
+    if data.vehicle_photo is not None:
+        update_fields["vehicle_photo"] = data.vehicle_photo
+    if data.profile_photo is not None:
+        # Keep top-level profile_photo in sync with the docs entry
+        update_fields["profile_photo"] = data.profile_photo
+
     await db.users.update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {
-            "$set": {
-                "vehicle_type": data.vehicle_type,
-                "bus_seats": data.bus_seats,
-                "bakkie_size": data.bakkie_size,
-                "phone": data.phone,
-                "license_plate": data.license_plate,
-                "vehicle_photo": data.vehicle_photo,
-                "verification_docs": {
-                    "license": data.license_doc,
-                    "roadworthy": data.roadworthy_doc,
-                    "police_clearance": data.police_clearance_doc,
-                    "id_doc": data.id_doc,
-                    "profile_photo": data.profile_photo,
-                    "vehicle_photo": data.vehicle_photo
-                },
-                "profile_photo": data.profile_photo,
-                "verification_status": "pending",
-                "verification_submitted_at": datetime.utcnow()
-            },
+            "$set": update_fields,
             # Clear any previous decline reason so the driver app doesn't keep
             # showing the "declined" modal after a fresh submission.
-            "$unset": {
-                "decline_reason": "",
-                "declined_at": "",
-            },
+            "$unset": {"decline_reason": "", "declined_at": ""},
         }
     )
-    
-    return {"message": "Documents submitted. We will verify in the next 24 to 48 hours."}
+
+    # Check completion AFTER the merge
+    all_complete_after = all(bool(merged_docs.get(k)) for k in _REQUIRED_DOC_KEYS)
+    admin_notified = False
+
+    # Email full-access admins the FIRST time all 5 required documents are present
+    if all_complete_after and not all_complete_before:
+        driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip() or driver.get("email", "Unknown")
+        driver_email = driver.get("email", "")
+        vehicle = data.vehicle_type
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        admin_body = f"""
+            <p>A driver has completed their verification document submission and is awaiting review:</p>
+            <table style="border-collapse:collapse;width:100%;margin-top:12px;">
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Name</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{driver_name}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Email</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{driver_email}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Vehicle Type</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{vehicle}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Submitted At</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{now_str}</td></tr>
+            </table>
+            <p style="margin-top:16px;">Please log in to the admin panel to review and approve or decline this driver.</p>
+        """
+        full_access_admins = await db.admins.find(
+            {"role": {"$in": ["full_access", "superadmin"]}}
+        ).to_list(None)
+        for adm in full_access_admins:
+            aemail = adm.get("email")
+            if aemail:
+                asyncio.create_task(send_email(
+                    aemail,
+                    f"New Driver Verification Submitted — {driver_name}",
+                    email_template("Driver Verification Submission", admin_body),
+                ))
+        admin_notified = True
+
+    docs_present = {k: bool(merged_docs.get(k)) for k in _REQUIRED_DOC_KEYS}
+    docs_present["vehicle_photo"] = bool(merged_docs.get("vehicle_photo"))
+
+    msg = (
+        "All documents submitted. We will verify in the next 24 to 48 hours."
+        if all_complete_after
+        else "Documents saved. Please upload the remaining documents to complete your verification."
+    )
+    return {
+        "message": msg,
+        "docs_present": docs_present,
+        "all_docs_complete": all_complete_after,
+        "admin_notified": admin_notified,
+    }
 
 @api_router.post("/driver/fleet")
 async def register_fleet(data: FleetRegistration, current_user: dict = Depends(get_current_user)):

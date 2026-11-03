@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,8 @@ import {
   TouchableOpacity,
   Alert,
   Image,
+  ActivityIndicator,
 } from 'react-native';
-import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -20,27 +20,75 @@ import { Dropdown } from '../../src/components/Dropdown';
 import { driverAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 
-const DOCUMENT_TYPES = [
-  { id: 'license', label: 'Driver License', icon: 'credit-card' },
-  { id: 'roadworthy', label: 'Roadworthy Certificate', icon: 'file-text' },
-  { id: 'police_clearance', label: 'Police Clearance', icon: 'shield' },
-  { id: 'id_doc', label: 'ID/Passport', icon: 'user' },
-  { id: 'profile_photo', label: 'Profile Photo (Face)', icon: 'camera' },
+// Keys that must all be present for a "complete" submission
+const REQUIRED_DOC_KEYS = ['license', 'roadworthy', 'police_clearance', 'id_doc', 'profile_photo'] as const;
+type DocKey = typeof REQUIRED_DOC_KEYS[number] | 'vehicle_photo';
+
+const DOCUMENT_TYPES: { id: DocKey; label: string; icon: string; required: boolean }[] = [
+  { id: 'license',          label: 'Driver License',        icon: 'credit-card', required: true  },
+  { id: 'roadworthy',       label: 'Roadworthy Certificate', icon: 'file-text',   required: true  },
+  { id: 'police_clearance', label: 'Police Clearance',       icon: 'shield',      required: true  },
+  { id: 'id_doc',           label: 'ID / Passport',          icon: 'user',        required: true  },
+  { id: 'profile_photo',    label: 'Profile Photo (Face)',    icon: 'camera',      required: true  },
+  { id: 'vehicle_photo',    label: 'Vehicle Photo',           icon: 'truck',       required: false },
 ];
 
+interface DocsPresent {
+  license: boolean;
+  roadworthy: boolean;
+  police_clearance: boolean;
+  id_doc: boolean;
+  profile_photo: boolean;
+  vehicle_photo: boolean;
+}
+
 export default function VerificationScreen() {
-  const router = useRouter();
   const insets = useSafeAreaInsets();
   const { updateUser } = useAuthStore();
-  
-  const [vehicleType, setVehicleType] = useState('');
-  const [busSeats, setBusSeats] = useState('');
-  const [bakkieSize, setBakkieSize] = useState('');
-  const [phone, setPhone] = useState('');
-  const [licensePlate, setLicensePlate] = useState('');
-  const [documents, setDocuments] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(false);
 
+  const [vehicleType, setVehicleType]   = useState('');
+  const [busSeats, setBusSeats]         = useState('');
+  const [bakkieSize, setBakkieSize]     = useState('');
+  const [phone, setPhone]               = useState('');
+  const [licensePlate, setLicensePlate] = useState('');
+
+  // Newly uploaded docs in this session (base64)
+  const [documents, setDocuments] = useState<Record<string, string>>({});
+
+  // Which docs are already stored in the backend (boolean flags, no base64)
+  const [savedDocs, setSavedDocs] = useState<DocsPresent>({
+    license: false, roadworthy: false, police_clearance: false,
+    id_doc: false, profile_photo: false, vehicle_photo: false,
+  });
+
+  const [loading,       setLoading]       = useState(false);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [successBanner, setSuccessBanner] = useState('');
+  const [allComplete,   setAllComplete]   = useState(false);
+
+  // ── Load existing verification state on mount ─────────────────────────────
+  const loadStatus = useCallback(async () => {
+    setStatusLoading(true);
+    try {
+      const res = await driverAPI.getVerificationStatus();
+      const d = res.data;
+      if (d.vehicle_type) setVehicleType(d.vehicle_type);
+      if (d.bus_seats)    setBusSeats(d.bus_seats);
+      if (d.bakkie_size)  setBakkieSize(d.bakkie_size);
+      if (d.phone)        setPhone(d.phone);
+      if (d.license_plate) setLicensePlate(d.license_plate);
+      if (d.docs_present) setSavedDocs(d.docs_present);
+      setAllComplete(d.all_docs_complete ?? false);
+    } catch {
+      // First-time visit — ignore error
+    } finally {
+      setStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadStatus(); }, [loadStatus]);
+
+  // ── Pick a document from camera roll ─────────────────────────────────────
   const pickDocument = async (docType: string) => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
@@ -51,108 +99,160 @@ export default function VerificationScreen() {
     });
 
     if (!result.canceled && result.assets[0].base64) {
-      setDocuments({
-        ...documents,
+      setDocuments(prev => ({
+        ...prev,
         [docType]: `data:image/jpeg;base64,${result.assets[0].base64}`,
-      });
+      }));
     }
   };
 
+  // ── Helpers ───────────────────────────────────────────────────────────────
+  const isDocPresent = (key: string) =>
+    !!documents[key] || savedDocs[key as keyof DocsPresent];
+
+  const requiredUploaded = REQUIRED_DOC_KEYS.filter(k => isDocPresent(k)).length;
+
+  // ── Submit ────────────────────────────────────────────────────────────────
   const handleSubmit = async () => {
     if (!vehicleType) {
       Alert.alert('Error', 'Please select your vehicle type');
       return;
     }
-
     if (vehicleType === 'bus' && !busSeats) {
       Alert.alert('Error', 'Please select bus capacity');
       return;
     }
-
     if (vehicleType === 'bakkie' && !bakkieSize) {
       Alert.alert('Error', 'Please select bakkie size');
       return;
     }
 
-    const requiredDocs = DOCUMENT_TYPES.map((d) => d.id);
-    const missingDocs = requiredDocs.filter((d) => !documents[d]);
-    
-    if (missingDocs.length > 0) {
-      Alert.alert('Error', 'Please upload all required documents');
-      return;
-    }
-
-    if (!phone.trim()) {
-      Alert.alert('Error', 'Please enter your contact phone number');
-      return;
-    }
-
-    if (!licensePlate.trim()) {
-      Alert.alert('Error', 'Please enter your vehicle license plate number');
+    // At least one thing must be new (either a newly added doc or vehicle/contact info change)
+    const hasNewDocs = Object.keys(documents).length > 0;
+    const hasInfo    = phone.trim() || licensePlate.trim();
+    if (!hasNewDocs && !hasInfo && !vehicleType) {
+      Alert.alert('Nothing to save', 'Please upload at least one document or fill in your details.');
       return;
     }
 
     setLoading(true);
+    setSuccessBanner('');
     try {
-      await driverAPI.submitVerification({
+      const payload: Record<string, any> = {
         vehicle_type: vehicleType,
-        bus_seats: busSeats || null,
-        bakkie_size: bakkieSize || null,
-        license_doc: documents.license,
-        roadworthy_doc: documents.roadworthy,
-        police_clearance_doc: documents.police_clearance,
-        id_doc: documents.id_doc,
-        profile_photo: documents.profile_photo,
-        phone: phone.trim(),
-        license_plate: licensePlate.trim().toUpperCase(),
-        vehicle_photo: documents.vehicle_photo || null,
-      });
+        bus_seats:    busSeats   || null,
+        bakkie_size:  bakkieSize || null,
+        phone:        phone.trim() || null,
+        license_plate: licensePlate.trim().toUpperCase() || null,
+        // Only send newly uploaded docs — null means "keep existing"
+        license_doc:           documents.license           || null,
+        roadworthy_doc:        documents.roadworthy        || null,
+        police_clearance_doc:  documents.police_clearance  || null,
+        id_doc:                documents.id_doc            || null,
+        profile_photo:         documents.profile_photo     || null,
+        vehicle_photo:         documents.vehicle_photo     || null,
+      };
 
+      const res = await driverAPI.submitVerification(payload);
+      const { docs_present, all_docs_complete, message } = res.data;
+
+      // Sync savedDocs so newly uploaded docs don't show "upload" again
+      if (docs_present) setSavedDocs(docs_present);
+      setAllComplete(all_docs_complete ?? false);
+
+      // Clear newly uploaded docs — they're now "saved"
+      setDocuments({});
+      setSuccessBanner(message);
+
+      // Sync auth store so dashboard banner updates
       updateUser({
         verification_status: 'pending',
         vehicle_type: vehicleType,
-        bus_seats: busSeats,
-        bakkie_size: bakkieSize,
+        ...(busSeats    && { bus_seats:   busSeats }),
+        ...(bakkieSize  && { bakkie_size: bakkieSize }),
       });
-
-      Alert.alert(
-        'Documents Submitted',
-        'We will verify in the next 24 to 48 hours.',
-        [{ text: 'OK', onPress: () => router.replace('/(driver)/dashboard') }]
-      );
     } catch (error: any) {
-      Alert.alert('Error', error.response?.data?.detail || 'Failed to submit documents');
+      Alert.alert('Error', error.response?.data?.detail || 'Failed to save documents');
     } finally {
       setLoading(false);
     }
   };
 
-  const vehicleOptions = VEHICLE_TYPES.map((v) => ({ label: v.label, value: v.id }));
-  const busOptions = BUS_SEAT_OPTIONS.map((b) => ({ label: b.label, value: b.id }));
-  const bakkieOptions = BAKKIE_SIZE_OPTIONS.map((b) => ({ label: b.label, value: b.id }));
+  // ── Render ────────────────────────────────────────────────────────────────
+  const busOptions     = BUS_SEAT_OPTIONS.map(b => ({ label: b.label, value: b.id }));
+  const bakkieOptions  = BAKKIE_SIZE_OPTIONS.map(b => ({ label: b.label, value: b.id }));
+
+  if (statusLoading) {
+    return (
+      <View style={[styles.container, styles.centered]}>
+        <ActivityIndicator size="large" color={COLORS.primary} />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <Header title="Driver Verification" showBack />
-      
+
       <ScrollView
         style={styles.content}
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 110 }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* Info Card */}
+        {/* ── Success banner ─────────────────────────────────────────────── */}
+        {!!successBanner && (
+          <View style={[styles.banner, allComplete ? styles.bannerSuccess : styles.bannerInfo]}>
+            <Feather
+              name={allComplete ? 'check-circle' : 'save'}
+              size={20}
+              color={allComplete ? COLORS.primary : COLORS.info}
+            />
+            <Text style={[styles.bannerText, allComplete ? styles.bannerTextSuccess : styles.bannerTextInfo]}>
+              {successBanner}
+            </Text>
+          </View>
+        )}
+
+        {/* ── Progress card ──────────────────────────────────────────────── */}
+        <View style={styles.progressCard}>
+          <View style={styles.progressHeader}>
+            <Feather name="clipboard" size={18} color={COLORS.primary} />
+            <Text style={styles.progressTitle}>Required Documents</Text>
+            <Text style={[styles.progressCount, allComplete && styles.progressCountDone]}>
+              {requiredUploaded} / {REQUIRED_DOC_KEYS.length}
+            </Text>
+          </View>
+          <View style={styles.progressBar}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${(requiredUploaded / REQUIRED_DOC_KEYS.length) * 100}%` as any,
+                  backgroundColor: allComplete ? COLORS.primary : COLORS.info,
+                },
+              ]}
+            />
+          </View>
+          {!allComplete && (
+            <Text style={styles.progressHint}>
+              Upload all 5 required documents to submit for verification.
+            </Text>
+          )}
+        </View>
+
+        {/* ── Info note ──────────────────────────────────────────────────── */}
         <View style={styles.infoCard}>
           <Feather name="info" size={20} color={COLORS.info} />
           <Text style={styles.infoText}>
-            Submit your verification documents to start receiving jobs.
-            All documents are securely stored and reviewed by our team.
+            You can save your progress at any time. Once all 5 required documents are
+            uploaded, our team will review and verify within 24–48 hours.
           </Text>
         </View>
 
-        {/* Vehicle Type Selection */}
+        {/* ── Vehicle Type ───────────────────────────────────────────────── */}
         <Text style={styles.sectionTitle}>Vehicle Type</Text>
         <View style={styles.vehicleGrid}>
-          {VEHICLE_TYPES.map((type) => (
+          {VEHICLE_TYPES.map(type => (
             <TouchableOpacity
               key={type.id}
               style={[
@@ -161,7 +261,7 @@ export default function VerificationScreen() {
               ]}
               onPress={() => {
                 setVehicleType(type.id);
-                if (type.id !== 'bus') setBusSeats('');
+                if (type.id !== 'bus')    setBusSeats('');
                 if (type.id !== 'bakkie') setBakkieSize('');
               }}
             >
@@ -170,12 +270,7 @@ export default function VerificationScreen() {
                 size={32}
                 color={vehicleType === type.id ? COLORS.primary : COLORS.gray}
               />
-              <Text
-                style={[
-                  styles.vehicleLabel,
-                  vehicleType === type.id && styles.vehicleLabelSelected,
-                ]}
-              >
+              <Text style={[styles.vehicleLabel, vehicleType === type.id && styles.vehicleLabelSelected]}>
                 {type.label}
               </Text>
               {vehicleType === type.id && (
@@ -187,7 +282,6 @@ export default function VerificationScreen() {
           ))}
         </View>
 
-        {/* Bus Seats Selection */}
         {vehicleType === 'bus' && (
           <Dropdown
             label="Bus Capacity *"
@@ -197,8 +291,6 @@ export default function VerificationScreen() {
             onSelect={setBusSeats}
           />
         )}
-
-        {/* Bakkie Size Selection */}
         {vehicleType === 'bakkie' && (
           <Dropdown
             label="Bakkie Size *"
@@ -209,7 +301,7 @@ export default function VerificationScreen() {
           />
         )}
 
-        {/* Contact & Vehicle Info */}
+        {/* ── Contact & Vehicle Info ─────────────────────────────────────── */}
         <Text style={styles.sectionTitle}>Your Details</Text>
         <Input
           label="Contact Phone Number *"
@@ -228,60 +320,54 @@ export default function VerificationScreen() {
           leftIcon={<Feather name="hash" size={18} color={COLORS.gray} />}
         />
 
-        {/* Vehicle Photo (optional) */}
-        <TouchableOpacity
-          style={styles.documentCard}
-          onPress={() => pickDocument('vehicle_photo')}
-        >
-          <View style={styles.documentIcon}>
-            <Feather name="camera" size={24} color={COLORS.primary} />
-          </View>
-          <View style={styles.documentInfo}>
-            <Text style={styles.documentLabel}>Vehicle Photo (Optional)</Text>
-            <Text style={styles.documentStatus}>
-              {documents.vehicle_photo ? 'Uploaded' : 'Tap to upload a photo of your vehicle'}
-            </Text>
-          </View>
-          {documents.vehicle_photo ? (
-            <View style={styles.uploadedIndicator}>
-              <Feather name="check-circle" size={24} color={COLORS.primary} />
-            </View>
-          ) : (
-            <Feather name="upload" size={24} color={COLORS.gray} />
-          )}
-        </TouchableOpacity>
+        {/* ── Documents ─────────────────────────────────────────────────── */}
+        <Text style={styles.sectionTitle}>Documents</Text>
+        {DOCUMENT_TYPES.map(doc => {
+          const alreadySaved = savedDocs[doc.id as keyof DocsPresent];
+          const justUploaded = !!documents[doc.id];
+          const uploaded     = alreadySaved || justUploaded;
 
-        {/* Documents Upload */}
-        <Text style={styles.sectionTitle}>Required Documents</Text>
-        {DOCUMENT_TYPES.map((doc) => (
-          <TouchableOpacity
-            key={doc.id}
-            style={styles.documentCard}
-            onPress={() => pickDocument(doc.id)}
-          >
-            <View style={styles.documentIcon}>
-              <Feather name={doc.icon as any} size={24} color={COLORS.primary} />
-            </View>
-            <View style={styles.documentInfo}>
-              <Text style={styles.documentLabel}>{doc.label}</Text>
-              <Text style={styles.documentStatus}>
-                {documents[doc.id] ? 'Uploaded' : 'Tap to upload'}
-              </Text>
-            </View>
-            {documents[doc.id] ? (
-              <View style={styles.uploadedIndicator}>
-                <Feather name="check-circle" size={24} color={COLORS.primary} />
+          return (
+            <TouchableOpacity
+              key={doc.id}
+              style={[styles.documentCard, uploaded && styles.documentCardUploaded]}
+              onPress={() => pickDocument(doc.id)}
+            >
+              <View style={[styles.documentIcon, uploaded && styles.documentIconUploaded]}>
+                <Feather
+                  name={doc.icon as any}
+                  size={24}
+                  color={uploaded ? COLORS.primary : COLORS.gray}
+                />
               </View>
-            ) : (
-              <Feather name="upload" size={24} color={COLORS.gray} />
-            )}
-          </TouchableOpacity>
-        ))}
+              <View style={styles.documentInfo}>
+                <View style={styles.documentLabelRow}>
+                  <Text style={[styles.documentLabel, uploaded && styles.documentLabelUploaded]}>
+                    {doc.label}
+                  </Text>
+                  {!doc.required && (
+                    <Text style={styles.optionalBadge}>Optional</Text>
+                  )}
+                </View>
+                <Text style={[styles.documentStatus, uploaded && styles.documentStatusUploaded]}>
+                  {justUploaded ? 'Ready to save' : alreadySaved ? 'Already submitted' : 'Tap to upload'}
+                </Text>
+              </View>
+              {uploaded ? (
+                <View style={styles.uploadedIndicator}>
+                  <Feather name="check-circle" size={24} color={COLORS.primary} />
+                </View>
+              ) : (
+                <Feather name="upload" size={24} color={COLORS.gray} />
+              )}
+            </TouchableOpacity>
+          );
+        })}
 
-        {/* Preview Photos */}
+        {/* ── Preview of newly selected photos ──────────────────────────── */}
         {Object.keys(documents).length > 0 && (
           <View style={styles.previewSection}>
-            <Text style={styles.sectionTitle}>Uploaded Documents</Text>
+            <Text style={styles.sectionTitle}>New Uploads (unsaved)</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {Object.entries(documents).map(([key, value]) => (
                 <View key={key} style={styles.previewContainer}>
@@ -297,7 +383,7 @@ export default function VerificationScreen() {
                     <Feather name="x" size={14} color={COLORS.white} />
                   </TouchableOpacity>
                   <Text style={styles.previewLabel}>
-                    {DOCUMENT_TYPES.find((d) => d.id === key)?.label}
+                    {DOCUMENT_TYPES.find(d => d.id === key)?.label}
                   </Text>
                 </View>
               ))}
@@ -306,13 +392,13 @@ export default function VerificationScreen() {
         )}
       </ScrollView>
 
-      {/* Submit Button */}
+      {/* ── Footer: Save / Submit ─────────────────────────────────────────── */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>
         <Button
-          title="Submit for Verification"
+          title={allComplete ? 'Update Submission' : 'Save Progress'}
           onPress={handleSubmit}
           loading={loading}
-          icon={<Feather name="send" size={20} color={COLORS.white} />}
+          icon={<Feather name={allComplete ? 'refresh-cw' : 'save'} size={20} color={COLORS.white} />}
         />
       </View>
     </View>
@@ -324,12 +410,91 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.background,
   },
+  centered: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   content: {
     flex: 1,
   },
   scrollContent: {
     padding: 16,
   },
+
+  // ── Banner ──────────────────────────────────────────────────────────────
+  banner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    borderRadius: SIZES.radius,
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+    borderWidth: 1,
+  },
+  bannerSuccess: {
+    backgroundColor: COLORS.primary + '12',
+    borderColor: COLORS.primary + '40',
+  },
+  bannerInfo: {
+    backgroundColor: COLORS.info + '12',
+    borderColor: COLORS.info + '40',
+  },
+  bannerText: {
+    flex: 1,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  bannerTextSuccess: {
+    color: COLORS.primary,
+  },
+  bannerTextInfo: {
+    color: COLORS.info,
+  },
+
+  // ── Progress ────────────────────────────────────────────────────────────
+  progressCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radius,
+    padding: 16,
+    marginBottom: 16,
+  },
+  progressHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 10,
+  },
+  progressTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.black,
+  },
+  progressCount: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.info,
+  },
+  progressCountDone: {
+    color: COLORS.primary,
+  },
+  progressBar: {
+    height: 6,
+    backgroundColor: COLORS.lightGray,
+    borderRadius: 3,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: 6,
+    borderRadius: 3,
+  },
+  progressHint: {
+    marginTop: 8,
+    fontSize: 12,
+    color: COLORS.gray,
+  },
+
+  // ── Info card ────────────────────────────────────────────────────────────
   infoCard: {
     flexDirection: 'row',
     backgroundColor: COLORS.info + '15',
@@ -344,12 +509,16 @@ const styles = StyleSheet.create({
     color: COLORS.info,
     lineHeight: 20,
   },
+
+  // ── Section title ────────────────────────────────────────────────────────
   sectionTitle: {
     fontSize: 16,
     fontWeight: '600',
     color: COLORS.black,
     marginBottom: 12,
   },
+
+  // ── Vehicle cards ────────────────────────────────────────────────────────
   vehicleGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -390,6 +559,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
+  // ── Document cards ───────────────────────────────────────────────────────
   documentCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -397,34 +568,65 @@ const styles = StyleSheet.create({
     borderRadius: SIZES.radius,
     padding: 16,
     marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: 'transparent',
+  },
+  documentCardUploaded: {
+    borderColor: COLORS.primary + '40',
+    backgroundColor: COLORS.primary + '05',
   },
   documentIcon: {
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: COLORS.primaryLight + '30',
+    backgroundColor: COLORS.lightGray,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  documentIconUploaded: {
+    backgroundColor: COLORS.primary + '20',
   },
   documentInfo: {
     flex: 1,
     marginLeft: 16,
+  },
+  documentLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   documentLabel: {
     fontSize: 15,
     fontWeight: '500',
     color: COLORS.black,
   },
+  documentLabelUploaded: {
+    color: COLORS.primary,
+  },
+  optionalBadge: {
+    fontSize: 11,
+    color: COLORS.gray,
+    backgroundColor: COLORS.lightGray,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
   documentStatus: {
     fontSize: 13,
     color: COLORS.gray,
     marginTop: 2,
   },
+  documentStatusUploaded: {
+    color: COLORS.primary,
+  },
   uploadedIndicator: {
     marginLeft: 8,
   },
+
+  // ── Preview ──────────────────────────────────────────────────────────────
   previewSection: {
-    marginTop: 24,
+    marginTop: 8,
+    marginBottom: 8,
   },
   previewContainer: {
     marginRight: 12,
@@ -453,6 +655,8 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     maxWidth: 100,
   },
+
+  // ── Footer ───────────────────────────────────────────────────────────────
   footer: {
     padding: 16,
     backgroundColor: COLORS.white,

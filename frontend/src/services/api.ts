@@ -78,6 +78,7 @@ export const userAPI = {
 
 // Driver APIs
 export const driverAPI = {
+  getVerificationStatus: () => api.get('/driver/verification'),
   submitVerification: (data: any) => api.post('/driver/verify', data),
   registerFleet: (data: any) => api.post('/driver/fleet', data),
   updateBankDetails: (data: any) => api.put('/driver/bank-details', data),
