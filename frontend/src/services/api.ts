@@ -115,6 +115,8 @@ export const jobAPI = {
   getJobDisputes: (job_id: string) => api.get(`/jobs/${job_id}/disputes`),
   getReviewPending: () => api.get('/jobs/review-pending'),
   markReviewPrompted: (id: string) => api.post(`/jobs/${id}/review-prompted`),
+  checkReviewPrompt: () => api.get('/review-prompt-check'),
+  markAppRated: () => api.post('/mark-app-rated'),
 };
 
 // Quote APIs

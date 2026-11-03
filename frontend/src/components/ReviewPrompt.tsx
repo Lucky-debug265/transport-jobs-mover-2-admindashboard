@@ -13,56 +13,51 @@ import { Feather } from '@expo/vector-icons';
 import { COLORS, SIZES } from '../constants/theme';
 import { jobAPI } from '../services/api';
 
-const APP_STORE_URL = 'https://apps.apple.com/app/org.wheelymovers.mover';
+const APP_STORE_URL  = 'https://apps.apple.com/app/org.wheelymovers.mover';
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=org.wheelymovers.mover';
 
+/**
+ * Rate-the-App modal.
+ *
+ * Display rules (enforced by the backend /review-prompt-check endpoint):
+ *   • Never shown if the user has already tapped "Rate Us" (permanent flag).
+ *   • Shown on every 5th login (login_count % 5 == 0).
+ *   • Tapping "Maybe Later" just closes the modal — the count keeps ticking,
+ *     so the user will see it again after 5 more logins.
+ */
 export const ReviewPrompt: React.FC = () => {
   const [visible, setVisible] = useState(false);
-  const [jobId, setJobId] = useState<string | null>(null);
 
   useEffect(() => {
-    checkForReviewPrompt();
+    checkShouldShow();
   }, []);
 
-  const checkForReviewPrompt = async () => {
+  const checkShouldShow = async () => {
     try {
-      const res = await jobAPI.getReviewPending();
-      if (res.data.job) {
-        setJobId(res.data.job.id);
+      const res = await jobAPI.checkReviewPrompt();
+      if (res.data?.show === true) {
         setVisible(true);
       }
     } catch {
-      // Silently ignore
+      // Silently ignore — never block the dashboard
     }
   };
 
-  const dismiss = async () => {
-    setVisible(false);
-    if (jobId) {
-      try {
-        await jobAPI.markReviewPrompted(jobId);
-      } catch {
-        // Silently ignore
-      }
-    }
-  };
+  /** User chose "Maybe Later" — close without marking as rated. */
+  const dismiss = () => setVisible(false);
 
+  /** User tapped "Rate Us" — mark rated permanently, then open the store. */
   const handleRate = async () => {
-    if (jobId) {
-      try {
-        await jobAPI.markReviewPrompted(jobId);
-      } catch {
-        // Silently ignore
-      }
-    }
     setVisible(false);
-
-    // Try native in-app review first
+    try {
+      await jobAPI.markAppRated();
+    } catch {
+      // best-effort
+    }
     const canUseNative = await StoreReview.isAvailableAsync();
     if (canUseNative) {
       await StoreReview.requestReview();
     } else {
-      // Fallback: open store page directly
       const url = Platform.OS === 'ios' ? APP_STORE_URL : PLAY_STORE_URL;
       Linking.openURL(url).catch(() => {});
     }
@@ -79,7 +74,8 @@ export const ReviewPrompt: React.FC = () => {
 
           <Text style={styles.title}>Enjoying Mover?</Text>
           <Text style={styles.subtitle}>
-            Your job was completed successfully! If you had a great experience, we'd love your rating on the {Platform.OS === 'ios' ? 'App Store' : 'Play Store'}.
+            We&apos;d love to hear what you think! Leave us a quick rating on the{' '}
+            {Platform.OS === 'ios' ? 'App Store' : 'Play Store'} &mdash; it really helps.
           </Text>
 
           {/* Stars row decoration */}

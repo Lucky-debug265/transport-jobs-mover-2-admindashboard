@@ -1080,6 +1080,11 @@ async def login(request: Request, data: UserLogin):
             await _user_col(user["user_type"]).update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
     
     token = await create_user_session_token(user)
+    # Increment login_count for the review-prompt cadence (every 5 logins)
+    await _user_col(user["user_type"]).update_one(
+        {"_id": user["_id"]},
+        {"$inc": {"login_count": 1}},
+    )
     return {"token": token, "user": build_session_user_payload(user)}
 
 
@@ -1209,7 +1214,11 @@ async def google_session(request: Request, data: GoogleSessionRequest):
         op["$unset"] = unset
     await _user_col(user["user_type"]).update_one({"_id": user["_id"]}, op)
     user.update(updates)
-
+    # Increment login_count for the review-prompt cadence (every 5 logins)
+    await _user_col(user["user_type"]).update_one(
+        {"_id": user["_id"]},
+        {"$inc": {"login_count": 1}},
+    )
     token = await create_user_session_token(user)
     return {"token": token, "user": build_session_user_payload(user)}
 
@@ -2202,6 +2211,41 @@ async def mark_review_prompted(job_id: str, current_user: dict = Depends(get_cur
     )
 
     return {"message": "Review prompted marked"}
+
+
+@api_router.get("/review-prompt-check")
+async def review_prompt_check(current_user: dict = Depends(get_current_user)):
+    """
+    Return {show: true} when the Rate-the-App modal should be displayed.
+    Rules:
+      - Never show for admins.
+      - Never show if the user has already tapped "Rate Us" (has_rated_app=True).
+      - Show when login_count is a positive multiple of 5 (i.e. every 5 logins).
+    """
+    if current_user["user_type"] not in ("user", "driver"):
+        return {"show": False}
+    account = await _user_col(current_user["user_type"]).find_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"has_rated_app": 1, "login_count": 1},
+    )
+    if not account:
+        return {"show": False}
+    has_rated = account.get("has_rated_app", False)
+    count     = account.get("login_count", 0)
+    show = bool(not has_rated and count > 0 and count % 5 == 0)
+    return {"show": show}
+
+
+@api_router.post("/mark-app-rated")
+async def mark_app_rated(current_user: dict = Depends(get_current_user)):
+    """Permanently mark the current user/driver as having rated the app."""
+    if current_user["user_type"] not in ("user", "driver"):
+        return {"message": "OK"}
+    await _user_col(current_user["user_type"]).update_one(
+        {"_id": ObjectId(current_user["user_id"])},
+        {"$set": {"has_rated_app": True}},
+    )
+    return {"message": "Thank you for rating the app!"}
 
 
 @api_router.get("/jobs/{job_id}")
