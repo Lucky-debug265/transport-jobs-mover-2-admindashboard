@@ -52,7 +52,36 @@ client = AsyncIOMotorClient(mongo_url)
 # clusters are never accidentally routed to a stray "mover_db" database.
 db = client[os.environ["DB_NAME"]]
 
-# App configuration
+# ── Collection routing helpers ─────────────────────────────────────────────
+def _user_col(user_type: str):
+    """Return the correct Motor collection for the given account type."""
+    return db.drivers if user_type == "driver" else db.users
+
+
+async def _find_by_email(email: str):
+    """Lookup an account by email, checking users first then drivers."""
+    doc = await db.users.find_one({"email": email})
+    if doc is None:
+        doc = await db.drivers.find_one({"email": email})
+    return doc
+
+
+async def _migrate_drivers_to_separate_collection():
+    """
+    One-time idempotent startup migration: move all user_type=driver documents
+    from db.users into db.drivers and remove them from db.users.
+    """
+    count = await db.users.count_documents({"user_type": "driver"})
+    if count == 0:
+        return
+    logger.info(f"[migration] Moving {count} driver document(s) from db.users → db.drivers …")
+    drivers = await db.users.find({"user_type": "driver"}).to_list(None)
+    for drv in drivers:
+        existing = await db.drivers.find_one({"_id": drv["_id"]})
+        if not existing:
+            await db.drivers.insert_one(drv)
+        await db.users.delete_one({"_id": drv["_id"]})
+    logger.info(f"[migration] Complete — {count} driver(s) moved to db.drivers.")
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = "HS256"
 PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
@@ -260,7 +289,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
             # claim (shorter 7-day lifetime makes blast radius acceptable).
             if user_type in ("user", "driver"):
                 try:
-                    user_doc = await db.users.find_one(
+                    user_doc = await _user_col(user_type).find_one(
                         {"_id": ObjectId(user_id)},
                         {"token_version": 1},
                     )
@@ -785,7 +814,7 @@ async def register(request: Request, data: UserRegister):
     
     email = data.email.strip().lower()
     
-    existing = await db.users.find_one({"email": email})
+    existing = await _find_by_email(email)
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
     
@@ -845,7 +874,7 @@ async def register(request: Request, data: UserRegister):
             "fleet_info": None
         })
     
-    result = await db.users.insert_one(user_doc)
+    result = await _user_col(data.user_type).insert_one(user_doc)
     user_doc['id'] = str(result.inserted_id)
     
     # Send verification email FIRST. The full welcome email is sent only
@@ -898,7 +927,7 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
     """
     email = data.email.strip().lower()
     code = (data.code or "").strip()
-    user = await db.users.find_one({"email": email})
+    user = await _find_by_email(email)
     if not user:
         raise HTTPException(status_code=404, detail="Account not found")
     if user.get("email_verified"):
@@ -918,13 +947,13 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
         raise HTTPException(status_code=429, detail="Too many incorrect attempts. Please request a new code.")
     
     if code != expected:
-        await db.users.update_one(
+        await _user_col(user["user_type"]).update_one(
             {"_id": user["_id"]},
             {"$inc": {"email_verification_attempts": 1}}
         )
         raise HTTPException(status_code=400, detail="Incorrect verification code")
     
-    await db.users.update_one(
+    await _user_col(user["user_type"]).update_one(
         {"_id": user["_id"]},
         {
             "$set": {"email_verified": True, "email_verified_at": datetime.utcnow()},
@@ -975,7 +1004,7 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
 async def resend_verification(request: Request, data: EmailResendRequest):
     """Generate a new verification code and email it. Rate-limited."""
     email = data.email.strip().lower()
-    user = await db.users.find_one({"email": email})
+    user = await _find_by_email(email)
     if not user:
         # Don't leak whether the email exists.
         return {"message": "If the address exists, a new code has been sent."}
@@ -984,7 +1013,7 @@ async def resend_verification(request: Request, data: EmailResendRequest):
     
     import random
     new_code = f"{random.randint(0, 999999):06d}"
-    await db.users.update_one(
+    await _user_col(user["user_type"]).update_one(
         {"_id": user["_id"]},
         {"$set": {
             "email_verification_code": new_code,
@@ -1019,7 +1048,7 @@ async def login(request: Request, data: UserLogin):
     
     logger.info(f"Login attempt for email: {email}")
     
-    user = await db.users.find_one({"email": email})
+    user = await _find_by_email(email)
     if not user:
         # Also check admins collection - redirect hint
         admin = await db.admins.find_one({"email": email})
@@ -1048,7 +1077,7 @@ async def login(request: Request, data: UserLogin):
         if blocked_until and datetime.utcnow() < blocked_until:
             raise HTTPException(status_code=403, detail=f"Account blocked until {blocked_until}")
         elif blocked_until and datetime.utcnow() >= blocked_until:
-            await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
+            await _user_col(user["user_type"]).update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
     
     token = await create_user_session_token(user)
     return {"token": token, "user": build_session_user_payload(user)}
@@ -1133,7 +1162,7 @@ async def google_session(request: Request, data: GoogleSessionRequest):
     if not email:
         raise HTTPException(status_code=401, detail="Google account has no email address")
 
-    user = await db.users.find_one({"email": email})
+    user = await _find_by_email(email)
     if not user:
         if await db.admins.find_one({"email": email}):
             raise HTTPException(status_code=403, detail="Admin accounts must sign in through the admin portal.")
@@ -1164,7 +1193,7 @@ async def google_session(request: Request, data: GoogleSessionRequest):
         if blocked_until and datetime.utcnow() < blocked_until:
             raise HTTPException(status_code=403, detail=f"Account blocked until {blocked_until}")
         elif blocked_until:
-            await db.users.update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
+            await _user_col(user["user_type"]).update_one({"_id": user["_id"]}, {"$set": {"is_blocked": False, "blocked_until": None}})
 
     # Google has already confirmed this address, so an account still waiting
     # on its 6-digit code can be marked verified.
@@ -1178,7 +1207,7 @@ async def google_session(request: Request, data: GoogleSessionRequest):
     op: Dict[str, Any] = {"$set": updates}
     if unset:
         op["$unset"] = unset
-    await db.users.update_one({"_id": user["_id"]}, op)
+    await _user_col(user["user_type"]).update_one({"_id": user["_id"]}, op)
     user.update(updates)
 
     token = await create_user_session_token(user)
@@ -1199,7 +1228,7 @@ async def google_complete_signup(request: Request, data: GoogleCompleteRequest):
     if not pending or pending["expires_at"] < datetime.utcnow():
         raise HTTPException(status_code=401, detail="Sign-up session expired. Please continue with Google again.")
     email = pending["email"]
-    if await db.users.find_one({"email": email}):
+    if await _find_by_email(email):
         raise HTTPException(status_code=400, detail="Email already registered. Please sign in instead.")
 
     country_data = COUNTRIES_DATA.get(data.country, {"currency": "USD", "symbol": "$"})
@@ -1246,7 +1275,7 @@ async def google_complete_signup(request: Request, data: GoogleCompleteRequest):
             "bank_details": None,
             "fleet_info": None
         })
-    result = await db.users.insert_one(user_doc)
+    result = await _user_col(data.user_type).insert_one(user_doc)
     user_doc["_id"] = result.inserted_id
 
     welcome_body = f"""
@@ -1291,7 +1320,7 @@ async def logout_everywhere(current_user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Invalid user id")
 
     now = datetime.utcnow()
-    res = await db.users.update_one(
+    res = await _user_col(current_user["user_type"]).update_one(
         {"_id": oid},
         {
             "$inc": {"token_version": 1},
@@ -1506,7 +1535,7 @@ async def admin_change_password(data: AdminChangePasswordRequest, credentials: H
 @limiter.limit("3/15minutes")
 async def forgot_password(request: Request, data: ForgotPasswordRequest):
     """Send a 6-digit reset code to user's email."""
-    user = await db.users.find_one({"email": data.email.lower().strip()})
+    user = await _find_by_email(data.email.lower().strip())
     if not user:
         # Don't reveal if email exists or not for security
         return {"message": "If the email is registered, a reset code has been sent."}
@@ -1561,11 +1590,13 @@ async def reset_password(data: ResetPasswordRequest):
         raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
     
     hashed = bcrypt.hashpw(data.new_password.encode('utf-8'), bcrypt.gensalt())
-    
-    await db.users.update_one(
-        {"email": data.email.lower().strip()},
-        {"$set": {"password": hashed.decode('utf-8')}}
-    )
+
+    _acct = await _find_by_email(data.email.lower().strip())
+    if _acct:
+        await _user_col(_acct["user_type"]).update_one(
+            {"_id": _acct["_id"]},
+            {"$set": {"password": hashed.decode('utf-8')}}
+        )
     
     # Clean up used code
     await db.password_resets.delete_many({"email": data.email.lower().strip()})
@@ -1576,7 +1607,7 @@ async def reset_password(data: ResetPasswordRequest):
 # ============== USER ENDPOINTS ==============
 @api_router.get("/user/profile")
 async def get_profile(current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return serialize_doc(user)
@@ -1608,8 +1639,8 @@ async def update_profile(
         update_data["verification_docs.vehicle_photo"] = data.vehicle_photo
     
     if update_data:
-        await db.users.update_one(
-            {"_id": ObjectId(current_user["user_id"])},
+        await _user_col(current_user["user_type"]).update_one(
+        {"_id": ObjectId(current_user["user_id"])},
             {"$set": update_data}
         )
     
@@ -1617,7 +1648,7 @@ async def update_profile(
 
 @api_router.get("/user/wallet")
 async def get_wallet(current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -1641,14 +1672,14 @@ async def get_wallet(current_user: dict = Depends(get_current_user)):
 
 @api_router.get("/user/notifications")
 async def get_notifications(current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return {"notifications": user.get("notifications", [])}
 
 @api_router.post("/user/notifications/mark-read")
 async def mark_notifications_read(notification_ids: List[str] = [], current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -1657,7 +1688,7 @@ async def mark_notifications_read(notification_ids: List[str] = [], current_user
         if str(notif.get("id")) in notification_ids or not notification_ids:
             notif["read"] = True
     
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": {"notifications": notifications}}
     )
@@ -1665,11 +1696,11 @@ async def mark_notifications_read(notification_ids: List[str] = [], current_user
 
 @api_router.post("/user/notifications/clear")
 async def clear_all_notifications(current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": {"notifications": []}}
     )
@@ -1687,7 +1718,7 @@ async def get_verification_status(current_user: dict = Depends(get_current_user)
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can access this endpoint")
 
-    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
 
@@ -1717,7 +1748,7 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
         raise HTTPException(status_code=403, detail="Only drivers can submit verification")
 
     # Fetch existing driver record so we can merge docs instead of overwriting
-    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     existing_docs = driver.get("verification_docs") or {}
 
     # Were all required docs already present BEFORE this call?
@@ -1754,7 +1785,7 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
         # Keep top-level profile_photo in sync with the docs entry
         update_fields["profile_photo"] = data.profile_photo
 
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {
             "$set": update_fields,
@@ -1821,7 +1852,7 @@ async def register_fleet(data: FleetRegistration, current_user: dict = Depends(g
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can register fleet")
     
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": {
             "fleet_info": {
@@ -1840,7 +1871,7 @@ async def update_bank_details(data: BankDetails, current_user: dict = Depends(ge
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can update bank details")
     
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": {
             "bank_details": {
@@ -1859,7 +1890,7 @@ async def get_available_jobs(current_user: dict = Depends(get_current_user)):
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can view available jobs")
     
-    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not driver.get("is_verified"):
         raise HTTPException(status_code=403, detail="Only verified drivers can view jobs")
     
@@ -1985,7 +2016,7 @@ async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depen
     if now.weekday() not in [0, 1, 3]:  # Monday=0, Tuesday=1, Thursday=3
         raise HTTPException(status_code=400, detail="Withdrawals only allowed on Mondays, Tuesdays, and Thursdays")
     
-    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if driver.get("available_balance", 0) < data.amount:
         raise HTTPException(status_code=400, detail="Insufficient balance")
     
@@ -2008,7 +2039,7 @@ async def request_withdrawal(data: WithdrawalRequest, current_user: dict = Depen
     
     await db.withdrawals.insert_one(withdrawal)
     
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"available_balance": -data.amount}}
     )
@@ -2042,7 +2073,7 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
     if current_user["user_type"] != "user":
         raise HTTPException(status_code=403, detail="Only users can create jobs")
     
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     job_doc = {
         "user_id": current_user["user_id"],
@@ -2085,8 +2116,7 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
     job_id = str(result.inserted_id)
     
     # Notify nearby drivers matching the job's vehicle type
-    drivers = await db.users.find({
-        "user_type": "driver",
+    drivers = await db.drivers.find({
         "is_verified": True,
         "country": user["country"],
         "province": user["province"],
@@ -2103,7 +2133,7 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
             "created_at": datetime.utcnow().isoformat(),
             "read": False
         }
-        await db.users.update_one(
+        await db.drivers.update_one(
             {"_id": driver["_id"]},
             {"$push": {"notifications": notification}}
         )
@@ -2191,7 +2221,7 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
     
     for quote in quotes:
         quote_data = serialize_doc(quote)
-        driver = await db.users.find_one({"_id": ObjectId(quote["driver_id"])})
+        driver = await db.drivers.find_one({"_id": ObjectId(quote["driver_id"])})
         if driver:
             quote_data["driver"] = {
                 "id": str(driver["_id"]),
@@ -2215,7 +2245,7 @@ async def get_job(job_id: str, current_user: dict = Depends(get_current_user)):
     
     # Add assigned driver info directly to job data if paid
     if job.get("payment_status") == "paid" and job.get("assigned_driver_id"):
-        assigned_driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+        assigned_driver = await db.drivers.find_one({"_id": ObjectId(job["assigned_driver_id"])})
         if assigned_driver:
             job_data["assigned_driver"] = {
                 "id": str(assigned_driver["_id"]),
@@ -2325,7 +2355,7 @@ async def _recalculate_driver_pending_balance(driver_id: str) -> float:
 
     # Round to 2 dp to avoid float artifacts on the wallet UI.
     total_pending = round(total_pending, 2)
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {"pending_balance": total_pending}}
     )
@@ -2355,7 +2385,7 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
         # Credit available + revenue. Mark quote completed FIRST so recompute
         # below correctly excludes this job from pending.
         await db.quotes.update_one({"_id": quote["_id"]}, {"$set": {"status": "completed"}})
-        await db.users.update_one(
+        await db.drivers.update_one(
             {"_id": ObjectId(quote["driver_id"])},
             {"$inc": {"available_balance": driver_amount, "total_revenue": driver_amount}}
         )
@@ -2364,7 +2394,7 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
         await _recalculate_driver_pending_balance(quote["driver_id"])
         
         # Notify driver
-        await db.users.update_one(
+        await db.drivers.update_one(
             {"_id": ObjectId(quote["driver_id"])},
             {"$push": {"notifications": {
                 "id": str(uuid.uuid4()),
@@ -2387,7 +2417,7 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
 
         # Cache driver document for email dispatch below.
         try:
-            driver_doc = await db.users.find_one({"_id": ObjectId(quote["driver_id"])})
+            driver_doc = await db.drivers.find_one({"_id": ObjectId(quote["driver_id"])})
         except Exception:
             driver_doc = None
 
@@ -2785,8 +2815,8 @@ async def report_late_driver(job_id: str, current_user: dict = Depends(get_curre
     if not job.get("assigned_driver_id"):
         raise HTTPException(status_code=400, detail="No driver assigned")
     
-    driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await db.drivers.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     report = {
         "job_id": job_id,
@@ -2819,8 +2849,8 @@ async def report_late_driver(job_id: str, current_user: dict = Depends(get_curre
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
-        {"_id": ObjectId(job["assigned_driver_id"])},
+    await db.drivers.update_one(
+            {"_id": ObjectId(job["assigned_driver_id"])},
         {"$push": {"notifications": notification}}
     )
     
@@ -2859,10 +2889,10 @@ async def late_action_refund(job_id: str, current_user: dict = Depends(get_curre
     
     # Pull user context BEFORE we delete the job so we can log a refund-
     # history entry (informational, status="credited") for the admin.
-    refund_user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    refund_user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     # 1. Credit user wallet with the full paid amount
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"credits": amount}}
     )
@@ -2892,7 +2922,7 @@ async def late_action_reopen(job_id: str, current_user: dict = Depends(get_curre
     currency_symbol = job.get("currency_symbol", "$")
     
     # 1. Credit user wallet with the full paid amount
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"credits": amount}}
     )
@@ -2933,7 +2963,7 @@ async def late_action_reopen(job_id: str, current_user: dict = Depends(get_curre
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$push": {"notifications": credit_notification}}
     )
@@ -2983,14 +3013,14 @@ async def rate_driver(job_id: str, data: DriverRating, current_user: dict = Depe
         raise HTTPException(status_code=400, detail="No driver assigned")
     
     # Update driver rating
-    driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+    driver = await db.drivers.find_one({"_id": ObjectId(job["assigned_driver_id"])})
     if driver:
         current_rating = driver.get("rating", 0)
         total_ratings = driver.get("total_ratings", 0)
         new_total = total_ratings + 1
         new_rating = ((current_rating * total_ratings) + data.rating) / new_total
         
-        await db.users.update_one(
+        await db.drivers.update_one(
             {"_id": ObjectId(job["assigned_driver_id"])},
             {"$set": {"rating": round(new_rating, 1), "total_ratings": new_total}}
         )
@@ -3027,7 +3057,7 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
     if current_user["user_type"] != "driver":
         raise HTTPException(status_code=403, detail="Only drivers can create quotes")
     
-    driver = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    driver = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not driver.get("is_verified"):
         raise HTTPException(status_code=403, detail="Only verified drivers can create quotes")
     
@@ -3195,8 +3225,8 @@ async def accept_quote(quote_id: str, current_user: dict = Depends(get_current_u
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
-        {"_id": ObjectId(quote["driver_id"])},
+    await db.drivers.update_one(
+            {"_id": ObjectId(quote["driver_id"])},
         {"$push": {"notifications": notification}}
     )
     
@@ -3227,7 +3257,7 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
     if not quote:
         raise HTTPException(status_code=404, detail="Quote not found")
     
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     user_credits = user.get("credits", 0)
     quote_amount = quote["amount"]
     currency_symbol = user.get("currency_symbol", "$")
@@ -3239,7 +3269,7 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
         )
     
     # 1. Deduct credits from user
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$inc": {"credits": -quote_amount}}
     )
@@ -3268,7 +3298,7 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
     await _recalculate_driver_pending_balance(quote["driver_id"])
     
     # 5. Add platform revenue (snapshot user country/currency + local price paid)
-    payer = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    payer = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     user_currency = (payer or {}).get("currency", "ZAR")
     user_country = (payer or {}).get("country", "South Africa")
     paid_local = await convert_from_zar(quote_amount, user_currency)
@@ -3305,8 +3335,8 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
-        {"_id": ObjectId(quote["driver_id"])},
+    await db.drivers.update_one(
+            {"_id": ObjectId(quote["driver_id"])},
         {"$push": {"notifications": driver_notification}}
     )
     
@@ -3319,7 +3349,7 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$push": {"notifications": user_notification}}
     )
@@ -3347,7 +3377,7 @@ async def initialize_payment(job_id: str, current_user: dict = Depends(get_curre
     if not quote:
         raise HTTPException(status_code=404, detail="Quote not found")
     
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     # IMPORTANT: Paystack merchant is registered in ZAR. We ALWAYS charge in
     # ZAR regardless of where the driver/user is. Use the canonical
@@ -3470,8 +3500,8 @@ async def verify_payment(reference: str, current_user: dict = Depends(get_curren
                     "created_at": datetime.utcnow().isoformat(),
                     "read": False
                 }
-                await db.users.update_one(
-                    {"_id": ObjectId(quote["driver_id"])},
+                await db.drivers.update_one(
+            {"_id": ObjectId(quote["driver_id"])},
                     {"$push": {"notifications": notification}}
                 )
             
@@ -3629,7 +3659,7 @@ async def send_message(data: ChatMessage, current_user: dict = Depends(get_curre
     if not is_user and not is_driver:
         raise HTTPException(status_code=403, detail="Not authorized")
     
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     message_doc = {
         "job_id": data.job_id,
@@ -3671,7 +3701,9 @@ async def send_message(data: ChatMessage, current_user: dict = Depends(get_curre
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    # Route: if sender is user → recipient is driver, and vice-versa
+    _recipient_col = db.drivers if is_user else db.users
+    await _recipient_col.update_one(
         {"_id": ObjectId(recipient_id)},
         {"$push": {"notifications": notification}}
     )
@@ -3703,7 +3735,7 @@ async def request_refund(data: RefundRequest, current_user: dict = Depends(get_c
     if job.get("status") == "completed":
         raise HTTPException(status_code=400, detail="Cannot request refund for completed jobs")
     
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     quote = await db.quotes.find_one({"job_id": data.job_id, "status": {"$in": ["accepted", "paid"]}})
     
@@ -3738,7 +3770,7 @@ async def request_refund(data: RefundRequest, current_user: dict = Depends(get_c
 @api_router.post("/refunds/wallet-request")
 async def wallet_refund_request(data: WalletRefundRequest, current_user: dict = Depends(get_current_user)):
     """Request a refund of wallet credits with banking details."""
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     
@@ -3773,7 +3805,7 @@ async def wallet_refund_request(data: WalletRefundRequest, current_user: dict = 
     await db.refunds.insert_one(refund_doc)
     
     # Zero out user credits
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": {"credits": 0}}
     )
@@ -3793,7 +3825,7 @@ async def get_user_refunds(current_user: dict = Depends(get_current_user)):
 # ============== SUGGESTION ENDPOINTS ==============
 @api_router.post("/suggestions")
 async def create_suggestion(data: SuggestionCreate, current_user: dict = Depends(get_current_user)):
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     
     suggestion_doc = {
         "user_id": current_user["user_id"],
@@ -3893,11 +3925,11 @@ async def update_user_locale(
     if not update:
         raise HTTPException(status_code=400, detail="Nothing to update")
 
-    await db.users.update_one(
+    await _user_col(current_user["user_type"]).update_one(
         {"_id": ObjectId(current_user["user_id"])},
         {"$set": update},
     )
-    user = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+    user = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
     return {
         "country": (user or {}).get("country"),
         "currency": (user or {}).get("currency"),
@@ -3915,7 +3947,7 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
     total_revenue = sum(doc.get("commission", 0) for doc in revenue_docs)
     
     # Get fleet overview
-    drivers = await db.users.find({"user_type": "driver", "is_verified": True}).to_list(1000)
+    drivers = await db.drivers.find({"is_verified": True}).to_list(1000)
     fleet_overview = {
         "van": 0,
         "truck": 0,
@@ -3942,10 +3974,10 @@ async def admin_dashboard(current_user: dict = Depends(get_current_user)):
         elif v_type in fleet_overview:
             fleet_overview[v_type] += 1
     
-    total_drivers = await db.users.count_documents({"user_type": "driver"})
-    total_users = await db.users.count_documents({"user_type": "user"})
+    total_drivers = await db.drivers.count_documents({})
+    total_users = await db.users.count_documents({})
     total_jobs = await db.jobs.count_documents({})
-    pending_drivers = await db.users.count_documents({"user_type": "driver", "verification_status": "pending"})
+    pending_drivers = await db.drivers.count_documents({"verification_status": "pending"})
     
     return {
         "total_revenue": total_revenue,
@@ -4073,7 +4105,7 @@ async def admin_jobs_started(current_user: dict = Depends(get_current_user)):
         # Get driver info
         driver_name = "Unassigned"
         if job.get("assigned_driver_id"):
-            driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+            driver = await db.drivers.find_one({"_id": ObjectId(job["assigned_driver_id"])})
             if driver:
                 driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip()
         
@@ -4151,7 +4183,7 @@ async def admin_in_progress(current_user: dict = Depends(get_current_user)):
 
         driver_name = "Unassigned"
         if job.get("assigned_driver_id"):
-            driver = await db.users.find_one({"_id": ObjectId(job["assigned_driver_id"])})
+            driver = await db.drivers.find_one({"_id": ObjectId(job["assigned_driver_id"])})
             if driver:
                 driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip()
 
@@ -4435,8 +4467,8 @@ async def open_dispute(
     # Notify counterparty (the OTHER side)
     if current_user["user_type"] == "user" and job.get("assigned_driver_id"):
         try:
-            await db.users.update_one(
-                {"_id": ObjectId(job["assigned_driver_id"])},
+            await db.drivers.update_one(
+            {"_id": ObjectId(job["assigned_driver_id"])},
                 {"$push": {"notifications": {
                     "id": str(uuid.uuid4()),
                     "type": "dispute_opened",
@@ -4517,7 +4549,9 @@ async def admin_list_disputes(
         # enrich with opener and counterparty names
         opener_name = "Unknown"
         try:
-            opener = await db.users.find_one({"_id": ObjectId(d.get("opened_by_id"))})
+            opener = await _user_col(d.get("opened_by_type", "user")).find_one(
+                {"_id": ObjectId(d.get("opened_by_id"))}
+            )
             if opener:
                 opener_name = f"{opener.get('full_name','')} {opener.get('surname','')}".strip()
         except Exception:
@@ -4616,7 +4650,7 @@ async def _serialize_chat(chat: dict) -> dict:
         pass
     try:
         if chat.get("driver_id"):
-            d = await db.users.find_one({"_id": ObjectId(chat["driver_id"])})
+            d = await db.drivers.find_one({"_id": ObjectId(chat["driver_id"])})
             if d:
                 driver_name = f"{d.get('full_name','')} {d.get('surname','')}".strip()
     except Exception:
@@ -4693,7 +4727,7 @@ async def create_general_support_chat(
     subject = (data.subject or "General Support").strip()[:80] or "General Support"
     initial = (data.initial_message or "").strip()
 
-    me = await db.users.find_one({"_id": ObjectId(uid)})
+    me = await _user_col(ut).find_one({"_id": ObjectId(uid)})
     my_name = f"{(me or {}).get('full_name','')} {(me or {}).get('surname','')}".strip() or ut.capitalize()
 
     chat_doc = {
@@ -4855,7 +4889,7 @@ async def send_support_message(
     ut = current_user["user_type"]
     sender_name = ut.capitalize()
     if ut in ("user", "driver"):
-        u = await db.users.find_one({"_id": ObjectId(current_user["user_id"])})
+        u = await _user_col(current_user["user_type"]).find_one({"_id": ObjectId(current_user["user_id"])})
         if u:
             sender_name = f"{u.get('full_name','')} {u.get('surname','')}".strip() or sender_name
     elif ut == "admin":
@@ -4906,7 +4940,7 @@ async def send_support_message(
         # bell notification to driver
         if chat.get("driver_id"):
             try:
-                await db.users.update_one(
+                await db.drivers.update_one(
                     {"_id": ObjectId(chat["driver_id"])},
                     {"$push": {"notifications": {
                         "id": str(uuid.uuid4()),
@@ -4945,11 +4979,15 @@ async def send_support_message(
             {"$set": update, "$inc": {"unread_user": 1, "unread_driver": 1}}
         )
         # bell notify both user and driver
-        for uid in [chat.get("user_id"), chat.get("driver_id")]:
+        _id_col_pairs = [
+            (chat.get("user_id"), db.users),
+            (chat.get("driver_id"), db.drivers),
+        ]
+        for uid, _col in _id_col_pairs:
             if not uid:
                 continue
             try:
-                await db.users.update_one(
+                await _col.update_one(
                     {"_id": ObjectId(uid)},
                     {"$push": {"notifications": {
                         "id": str(uuid.uuid4()),
@@ -5175,7 +5213,7 @@ async def admin_get_users(
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    query = {"user_type": "user"}
+    query = {}
     if country:
         query["country"] = country
     if province:
@@ -5203,11 +5241,11 @@ async def admin_get_verified_drivers(
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    query = {"user_type": "driver", "is_verified": True}
+    query = {"is_verified": True}
     if vehicle_type:
         query["vehicle_type"] = vehicle_type
     
-    drivers = await db.users.find(query).to_list(1000)
+    drivers = await db.drivers.find(query).to_list(1000)
     
     if search:
         search_lower = search.lower()
@@ -5220,8 +5258,7 @@ async def admin_get_pending_drivers(current_user: dict = Depends(get_current_use
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    drivers = await db.users.find({
-        "user_type": "driver",
+    drivers = await db.drivers.find({
         "verification_status": "pending"
     }).to_list(1000)
     
@@ -5245,8 +5282,7 @@ async def admin_download_all_pending_docs(token: Optional[str] = None):
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
     
-    drivers = await db.users.find({
-        "user_type": "driver",
+    drivers = await db.drivers.find({
         "verification_status": "pending"
     }).to_list(1000)
     
@@ -5313,7 +5349,7 @@ async def admin_download_driver_docs(driver_id: str, token: Optional[str] = None
         raise HTTPException(status_code=401, detail="Invalid token")
 
     try:
-        driver = await db.users.find_one({"_id": ObjectId(driver_id), "user_type": "driver"})
+        driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid driver id")
     if not driver:
@@ -5370,7 +5406,7 @@ async def admin_get_driver_details(driver_id: str, current_user: dict = Depends(
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
     
@@ -5382,7 +5418,7 @@ async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {"is_verified": True, "verification_status": "approved", "verified_at": datetime.utcnow()}}
     )
@@ -5394,13 +5430,13 @@ async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$push": {"notifications": notification}}
     )
     
     # Send email to approved driver
-    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
     if driver:
         approval_body = f"""
             <p>Hi {driver.get('full_name', '')},</p>
@@ -5436,7 +5472,7 @@ async def admin_decline_driver(
     )
     reason = (body.reason if (body and body.reason) else "").strip() or default_reason
 
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {
             "verification_status": "declined",
@@ -5446,7 +5482,7 @@ async def admin_decline_driver(
     )
 
     # In-app notification so the driver sees the reason next time they open the app
-    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
     if driver:
         notif = {
             "id": str(uuid.uuid4()),
@@ -5456,8 +5492,8 @@ async def admin_decline_driver(
             "created_at": datetime.utcnow(),
             "read": False,
         }
-        await db.users.update_one(
-            {"_id": ObjectId(driver_id)},
+        await db.drivers.update_one(
+        {"_id": ObjectId(driver_id)},
             {"$push": {"notifications": {"$each": [notif], "$position": 0}}},
         )
 
@@ -5483,7 +5519,7 @@ async def admin_block_driver(driver_id: str, current_user: dict = Depends(get_cu
     
     blocked_until = datetime.utcnow() + timedelta(days=30)
     
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {"is_blocked": True, "blocked_until": blocked_until}}
     )
@@ -5495,7 +5531,7 @@ async def admin_block_driver(driver_id: str, current_user: dict = Depends(get_cu
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$push": {"notifications": notification}}
     )
@@ -5507,7 +5543,7 @@ async def admin_unblock_driver(driver_id: str, current_user: dict = Depends(get_
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {"is_blocked": False, "blocked_until": None}}
     )
@@ -5519,7 +5555,7 @@ async def admin_remove_driver(driver_id: str, current_user: dict = Depends(get_c
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    await db.users.delete_one({"_id": ObjectId(driver_id)})
+    await db.drivers.delete_one({"_id": ObjectId(driver_id)})
     return {"message": "Driver removed"}
 
 @api_router.get("/admin/drivers/blocked")
@@ -5527,8 +5563,7 @@ async def admin_get_blocked_drivers(current_user: dict = Depends(get_current_use
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    drivers = await db.users.find({
-        "user_type": "driver",
+    drivers = await db.drivers.find({
         "is_blocked": True
     }).to_list(1000)
     
@@ -5565,7 +5600,7 @@ async def admin_approve_withdrawal(withdrawal_id: str, current_user: dict = Depe
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(withdrawal["driver_id"])},
         {"$push": {"notifications": notification}}
     )
@@ -5750,7 +5785,7 @@ async def admin_late_report_offenders(current_user: dict = Depends(get_current_u
     
     result = []
     for o in offenders:
-        driver = await db.users.find_one({"_id": ObjectId(o["_id"])})
+        driver = await db.drivers.find_one({"_id": ObjectId(o["_id"])})
         is_blocked = driver.get("is_blocked", False) if driver else False
         block_reason = driver.get("block_reason", "") if driver else ""
         result.append({
@@ -5777,7 +5812,7 @@ async def admin_block_driver_late(driver_id: str, current_user: dict = Depends(g
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    driver = await db.users.find_one({"_id": ObjectId(driver_id)})
+    driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
     if not driver:
         raise HTTPException(status_code=404, detail="Driver not found")
     
@@ -5786,7 +5821,7 @@ async def admin_block_driver_late(driver_id: str, current_user: dict = Depends(g
     
     blocked_until = datetime.utcnow() + timedelta(weeks=2)
     
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$set": {
             "is_blocked": True,
@@ -5802,7 +5837,7 @@ async def admin_block_driver_late(driver_id: str, current_user: dict = Depends(g
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    await db.drivers.update_one(
         {"_id": ObjectId(driver_id)},
         {"$push": {"notifications": notification}}
     )
@@ -5815,7 +5850,7 @@ async def admin_late_blocked_drivers(current_user: dict = Depends(get_current_us
     if current_user["user_type"] != "admin":
         raise HTTPException(status_code=403, detail="Admin access required")
     
-    blocked_drivers = await db.users.find({
+    blocked_drivers = await db.drivers.find({
         "is_blocked": True,
         "block_reason": "late_reports"
     }).to_list(100)
@@ -5868,7 +5903,8 @@ async def admin_respond_suggestion(suggestion_id: str, response: str, current_us
         "created_at": datetime.utcnow().isoformat(),
         "read": False
     }
-    await db.users.update_one(
+    _sug_col = db.drivers if suggestion.get("user_type") == "driver" else db.users
+    await _sug_col.update_one(
         {"_id": ObjectId(suggestion["user_id"])},
         {"$push": {"notifications": notification}}
     )
@@ -5966,8 +6002,8 @@ async def check_not_started_jobs():
             driver_id = job.get("assigned_driver_id")
             if driver_id:
                 try:
-                    await db.users.update_one(
-                        {"_id": ObjectId(driver_id)},
+                    await db.drivers.update_one(
+        {"_id": ObjectId(driver_id)},
                         {"$push": {"notifications": {
                             "id": str(uuid.uuid4()),
                             "type": "start_reminder",
@@ -6124,117 +6160,119 @@ async def dispatch_pending_notification_emails():
       marked emailed so we don't scan it forever.
     """
     try:
-        # Users with at least one un-emailed, in-window notification.
-        cursor = db.users.find({
+        # Accounts with at least one un-emailed, in-window notification.
+        # Iterate both users and drivers collections.
+        _notif_query = {
             "email": {"$exists": True, "$ne": None},
             "notifications": {"$elemMatch": {"emailed": {"$ne": True}}},
-        })
+        }
 
         admins_cache: Optional[list] = None  # lazy-load
 
-        async for u in cursor:
-            uid = u["_id"]
-            user_email = u.get("email")
-            user_name = u.get("full_name") or "there"
-            notifications = u.get("notifications", []) or []
+        for _acct_col in [db.users, db.drivers]:
+            async for u in _acct_col.find(_notif_query):
+                uid = u["_id"]
+                user_email = u.get("email")
+                user_name = u.get("full_name") or "there"
+                notifications = u.get("notifications", []) or []
 
-            successful_ids: list = []  # user email confirmed sent
-            stale_ids: list = []       # pre-baseline — mark to skip future
+                successful_ids: list = []  # user email confirmed sent
+                stale_ids: list = []       # pre-baseline — mark to skip future
 
-            for n in notifications:
-                if n.get("emailed") is True:
-                    continue
-                nid = n.get("id")
-                created_at = _coerce_dt(n.get("created_at"))
-                if not created_at or created_at < NOTIFICATION_EMAIL_BASELINE:
-                    # Pre-baseline — never email, but flag so we don't scan again.
-                    if nid:
-                        stale_ids.append(nid)
-                    continue
+                for n in notifications:
+                    if n.get("emailed") is True:
+                        continue
+                    nid = n.get("id")
+                    created_at = _coerce_dt(n.get("created_at"))
+                    if not created_at or created_at < NOTIFICATION_EMAIL_BASELINE:
+                        # Pre-baseline — never email, but flag so we don't scan again.
+                        if nid:
+                            stale_ids.append(nid)
+                        continue
 
-                ntype = n.get("type", "notification")
-                message = n.get("message") or ""
-                subject = _friendly_notif_subject(ntype, message)
+                    ntype = n.get("type", "notification")
+                    message = n.get("message") or ""
+                    subject = _friendly_notif_subject(ntype, message)
 
-                # --- USER/DRIVER email (blocking so we can gate the flag) ---
-                user_ok = False
-                if user_email:
-                    body_html = email_template(
-                        subject,
-                        (
-                            f"<p>Hi {user_name},</p>"
-                            f"<p>{message}</p>"
-                            f"<p>Open the Mover app to see the full details.</p>"
-                        ),
-                    )
-                    user_ok = await send_email(
-                        user_email, subject, body_html, category="transactional",
-                    )
-                else:
-                    # No email on file — nothing to send. Treat as done so we
-                    # don't scan forever.
-                    user_ok = True
-
-                # --- ADMIN fan-out (fire-and-forget, tracked separately) ---
-                if (
-                    ntype not in _ADMIN_EMAIL_EXCLUDED_TYPES
-                    and nid
-                    and nid not in _ADMIN_EMAILED_NOTIF_IDS
-                ):
-                    if admins_cache is None:
-                        admins_cache = await db.admins.find({
-                            "role": {"$in": ["full_access", "superadmin"]},
-                        }).to_list(100)
-                    if admins_cache:
-                        admin_subject = f"[Mover Admin] {subject.replace('Mover — ', '')}"
-                        admin_html = email_template(
-                            admin_subject,
+                    # --- USER/DRIVER email (blocking so we can gate the flag) ---
+                    user_ok = False
+                    if user_email:
+                        body_html = email_template(
+                            subject,
                             (
-                                f"<p>Hello admin,</p>"
-                                f"<p><strong>Event:</strong> {ntype}</p>"
-                                f"<p><strong>Recipient:</strong> {user_name} &lt;{user_email or 'n/a'}&gt;</p>"
-                                f"<p><strong>Message:</strong> {message}</p>"
-                                f"<p>Open the admin dashboard for the full context.</p>"
+                                f"<p>Hi {user_name},</p>"
+                                f"<p>{message}</p>"
+                                f"<p>Open the Mover app to see the full details.</p>"
                             ),
                         )
-                        all_admin_ok = True
-                        for admin in admins_cache:
-                            aemail = admin.get("email")
-                            if not aemail:
-                                continue
-                            ok = await send_email(
-                                aemail, admin_subject, admin_html,
-                                category="transactional",
+                        user_ok = await send_email(
+                            user_email, subject, body_html, category="transactional",
+                        )
+                    else:
+                        # No email on file — nothing to send. Treat as done so we
+                        # don't scan forever.
+                        user_ok = True
+
+                    # --- ADMIN fan-out (fire-and-forget, tracked separately) ---
+                    if (
+                        ntype not in _ADMIN_EMAIL_EXCLUDED_TYPES
+                        and nid
+                        and nid not in _ADMIN_EMAILED_NOTIF_IDS
+                    ):
+                        if admins_cache is None:
+                            admins_cache = await db.admins.find({
+                                "role": {"$in": ["full_access", "superadmin"]},
+                            }).to_list(100)
+                        if admins_cache:
+                            admin_subject = f"[Mover Admin] {subject.replace('Mover — ', '')}"
+                            admin_html = email_template(
+                                admin_subject,
+                                (
+                                    f"<p>Hello admin,</p>"
+                                    f"<p><strong>Event:</strong> {ntype}</p>"
+                                    f"<p><strong>Recipient:</strong> {user_name} &lt;{user_email or 'n/a'}&gt;</p>"
+                                    f"<p><strong>Message:</strong> {message}</p>"
+                                    f"<p>Open the admin dashboard for the full context.</p>"
+                                ),
                             )
-                            all_admin_ok = all_admin_ok and ok
-                        if all_admin_ok:
-                            _ADMIN_EMAILED_NOTIF_IDS.add(nid)
-                        # If one or more admin recipients fail this sweep,
-                        # `nid` is NOT added to the cache. However, once the
-                        # user email succeeds (below) the notification will
-                        # be flipped `emailed=True` and won't be scanned
-                        # again — so partial-admin failures are effectively
-                        # a best-effort. If you need strict at-least-once
-                        # semantics for admin fan-out, add a dedicated
-                        # `admin_emailed` boolean per notification and
-                        # widen the outer $elemMatch to include it.
+                            all_admin_ok = True
+                            for admin in admins_cache:
+                                aemail = admin.get("email")
+                                if not aemail:
+                                    continue
+                                ok = await send_email(
+                                    aemail, admin_subject, admin_html,
+                                    category="transactional",
+                                )
+                                all_admin_ok = all_admin_ok and ok
+                            if all_admin_ok:
+                                _ADMIN_EMAILED_NOTIF_IDS.add(nid)
+                            # If one or more admin recipients fail this sweep,
+                            # `nid` is NOT added to the cache. However, once the
+                            # user email succeeds (below) the notification will
+                            # be flipped `emailed=True` and won't be scanned
+                            # again — so partial-admin failures are effectively
+                            # a best-effort. If you need strict at-least-once
+                            # semantics for admin fan-out, add a dedicated
+                            # `admin_emailed` boolean per notification and
+                            # widen the outer $elemMatch to include it.
 
-                if user_ok and nid:
-                    successful_ids.append(nid)
+                    if user_ok and nid:
+                        successful_ids.append(nid)
 
-            # Single write per user: mark confirmed-delivered + pre-baseline
-            # notifications as emailed. Failed sends stay flagged unemailed
-            # so the next sweep retries them.
-            mark_ids = [i for i in (successful_ids + stale_ids) if i]
-            if mark_ids:
-                try:
-                    await db.users.update_one(
-                        {"_id": uid},
-                        {"$set": {"notifications.$[el].emailed": True}},
-                        array_filters=[{"el.id": {"$in": mark_ids}}],
-                    )
-                except Exception as e:
-                    logger.warning(f"dispatch_pending_notification_emails: mark-emailed failed for {uid}: {e}")
+                # Single write per user: mark confirmed-delivered + pre-baseline
+                # notifications as emailed. Failed sends stay flagged unemailed
+                # so the next sweep retries them.
+                mark_ids = [i for i in (successful_ids + stale_ids) if i]
+                if mark_ids:
+                    try:
+                        await _acct_col.update_one(
+                            {"_id": uid},
+                            {"$set": {"notifications.$[el].emailed": True}},
+                            array_filters=[{"el.id": {"$in": mark_ids}}],
+                        )
+                    except Exception as e:
+                        logger.warning(f"dispatch_pending_notification_emails: mark-emailed failed for {uid}: {e}")
     except Exception as e:
         logger.exception(f"dispatch_pending_notification_emails failed: {e}")
 
@@ -6501,6 +6539,8 @@ async def start_scheduler():
     """Phase 2: launch background scheduler for reminder & auto-complete jobs (every 5 min)."""
     if scheduler.running:
         return
+    # Run the one-time users/drivers collection split migration
+    await _migrate_drivers_to_separate_collection()
     # Hydrate JWT rotation state before we start signing any tokens so a
     # container restart doesn't invalidate existing sessions.
     await _load_jwt_state_from_db()
