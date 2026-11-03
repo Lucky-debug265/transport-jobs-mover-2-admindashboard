@@ -22,13 +22,14 @@ import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from 
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { QuoteCard } from '../../src/components/QuoteCard';
-import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI } from '../../src/services/api';
+import { jobAPI, quoteAPI, paymentAPI, chatAPI, userAPI, locationAPI } from '../../src/services/api';
 import { subscribeToRoom } from '../../src/services/socket';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
 import { CurrencySelector, Currency } from '../../src/components/CurrencySelector';
 import { convertBetween, rateToZar } from '../../src/services/exchangeRate';
+import { LiveTrackingMap, LatLng } from '../../src/components/LiveTrackingMap';
 import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -103,6 +104,11 @@ export default function JobDetailsScreen() {
   const [showDropoffPrompt, setShowDropoffPrompt] = useState(false);
   const [dropoffPromptHandled, setDropoffPromptHandled] = useState(false);
   const [markingComplete, setMarkingComplete] = useState(false);
+
+  // ── Live tracking (user view) ──────────────────────────────────────────
+  const [driverLiveLocation, setDriverLiveLocation] = useState<LatLng | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<LatLng | null>(null);
+  const [pickupCoords, setPickupCoords] = useState<LatLng | null>(null);
   const loadJob = async () => {
     try {
       const response = await jobAPI.getOne(id as string);
@@ -144,6 +150,45 @@ export default function JobDetailsScreen() {
     });
     return unsubscribe;
   }, [id]);
+
+  // ── Geocode pickup / dropoff addresses once job is loaded ──────────────
+  useEffect(() => {
+    if (!job) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [pickup, dropoff] = await Promise.all([
+          locationAPI.geocode(job.pickup_location).catch(() => null),
+          locationAPI.geocode(job.dropoff_location).catch(() => null),
+        ]);
+        if (!cancelled) {
+          if (pickup?.data) setPickupCoords({ lat: pickup.data.lat, lng: pickup.data.lng });
+          if (dropoff?.data) setDropoffCoords({ lat: dropoff.data.lat, lng: dropoff.data.lng });
+        }
+      } catch { /* non-fatal */ }
+    })();
+    return () => { cancelled = true; };
+  }, [job?.pickup_location, job?.dropoff_location]);
+
+  // ── Subscribe to live driver location when job is started ─────────────
+  useEffect(() => {
+    const isActive = job?.job_started && job?.status !== 'completed';
+    if (!id || !isActive) return;
+
+    // Seed from last-known DB position first (instant rendering).
+    locationAPI.getDriverLocation(id).then((res) => {
+      const loc = res?.data;
+      if (loc?.lat != null) setDriverLiveLocation({ lat: loc.lat, lng: loc.lng });
+    }).catch(() => {});
+
+    // Then subscribe to live updates via WebSocket.
+    const unsub = subscribeToRoom(`location:${id}`, (msg) => {
+      if (msg?.type === 'location_update' && msg.lat != null) {
+        setDriverLiveLocation({ lat: msg.lat, lng: msg.lng });
+      }
+    });
+    return unsub;
+  }, [id, job?.job_started, job?.status]);
 
   // Auto-open the "Driver completed drop-off, please confirm" modal once the
   // driver has uploaded their drop-off photos. We persist a per-job
@@ -943,6 +988,35 @@ export default function JobDetailsScreen() {
         )}
       </View>
 
+      {/* ── Live Tracking Map (user view) ─────────────────────────────────
+          Shown while the job is paid & the driver has pressed Start Job.
+          Receives the driver's GPS coordinates via WebSocket and renders
+          a real-time moving marker on the map.                          */}
+      {job.payment_status === 'paid' && job.job_started && job.status !== 'completed' && (
+        <View style={styles.card}>
+          <View style={styles.sectionHeader}>
+            <Feather name="navigation" size={16} color={COLORS.primary} />
+            <Text style={styles.sectionTitle}>Live Driver Tracking</Text>
+            {driverLiveLocation && (
+              <View style={styles.liveIndicatorDot} />
+            )}
+          </View>
+          <LiveTrackingMap
+            driverLocation={driverLiveLocation}
+            destinationCoords={dropoffCoords}
+            originCoords={pickupCoords}
+            showOrigin
+            height={240}
+          />
+          {!driverLiveLocation && (
+            <View style={styles.locationWaitBanner}>
+              <Feather name="clock" size={14} color={COLORS.gray} />
+              <Text style={styles.locationWaitText}>{'Waiting for driver\'s location…'}</Text>
+            </View>
+          )}
+        </View>
+      )}
+
       {/* Driver Drop-Off Confirmation Modal — auto-shown once the driver
           uploads their drop-off proof photos. Lets the user confirm
           completion and release payment, or dismiss and use the inline
@@ -1470,6 +1544,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '500',
     color: COLORS.info,
+  },
+  liveIndicatorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
+    marginLeft: 4,
+  },
+  locationWaitBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+    paddingTop: 6,
+  },
+  locationWaitText: {
+    fontSize: 12,
+    color: COLORS.gray,
   },
   reportProblemSection: {
     paddingHorizontal: 16,

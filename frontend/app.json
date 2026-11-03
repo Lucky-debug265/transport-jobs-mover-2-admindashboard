@@ -14,7 +14,8 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Upload photos of items for your move",
         "NSPhotoLibraryUsageDescription": "Select photos of items for your move",
-        "NSLocationWhenInUseUsageDescription": "Find nearby drivers for your move"
+        "NSLocationWhenInUseUsageDescription": "Share your location to track driver progress",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Share your location during an active move"
       }
     },
     "android": {
@@ -28,7 +29,9 @@
         "CAMERA",
         "READ_EXTERNAL_STORAGE",
         "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION"
+        "ACCESS_COARSE_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
       ],
       "edgeToEdgeEnabled": true
     },
@@ -53,7 +56,14 @@
       ],
       "expo-web-browser",
       "expo-font",
-      "expo-localization"
+      "expo-localization",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Share your location during an active move",
+          "locationWhenInUsePermission": "Share your location to track driver progress"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

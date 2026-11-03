@@ -202,6 +202,12 @@ export const adminAPI = {
   deleteAdmin: (id: string) => api.delete(`/admin/admins/${id}`),
 };
 
+// Geocoding + live tracking
+export const locationAPI = {
+  geocode: (address: string) => api.get('/geocode', { params: { address } }),
+  getDriverLocation: (jobId: string) => api.get(`/jobs/${jobId}/driver-location`),
+};
+
 // Support Chat (Phase 4) - shared user/driver/admin
 export const supportAPI = {
   myChats: (status?: 'active' | 'resolved') =>

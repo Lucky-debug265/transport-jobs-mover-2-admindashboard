@@ -94,9 +94,9 @@ async function openSocket(state: RoomState) {
 }
 
 /**
- * Subscribe to a chat room. Returns an unsubscribe function.
+ * Subscribe to a room. Returns an unsubscribe function.
  *
- * @param room "support:<chatId>" or "job:<jobId>"
+ * @param room "support:<chatId>" | "job:<jobId>" | "location:<jobId>"
  * @param onMessage handler invoked for every incoming server message
  * @param opts.useAdminToken pass true when the caller is authenticated as admin
  */
@@ -105,10 +105,11 @@ export function subscribeToRoom(
   onMessage: Handler,
   opts: { useAdminToken?: boolean } = {}
 ): () => void {
-  // Convert room → path. support:xxx → /api/ws/support-chat/xxx, job:xxx → /api/ws/job-chat/xxx
+  // Convert room → path.
   let path = '';
-  if (room.startsWith('support:')) path = `/api/ws/support-chat/${room.slice(8)}`;
+  if (room.startsWith('support:'))  path = `/api/ws/support-chat/${room.slice(8)}`;
   else if (room.startsWith('job:')) path = `/api/ws/job-chat/${room.slice(4)}`;
+  else if (room.startsWith('location:')) path = `/api/ws/location/${room.slice(9)}`;
   else return () => {};
 
   let state = rooms.get(room);
@@ -139,4 +140,17 @@ export function subscribeToRoom(
       rooms.delete(room);
     }
   };
+}
+
+/**
+ * Send a JSON message to a room's open WebSocket.
+ * Used by drivers to emit live location updates.
+ * Silently no-ops if the socket is not yet open.
+ */
+export function sendToRoom(room: string, data: any): void {
+  const state = rooms.get(room);
+  if (!state?.ws || state.ws.readyState !== WebSocket.OPEN) return;
+  try {
+    state.ws.send(JSON.stringify(data));
+  } catch { /* noop */ }
 }

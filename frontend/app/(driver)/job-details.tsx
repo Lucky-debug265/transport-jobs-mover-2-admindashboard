@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -21,12 +21,13 @@ import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from 
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { Input } from '../../src/components/Input';
-import { jobAPI, quoteAPI, chatAPI } from '../../src/services/api';
-import { subscribeToRoom } from '../../src/services/socket';
+import { jobAPI, quoteAPI, chatAPI, locationAPI } from '../../src/services/api';
+import { subscribeToRoom, sendToRoom } from '../../src/services/socket';
 import { enqueueAction, registerExecutor, initAutoFlush, subscribeQueue, QueuedAction } from '../../src/services/uploadQueue';
 import { useAuthStore } from '../../src/store/authStore';
 import { ImageViewer } from '../../src/components/ImageViewer';
 import { ReportProblemModal } from '../../src/components/ReportProblemModal';
+import { LiveTrackingMap, LatLng, haversineKm } from '../../src/components/LiveTrackingMap';
 
 export default function DriverJobDetailsScreen() {
   const router = useRouter();
@@ -63,6 +64,15 @@ export default function DriverJobDetailsScreen() {
   const [showDropoffPhotoModal, setShowDropoffPhotoModal] = useState(false);
   const [dropoffPhotos, setDropoffPhotos] = useState<string[]>([]);
   const [showReportProblem, setShowReportProblem] = useState(false);
+
+  // ── Live location tracking (emitted when job is started) ──
+  const locationSubRef = useRef<(() => void) | null>(null);
+  const locationWatchRef = useRef<Location.LocationSubscription | null>(null);
+  const lastEmitRef = useRef<number>(0); // throttle: emit max every 5 s
+  const [driverLocation, setDriverLocation] = useState<LatLng | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<LatLng | null>(null);
+  const [pickupCoords, setPickupCoords] = useState<LatLng | null>(null);
+  const [locationPermGranted, setLocationPermGranted] = useState(false);
 
   const captureGPS = async (): Promise<{ lat: number; lng: number } | null> => {
     try {
@@ -129,6 +139,99 @@ export default function DriverJobDetailsScreen() {
   }, [id]);
 
   const myQuote = job?.quotes?.find((q: any) => q.driver_id === user?.id);
+
+  // ── Geocode pickup / dropoff addresses once job is loaded ──────────────
+  useEffect(() => {
+    if (!job) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [pickup, dropoff] = await Promise.all([
+          locationAPI.geocode(job.pickup_location).catch(() => null),
+          locationAPI.geocode(job.dropoff_location).catch(() => null),
+        ]);
+        if (!cancelled) {
+          if (pickup?.data) setPickupCoords({ lat: pickup.data.lat, lng: pickup.data.lng });
+          if (dropoff?.data) setDropoffCoords({ lat: dropoff.data.lat, lng: dropoff.data.lng });
+        }
+      } catch { /* non-fatal */ }
+    })();
+    return () => { cancelled = true; };
+  }, [job?.pickup_location, job?.dropoff_location]);
+
+  // ── Start live location tracking when job is in progress ──────────────
+  useEffect(() => {
+    const isAccepted = job?.quotes?.some(
+      (q: any) => q.driver_id === user?.id && (q.status === 'accepted' || q.status === 'paid')
+    );
+    const shouldTrack = job?.job_started && isAccepted && job?.status !== 'completed';
+
+    if (!shouldTrack) {
+      locationWatchRef.current?.remove();
+      locationWatchRef.current = null;
+      locationSubRef.current?.();
+      locationSubRef.current = null;
+      return;
+    }
+
+    const startTracking = async () => {
+      const { status, canAskAgain } = await Location.getForegroundPermissionsAsync();
+
+      if (status !== 'granted') {
+        if (canAskAgain) {
+          const { status: asked } = await Location.requestForegroundPermissionsAsync();
+          if (asked !== 'granted') {
+            Alert.alert(
+              'Location needed',
+              'Your live location helps customers track the job. Please enable it in Settings.',
+              [
+                { text: 'Open Settings', onPress: () => Linking.openSettings() },
+                { text: 'Not now', style: 'cancel' },
+              ]
+            );
+            return;
+          }
+        } else {
+          Alert.alert(
+            'Location disabled',
+            'Enable location in your device Settings so customers can track the job.',
+            [{ text: 'Open Settings', onPress: () => Linking.openSettings() }]
+          );
+          return;
+        }
+      }
+
+      setLocationPermGranted(true);
+
+      const locationRoom = `location:${id}`;
+      locationSubRef.current = subscribeToRoom(locationRoom, () => {});
+
+      locationWatchRef.current = await Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.Balanced, distanceInterval: 10, timeInterval: 5000 },
+        (position) => {
+          const lat = position.coords.latitude;
+          const lng = position.coords.longitude;
+          setDriverLocation({ lat, lng });
+          const now = Date.now();
+          if (now - lastEmitRef.current >= 5000) {
+            lastEmitRef.current = now;
+            sendToRoom(locationRoom, { type: 'location_update', lat, lng });
+          }
+        }
+      );
+    };
+
+    startTracking();
+
+    return () => {
+      locationWatchRef.current?.remove();
+      locationWatchRef.current = null;
+      locationSubRef.current?.();
+      locationSubRef.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.job_started, job?.status, id, user?.id]);
+
   const isMyQuoteAccepted = myQuote?.status === 'accepted' || myQuote?.status === 'paid' || myQuote?.status === 'completed';
   const canSubmitQuote = !myQuote && !job?.accepted_quote_id;
   const canChat = job?.payment_status === 'paid' && isMyQuoteAccepted && job?.status !== 'completed';
@@ -838,6 +941,57 @@ export default function DriverJobDetailsScreen() {
           </View>
         )}
 
+        {/* ── Live Tracking Map (driver view) ───────────────────────────
+            Shows driver's current GPS position + destination while job
+            is active. Location is emitted to the backend WebSocket so
+            users and admins can see it in real time.                    */}
+        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Navigation</Text>
+            <LiveTrackingMap
+              driverLocation={driverLocation}
+              destinationCoords={dropoffCoords}
+              originCoords={pickupCoords}
+              showOrigin={false}
+              height={220}
+            />
+            {/* Distance / ETA row */}
+            {driverLocation && dropoffCoords && (() => {
+              const km = haversineKm(
+                driverLocation.lat, driverLocation.lng,
+                dropoffCoords.lat, dropoffCoords.lng
+              );
+              const etaMin = Math.ceil((km / 60) * 60); // 60 km/h avg
+              return (
+                <View style={styles.etaRow}>
+                  <View style={styles.etaItem}>
+                    <Feather name="navigation" size={16} color={COLORS.primary} />
+                    <Text style={styles.etaLabel}>Distance to drop-off</Text>
+                    <Text style={styles.etaValue}>{km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`}</Text>
+                  </View>
+                  <View style={styles.etaDivider} />
+                  <View style={styles.etaItem}>
+                    <Feather name="clock" size={16} color={COLORS.primary} />
+                    <Text style={styles.etaLabel}>Est. time</Text>
+                    <Text style={styles.etaValue}>{etaMin < 1 ? '<1 min' : `~${etaMin} min`}</Text>
+                  </View>
+                </View>
+              );
+            })()}
+            {!locationPermGranted && (
+              <View style={styles.locationNoPermBanner}>
+                <Feather name="map-pin" size={14} color={COLORS.warning} />
+                <Text style={styles.locationNoPermText}>
+                  Enable location so your customer can track you live
+                </Text>
+                <TouchableOpacity onPress={() => Linking.openSettings()} activeOpacity={0.7}>
+                  <Text style={styles.locationSettingsLink}>Settings</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+
         {/* Arrived at Dropoff Button — visible after start, before completion, before arrival logged */}
         {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && !job.gps_arrived_at && (
           <TouchableOpacity
@@ -1526,6 +1680,57 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     color: COLORS.info,
+  },
+  etaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginTop: 10,
+    gap: 0,
+  },
+  etaItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 4,
+  },
+  etaDivider: {
+    width: 1,
+    height: 40,
+    backgroundColor: COLORS.lightGray,
+    marginHorizontal: 8,
+  },
+  etaLabel: {
+    fontSize: 11,
+    color: COLORS.gray,
+    textAlign: 'center',
+  },
+  etaValue: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  locationNoPermBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: COLORS.warning + '15',
+    borderRadius: SIZES.radius,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 8,
+  },
+  locationNoPermText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.darkGray,
+  },
+  locationSettingsLink: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.primary,
+    textDecorationLine: 'underline',
   },
   arrivedBtn: {
     flexDirection: 'row',

@@ -17,7 +17,9 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
-import { adminAPI } from '../../src/services/api';
+import { adminAPI, locationAPI } from '../../src/services/api';
+import { subscribeToRoom } from '../../src/services/socket';
+import { LiveTrackingMap, LatLng } from '../../src/components/LiveTrackingMap';
 
 interface InProgressJob {
   id: string;
@@ -74,6 +76,47 @@ export default function InProgressScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [photoViewer, setPhotoViewer] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+
+  // ── Live tracking modal state ─────────────────────────────────────────
+  const [trackingJobId, setTrackingJobId] = useState<string | null>(null);
+  const [trackingJob, setTrackingJob] = useState<InProgressJob | null>(null);
+  const [driverLiveLocation, setDriverLiveLocation] = useState<LatLng | null>(null);
+  const [dropoffCoords, setDropoffCoords] = useState<LatLng | null>(null);
+
+  // Subscribe / unsubscribe to location WS when a job is selected.
+  useEffect(() => {
+    if (!trackingJobId) {
+      setDriverLiveLocation(null);
+      setDropoffCoords(null);
+      return;
+    }
+    const job = jobs.find((j) => j.id === trackingJobId) || null;
+    setTrackingJob(job);
+
+    // Geocode dropoff address.
+    if (job?.dropoff_location) {
+      locationAPI.geocode(job.dropoff_location).then((res) => {
+        if (res?.data) setDropoffCoords({ lat: res.data.lat, lng: res.data.lng });
+      }).catch(() => {});
+    }
+
+    // Seed from last-known DB position.
+    locationAPI.getDriverLocation(trackingJobId).then((res) => {
+      const loc = res?.data;
+      if (loc?.lat != null) setDriverLiveLocation({ lat: loc.lat, lng: loc.lng });
+    }).catch(() => {});
+
+    // Subscribe to live updates.
+    const unsub = subscribeToRoom(`location:${trackingJobId}`, (msg) => {
+      if (msg?.type === 'location_update' && msg.lat != null) {
+        setDriverLiveLocation({ lat: msg.lat, lng: msg.lng });
+      }
+    }, { useAdminToken: true });
+
+    return () => {
+      unsub();
+    };
+  }, [trackingJobId]);
 
   const loadData = async () => {
     try {
@@ -187,32 +230,45 @@ export default function InProgressScreen() {
                       <Text style={styles.jobIdLabel}>Job ID</Text>
                       <Text style={styles.jobId}>#{job.job_id_short}</Text>
                     </View>
-                    <View
-                      style={[
-                        styles.badge,
-                        isCancelledMid
-                          ? styles.badgeCancelled
-                          : isUnderReview
-                            ? styles.badgeUnderReview
-                            : isCompleted
-                              ? styles.badgeCompleted
-                              : styles.badgeInProgress,
-                      ]}
-                    >
-                      <Text
+                    <View style={styles.cardHeaderRight}>
+                      {/* Track button — only for active in-progress jobs */}
+                      {job.badge === 'In Progress' && (
+                        <TouchableOpacity
+                          style={styles.trackBtn}
+                          onPress={() => setTrackingJobId(job.id)}
+                          activeOpacity={0.7}
+                        >
+                          <Feather name="navigation" size={13} color={COLORS.white} />
+                          <Text style={styles.trackBtnText}>Track</Text>
+                        </TouchableOpacity>
+                      )}
+                      <View
                         style={[
-                          styles.badgeText,
+                          styles.badge,
                           isCancelledMid
-                            ? styles.badgeTextCancelled
+                            ? styles.badgeCancelled
                             : isUnderReview
-                              ? styles.badgeTextUnderReview
+                              ? styles.badgeUnderReview
                               : isCompleted
-                                ? styles.badgeTextCompleted
-                                : styles.badgeTextInProgress,
+                                ? styles.badgeCompleted
+                                : styles.badgeInProgress,
                         ]}
                       >
-                        {job.badge}
-                      </Text>
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            isCancelledMid
+                              ? styles.badgeTextCancelled
+                              : isUnderReview
+                                ? styles.badgeTextUnderReview
+                                : isCompleted
+                                  ? styles.badgeTextCompleted
+                                  : styles.badgeTextInProgress,
+                          ]}
+                        >
+                          {job.badge}
+                        </Text>
+                      </View>
                     </View>
                   </View>
 
@@ -373,6 +429,68 @@ export default function InProgressScreen() {
       )}
 
       {/* Photo viewer — full-screen, with download button */}
+      {/* ── Live Tracking Modal (admin) ───────────────────────────────
+          Opens when admin taps the green "Track" button on an active job.
+          Shows the driver's real-time GPS position on a map.           */}
+      <Modal
+        visible={!!trackingJobId}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTrackingJobId(null)}
+      >
+        <View style={styles.trackModalOverlay}>
+          <View style={styles.trackModal}>
+            <View style={styles.trackModalHeader}>
+              <View style={styles.trackModalTitleRow}>
+                <Feather name="navigation" size={18} color={COLORS.primary} />
+                <Text style={styles.trackModalTitle}>
+                  Live Tracking — {trackingJob ? `#${trackingJob.job_id_short}` : ''}
+                </Text>
+                {driverLiveLocation && (
+                  <View style={styles.liveIndicatorDot} />
+                )}
+              </View>
+              <TouchableOpacity
+                style={styles.trackModalClose}
+                onPress={() => setTrackingJobId(null)}
+                activeOpacity={0.7}
+              >
+                <Feather name="x" size={22} color={COLORS.darkGray} />
+              </TouchableOpacity>
+            </View>
+
+            {trackingJob && (
+              <View style={styles.trackModalInfo}>
+                <Text style={styles.trackModalInfoText} numberOfLines={1}>
+                  <Text style={{ fontWeight: '700' }}>Driver: </Text>
+                  {trackingJob.driver_name}
+                </Text>
+                <Text style={styles.trackModalInfoText} numberOfLines={1}>
+                  <Text style={{ fontWeight: '700' }}>Drop-off: </Text>
+                  {trackingJob.dropoff_location}
+                </Text>
+              </View>
+            )}
+
+            <LiveTrackingMap
+              driverLocation={driverLiveLocation}
+              destinationCoords={dropoffCoords}
+              height={340}
+              title=""
+            />
+
+            {!driverLiveLocation && (
+              <View style={styles.trackModalWaiting}>
+                <ActivityIndicator size="small" color={COLORS.primary} />
+                <Text style={styles.trackModalWaitingText}>
+                  Waiting for driver location…
+                </Text>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={!!photoViewer} transparent animationType="fade" onRequestClose={() => setPhotoViewer(null)}>
         <View style={styles.photoViewerOverlay}>
           <View style={styles.photoViewerHeader}>
@@ -451,6 +569,81 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: COLORS.lightGray,
+  },
+  cardHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  trackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.primary,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  trackBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.white,
+  },
+  trackModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+  },
+  trackModal: {
+    backgroundColor: COLORS.white,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    padding: 20,
+    paddingBottom: 32,
+  },
+  trackModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  trackModalTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  trackModalTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.black,
+  },
+  trackModalClose: {
+    padding: 4,
+  },
+  trackModalInfo: {
+    gap: 4,
+    marginBottom: 12,
+  },
+  trackModalInfoText: {
+    fontSize: 13,
+    color: COLORS.darkGray,
+  },
+  trackModalWaiting: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 8,
+  },
+  trackModalWaitingText: {
+    fontSize: 13,
+    color: COLORS.gray,
+  },
+  liveIndicatorDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#22C55E',
   },
   idCol: {},
   jobIdLabel: { fontSize: 10, color: COLORS.gray, textTransform: 'uppercase', fontWeight: '600' },
