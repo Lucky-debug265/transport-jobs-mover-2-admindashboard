@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput, Modal, Image, Linking, ActivityIndicator } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constants/theme';
@@ -123,10 +124,13 @@ export default function VerifiedDriversScreen() {
         </ScrollView>
       </View>
       
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
         <Text style={styles.countText}>{drivers.length} verified drivers</Text>
         
@@ -168,7 +172,7 @@ export default function VerifiedDriversScreen() {
             </View>
           </View>
         ))}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Driver Detail Modal */}
       <Modal

@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
   Image,
@@ -15,6 +14,7 @@ import {
   ActivityIndicator,
   Modal,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -569,10 +569,13 @@ export default function JobDetailsScreen() {
         </View>
       )}
       
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
         {/* Status Badge */}
         <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
@@ -875,7 +878,7 @@ export default function JobDetailsScreen() {
             <Button title="Submit Rating" onPress={handleSubmitRating} />
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Footer Actions */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>

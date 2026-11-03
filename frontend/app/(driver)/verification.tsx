@@ -3,12 +3,12 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
   Image,
   ActivityIndicator,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
@@ -194,10 +194,13 @@ export default function VerificationScreen() {
     <View style={styles.container}>
       <Header title="Driver Verification" showBack />
 
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 110 }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
         {/* ── Success banner ─────────────────────────────────────────────── */}
         {!!successBanner && (
@@ -390,7 +393,7 @@ export default function VerificationScreen() {
             </ScrollView>
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* ── Footer: Save / Submit ─────────────────────────────────────────── */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>

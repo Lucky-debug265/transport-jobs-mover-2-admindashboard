@@ -3,14 +3,12 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
   Image,
   Modal,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -206,13 +204,12 @@ export default function RegisterScreen() {
   }
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container} 
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-    >
-      <ScrollView 
+    <View style={styles.container}>
+      <KeyboardAwareScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]}
         keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
         showsVerticalScrollIndicator={false}
       >
         <TouchableOpacity style={styles.backButton} onPress={() => setUserType(null)}>
@@ -329,7 +326,7 @@ export default function RegisterScreen() {
             </TouchableOpacity>
           </View>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Terms Modal */}
       <Modal visible={showTerms} animationType="slide">
@@ -357,7 +354,7 @@ export default function RegisterScreen() {
           />
         </View>
       </Modal>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

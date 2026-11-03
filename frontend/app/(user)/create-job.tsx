@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Alert,
   Image,
@@ -11,6 +10,7 @@ import {
   Modal,
   Linking,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -333,10 +333,13 @@ export default function CreateJobScreen() {
     <View style={styles.container}>
       <Header title={isEditing ? 'Edit Job' : 'Create Job'} showBack />
       
-      <ScrollView 
-        style={styles.content} 
+      <KeyboardAwareScrollView
+        style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 100 }]}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
         {/* Item Type */}
         <Dropdown
@@ -787,7 +790,7 @@ export default function CreateJobScreen() {
             Quotes will be in {user?.currency_symbol} ({user?.currency})
           </Text>
         </View>
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Submit Button */}
       <View style={[styles.footer, { paddingBottom: insets.bottom + 16 }]}>

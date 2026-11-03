@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput, Modal } from 'react-native';
+import { View, Text, StyleSheet, RefreshControl, TouchableOpacity, Alert, TextInput, Modal } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
@@ -61,10 +62,13 @@ export default function AdminSuggestionsScreen() {
     <View style={styles.container}>
       <Header title="Suggestions" showBack />
       
-      <ScrollView
+      <KeyboardAwareScrollView
         style={styles.content}
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
         <Text style={styles.countText}>{suggestions.length} suggestions/complaints</Text>
         
@@ -129,7 +133,7 @@ export default function AdminSuggestionsScreen() {
             <Text style={styles.emptyText}>No suggestions yet</Text>
           </View>
         )}
-      </ScrollView>
+      </KeyboardAwareScrollView>
 
       {/* Response Modal */}
       <Modal visible={!!selectedSuggestion} animationType="slide" transparent>

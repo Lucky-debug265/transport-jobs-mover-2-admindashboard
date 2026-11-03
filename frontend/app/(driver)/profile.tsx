@@ -3,13 +3,11 @@ import {
   View,
   Text,
   StyleSheet,
-  ScrollView,
   TouchableOpacity,
   Image,
   Alert,
-  KeyboardAvoidingView,
-  Platform,
 } from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -156,15 +154,13 @@ export default function DriverProfileScreen() {
     <View style={styles.container}>
       <Header title="My Profile" showBack />
       
-      <KeyboardAvoidingView 
-        style={{ flex: 1 }} 
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      <KeyboardAwareScrollView
+        style={styles.content}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
+        keyboardShouldPersistTaps="handled"
+        enableOnAndroid
+        extraScrollHeight={20}
       >
-        <ScrollView
-          style={styles.content}
-          contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 40 }]}
-          keyboardShouldPersistTaps="handled"
-        >
         {/* Profile Photo */}
         <View style={styles.photoSection}>
           <TouchableOpacity onPress={handleUpdatePhoto}>
@@ -370,8 +366,7 @@ export default function DriverProfileScreen() {
           <Feather name="shield-off" size={16} color={COLORS.danger} />
           <Text style={styles.logoutEverywhereText}>Log out from all devices</Text>
         </TouchableOpacity>
-      </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardAwareScrollView>
       <ImageViewer
         visible={!!vehiclePhotoViewer}
         imageUri={vehiclePhotoViewer || ''}
