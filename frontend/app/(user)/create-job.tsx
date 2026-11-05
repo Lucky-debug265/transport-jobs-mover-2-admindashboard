@@ -34,6 +34,7 @@ export default function CreateJobScreen() {
   
   const [formData, setFormData] = useState({
     item_type: '',
+    item_type_other: '',
     pickup_location: '',
     pickup_lat: null as number | null,
     pickup_lng: null as number | null,
@@ -94,6 +95,7 @@ export default function CreateJobScreen() {
 
         setFormData({
           item_type: job.item_type || '',
+          item_type_other: job.item_type_other || '',
           pickup_location: job.pickup_location || '',
           pickup_lat: job.pickup_lat ?? null,
           pickup_lng: job.pickup_lng ?? null,
@@ -267,6 +269,9 @@ export default function CreateJobScreen() {
     // exactly what to fix instead of just "Please fill in all required fields".
     const missing: string[] = [];
     if (!formData.item_type) missing.push('Item type');
+    if (formData.item_type === 'other' && !formData.item_type_other.trim()) {
+      missing.push('Item description (required when "Other" is selected)');
+    }
     if (!formData.pickup_location.trim()) missing.push('Pickup location');
     if (!formData.dropoff_location.trim()) missing.push('Drop-off location');
     if (!formData.pickup_date) missing.push('Pickup date');
@@ -347,8 +352,20 @@ export default function CreateJobScreen() {
           placeholder="What are you moving?"
           value={formData.item_type}
           options={itemTypeOptions}
-          onSelect={(value) => setFormData({ ...formData, item_type: value })}
+          onSelect={(value) => setFormData({ ...formData, item_type: value, item_type_other: '' })}
         />
+
+        {/* Other — custom description field */}
+        {formData.item_type === 'other' && (
+          <Input
+            label="Describe your item *"
+            placeholder="e.g. antique piano, industrial equipment…"
+            value={formData.item_type_other}
+            onChangeText={(text) => setFormData({ ...formData, item_type_other: text })}
+            leftIcon="edit-3"
+            maxLength={120}
+          />
+        )}
 
         {/* Pickup Location */}
         <View style={styles.locationContainer}>
