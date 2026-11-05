@@ -13,6 +13,7 @@ import {
   Platform,
   ActivityIndicator,
   Modal,
+  ScrollView,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -176,7 +177,7 @@ export default function JobDetailsScreen() {
     if (!id || !isActive) return;
 
     // Seed from last-known DB position first (instant rendering).
-    locationAPI.getDriverLocation(id).then((res) => {
+    locationAPI.getDriverLocation(id as string).then((res) => {
       const loc = res?.data;
       if (loc?.lat != null) setDriverLiveLocation({ lat: loc.lat, lng: loc.lng });
     }).catch(() => {});
@@ -1554,6 +1555,18 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#22C55E',
     marginLeft: 4,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: COLORS.black,
+    flex: 1,
   },
   locationWaitBanner: {
     flexDirection: 'row',

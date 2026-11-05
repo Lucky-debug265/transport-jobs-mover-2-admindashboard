@@ -7,6 +7,7 @@ import {
   Alert,
   Image,
   ActivityIndicator,
+  ScrollView,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
@@ -312,7 +313,7 @@ export default function VerificationScreen() {
           value={phone}
           onChangeText={setPhone}
           keyboardType="phone-pad"
-          leftIcon={<Feather name="phone" size={18} color={COLORS.gray} />}
+          leftIcon="phone"
         />
         <Input
           label="Vehicle License Plate *"
@@ -320,7 +321,7 @@ export default function VerificationScreen() {
           value={licensePlate}
           onChangeText={setLicensePlate}
           autoCapitalize="characters"
-          leftIcon={<Feather name="hash" size={18} color={COLORS.gray} />}
+          leftIcon="hash"
         />
 
         {/* ── Documents ─────────────────────────────────────────────────── */}

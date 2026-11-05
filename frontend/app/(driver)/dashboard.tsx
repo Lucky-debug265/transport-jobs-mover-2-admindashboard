@@ -500,7 +500,7 @@ export default function DriverDashboard() {
                 >
                   <View style={[styles.notifIcon, !notif.read && { backgroundColor: COLORS.primary + '15' }]}>
                     <Feather
-                      name={getNotifIcon(notif.type)}
+                      name={getNotifIcon(notif.type) as any}
                       size={20}
                       color={!notif.read ? COLORS.primary : COLORS.gray}
                     />

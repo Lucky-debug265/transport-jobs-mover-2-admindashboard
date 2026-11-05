@@ -19,6 +19,7 @@ interface User {
   currency: string;
   currency_symbol: string;
   profile_photo?: string;
+  vehicle_photo?: string;
   rating?: number;
   vehicle_type?: string;
   bus_seats?: string;
@@ -31,7 +32,7 @@ interface AuthState {
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (data: any) => Promise<void>;
+  register: (data: any) => Promise<any>;
   adminLogin: (email: string, password: string) => Promise<any>;
   setSession: (token: string, user: User) => Promise<void>;
   logout: () => Promise<void>;

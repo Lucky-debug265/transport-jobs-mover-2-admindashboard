@@ -42,6 +42,9 @@ interface BlockedDriver {
   report_count: number;
 }
 
+// LateReport is an alias for Offender (unused state kept for compatibility)
+type LateReport = Offender;
+
 export default function LateReportsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();

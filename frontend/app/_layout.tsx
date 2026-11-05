@@ -61,7 +61,7 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style="light" backgroundColor={COLORS.primary} />
+      <StatusBar style="light" />
       <Stack
         screenOptions={{
           headerShown: false,

@@ -63,7 +63,9 @@
           "locationAlwaysAndWhenInUsePermission": "Share your location during an active move",
           "locationWhenInUsePermission": "Share your location to track driver progress"
         }
-      ]
+      ],
+      "expo-image",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true

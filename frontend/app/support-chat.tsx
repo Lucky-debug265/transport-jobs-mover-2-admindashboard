@@ -49,7 +49,7 @@ export default function SupportChatScreen() {
   const [sending, setSending] = useState(false);
   const [loading, setLoading] = useState(true);
   const [resolving, setResolving] = useState(false);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const pollRef = useRef<any>(null);
 
   const load = useCallback(async (scrollToEnd = false) => {
