@@ -8,7 +8,6 @@ import {
   RefreshControl,
   Modal,
   Dimensions,
-  Image,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';

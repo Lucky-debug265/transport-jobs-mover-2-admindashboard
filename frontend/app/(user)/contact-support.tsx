@@ -39,9 +39,9 @@ export default function ContactSupportScreen() {
           <View style={styles.iconCircle}>
             <Feather name="headphones" size={28} color={COLORS.primary} />
           </View>
-          <Text style={styles.heroTitle}>We're Here to Help</Text>
+          <Text style={styles.heroTitle}>{"We're Here to Help"}</Text>
           <Text style={styles.heroSubtitle}>
-            Email or call the Mover support team. For complaints about a specific job, use the "Report a Problem" button inside that job and chat with admin in Help & Feedback.
+            {"Email or call the Mover support team. For complaints about a specific job, use the \"Report a Problem\" button inside that job and chat with admin in Help & Feedback."}
           </Text>
         </View>
 

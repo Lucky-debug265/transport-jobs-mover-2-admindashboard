@@ -5,14 +5,13 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
-import { COLORS, SIZES } from '../../src/constants/theme';
+import { COLORS } from '../../src/constants/theme';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
@@ -24,7 +23,6 @@ export default function LoginScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const login = useAuthStore((state) => state.login);
-  const adminLogin = useAuthStore((state) => state.adminLogin);
   
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');

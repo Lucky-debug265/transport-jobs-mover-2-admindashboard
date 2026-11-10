@@ -141,8 +141,7 @@ export default function WalletScreen() {
         <View style={styles.infoCard}>
           <Feather name="info" size={20} color={COLORS.info} />
           <Text style={styles.infoText}>
-            Credits are automatically issued when a driver doesn't show up or a job is not completed.
-            You can use credits for future jobs or request a refund to your bank account.
+            {"Credits are automatically issued when a driver doesn't show up or a job is not completed. You can use credits for future jobs or request a refund to your bank account."}
           </Text>
         </View>
 

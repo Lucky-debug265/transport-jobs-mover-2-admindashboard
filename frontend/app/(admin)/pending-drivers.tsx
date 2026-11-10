@@ -5,7 +5,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
-import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
 
 const DEFAULT_DECLINE_REASON =

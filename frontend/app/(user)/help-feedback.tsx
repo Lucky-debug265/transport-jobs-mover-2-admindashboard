@@ -69,7 +69,7 @@ export default function HelpFeedbackScreen() {
           </View>
           <Text style={styles.introTitle}>Chat with Mover Admin</Text>
           <Text style={styles.introSubtitle}>
-            Start a new chat anytime, or open a job-specific dispute via "Report a Problem" on any job's details page. All threads are linked to the admin's support dashboard.
+            {'Start a new chat anytime, or open a job-specific dispute via "Report a Problem" on any job\'s details page. All threads are linked to the admin\'s support dashboard.'}
           </Text>
 
           <TouchableOpacity

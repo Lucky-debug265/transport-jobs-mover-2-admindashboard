@@ -5,14 +5,13 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
-import { COLORS, SIZES } from '../../src/constants/theme';
+import { COLORS } from '../../src/constants/theme';
 import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { authAPI } from '../../src/services/api';
@@ -115,7 +114,7 @@ export default function ForgotPasswordScreen() {
 
               <Text style={styles.title}>Forgot Password?</Text>
               <Text style={styles.subtitle}>
-                Enter your email address and we'll send you a 6-digit code to reset your password.
+                {"Enter your email address and we'll send you a 6-digit code to reset your password."}
               </Text>
 
               <View style={styles.form}>

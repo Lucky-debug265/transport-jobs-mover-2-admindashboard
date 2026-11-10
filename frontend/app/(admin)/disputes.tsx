@@ -9,9 +9,6 @@ import {
   Modal,
   Image,
   Alert,
-  TextInput,
-  Platform,
-  KeyboardAvoidingView,
   ScrollView,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';

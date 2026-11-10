@@ -544,7 +544,7 @@ export default function JobDetailsScreen() {
           <View style={styles.paymentOverlayContent}>
             <ActivityIndicator size="large" color={COLORS.primary} />
             <Text style={styles.paymentOverlayTitle}>Processing Payment...</Text>
-            <Text style={styles.paymentOverlaySubtext}>Please complete payment in the browser. We'll verify once you return.</Text>
+            <Text style={styles.paymentOverlaySubtext}>{"Please complete payment in the browser. We'll verify once you return."}</Text>
           </View>
         </View>
       )}
@@ -1123,7 +1123,7 @@ export default function JobDetailsScreen() {
               </View>
               <View style={styles.lateOptionTextWrap}>
                 <Text style={styles.lateOptionTitle}>Contact Driver</Text>
-                <Text style={styles.lateOptionDesc}>View driver's contact details</Text>
+                <Text style={styles.lateOptionDesc}>{"View driver's contact details"}</Text>
               </View>
               <Feather name="chevron-right" size={20} color={COLORS.gray} />
             </TouchableOpacity>

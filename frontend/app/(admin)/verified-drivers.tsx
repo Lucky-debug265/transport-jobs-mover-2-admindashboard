@@ -1,11 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput, Modal, Image, Linking, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, Alert, TextInput, Modal, Image, Linking } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
-import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
 
 export default function VerifiedDriversScreen() {
@@ -277,7 +276,7 @@ export default function VerifiedDriversScreen() {
                   <Text style={styles.detailSectionTitle}>Verification Documents</Text>
                   {selectedDriver.verification_docs?.license && (
                     <View style={{ marginBottom: 12 }}>
-                      <Text style={styles.detailDocLabel}>Driver's License</Text>
+                      <Text style={styles.detailDocLabel}>{"Driver's License"}</Text>
                       <Image source={{ uri: selectedDriver.verification_docs.license }} style={styles.detailDocImage} />
                     </View>
                   )}

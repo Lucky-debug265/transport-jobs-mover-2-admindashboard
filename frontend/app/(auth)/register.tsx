@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
   Modal,
   ScrollView,
 } from 'react-native';
