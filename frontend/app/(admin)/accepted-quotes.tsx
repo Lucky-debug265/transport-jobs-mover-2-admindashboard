@@ -297,12 +297,14 @@ export default function AcceptedQuotesScreen() {
             {quote.job && (
               <View style={styles.jobDetails}>
                 <Text style={styles.jobDetailsTitle}>Job Details</Text>
-                <Text style={styles.jobLocation}>
-                  <Feather name="map-pin" size={12} color={COLORS.gray} /> {quote.job.pickup_location}
-                </Text>
-                <Text style={styles.jobLocation}>
-                  <Feather name="flag" size={12} color={COLORS.gray} /> {quote.job.dropoff_location}
-                </Text>
+                <View style={styles.jobLocationRow}>
+                  <Feather name="map-pin" size={12} color={COLORS.gray} />
+                  <Text style={styles.jobLocation}>{quote.job.pickup_location}</Text>
+                </View>
+                <View style={styles.jobLocationRow}>
+                  <Feather name="flag" size={12} color={COLORS.gray} />
+                  <Text style={styles.jobLocation}>{quote.job.dropoff_location}</Text>
+                </View>
               </View>
             )}
           </View>
@@ -604,10 +606,16 @@ const styles = StyleSheet.create({
     color: COLORS.darkGray,
     marginBottom: 8,
   },
+  jobLocationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 4,
+  },
   jobLocation: {
+    flex: 1,
     fontSize: 13,
     color: COLORS.gray,
-    marginBottom: 4,
   },
   emptyState: {
     alignItems: 'center',

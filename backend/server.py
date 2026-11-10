@@ -1,809 +1,79 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form, Request, Query, Body, WebSocket, WebSocketDisconnect
+"""Mover API — slim orchestrator.
+
+All shared utilities (db, auth, email, exchange rates, models, etc.) live in
+their own modules under /app/backend/.  This file wires everything together,
+mounts the APIRouter, and runs the APScheduler background jobs.
+"""
+# ── Standard-library & third-party imports ────────────────────────────────
+from fastapi import (
+    FastAPI, APIRouter, HTTPException, Depends, UploadFile, File, Form,
+    Request, Query, Body, WebSocket, WebSocketDisconnect,
+)
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import HTMLResponse, StreamingResponse
-from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from slowapi import Limiter
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
-import os
-import logging
-import io
-import zipfile
-from pathlib import Path
+from motor.motor_asyncio import AsyncIOMotorClient
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from bson import ObjectId
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional, Dict, Any
-import uuid
+import os, io, zipfile, json, math, asyncio, random, logging, secrets
+import uuid, hmac, hashlib, base64
 from datetime import datetime, timedelta
+from pathlib import Path
 import jwt
 import bcrypt
 import httpx
-import hmac
-import hashlib
-import base64
-from bson import ObjectId
-import json
-import math
-import smtplib
-import ssl
-import socket
-import secrets
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
-import asyncio
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
-ROOT_DIR = Path(__file__).parent
-# Only load `.env` when MONGO_URL isn't already provided by the environment.
-# In production (Atlas / Kubernetes) the platform injects secrets directly,
-# so re-parsing a stale local `.env` would clobber them. In development the
-# variable is absent, so the local `.env` is loaded as before.
-if not os.environ.get("MONGO_URL"):
-    load_dotenv(ROOT_DIR / '.env')
+# ── Internal utility modules ──────────────────────────────────────────────
+from config import (
+    MONGO_URL, DB_NAME, JWT_SECRET, JWT_ALGORITHM,
+    PAYSTACK_SECRET_KEY, PAYSTACK_PUBLIC_KEY, APP_COMMISSION_RATE,
+    SMTP_SERVER, SMTP_PORT, SMTP_USE_SSL,
+    SMTP_INFO_USERNAME, SMTP_INFO_PASSWORD,
+    SMTP_SUPPORT_USERNAME, SMTP_SUPPORT_PASSWORD,
+    SMTP_REPLY_TO, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM_NAME,
+    GPS_TOLERANCE_M, NOMINATIM_URL, NOMINATIM_HEADERS, limiter,
+)
+from database import db, client, _user_col, _find_by_email, _migrate_drivers_to_separate_collection
+from auth_utils import (
+    security,
+    get_password_hash, verify_password,
+    create_access_token, create_user_session_token, get_current_user,
+    _authenticate_ws_token,
+    _load_jwt_state_from_db, rotate_jwt_secret_if_due,
+    _jwt_state, JWT_ROTATION_INTERVAL, JWT_ROTATION_GRACE,
+    get_jwt_signing_secret, _iter_jwt_verification_secrets,
+    USER_SESSION_DURATION,
+)
+from email_utils import send_email, email_template
+from exchange_rates import (
+    convert_to_zar, convert_from_zar, get_all_rates_to_zar, _RATES_CACHE,
+)
+from utils import serialize_doc, geocode_address, haversine_distance_m
+from websocket_manager import ws_manager, WSConnectionManager
+from models import (
+    UserRegister, UserLogin, DriverVerification, FleetRegistration,
+    JobCreate, JobUpdate, QuoteCreate, QuoteUpdate, ChatMessage,
+    WithdrawalRequest, RefundRequest, WalletRefundRequest, BankDetails,
+    AdminCreate, SuggestionCreate, DriverRating,
+    ForgotPasswordRequest, ResetPasswordRequest,
+    EmailVerifyRequest, EmailResendRequest,
+    GoogleSessionRequest, GoogleCompleteRequest,
+    AdminChangePasswordRequest, ProfileUpdate,
+    GeneralChatCreate, DeclineDriverBody,
+)
+from data.countries import COUNTRIES_DATA
 
-# MongoDB connection — prefer the deployment-standard MONGO_URL (Atlas
-# platform / Kubernetes secret) and fall back to the legacy MONGODB_URI
-# env var that older local `.env` files used.
-mongo_url = os.environ.get("MONGO_URL") or os.environ["MONGODB_URI"]
-client = AsyncIOMotorClient(mongo_url)
-# DB name — strict env read (no hardcoded fallback) so production Atlas
-# clusters are never accidentally routed to a stray "mover_db" database.
-db = client[os.environ["DB_NAME"]]
+logger = logging.getLogger(__name__)
 
-# ── Collection routing helpers ─────────────────────────────────────────────
-def _user_col(user_type: str):
-    """Return the correct Motor collection for the given account type."""
-    return db.drivers if user_type == "driver" else db.users
-
-
-async def _find_by_email(email: str):
-    """Lookup an account by email, checking users first then drivers."""
-    doc = await db.users.find_one({"email": email})
-    if doc is None:
-        doc = await db.drivers.find_one({"email": email})
-    return doc
-
-
-async def _migrate_drivers_to_separate_collection():
-    """
-    One-time idempotent startup migration: move all user_type=driver documents
-    from db.users into db.drivers and remove them from db.users.
-    """
-    count = await db.users.count_documents({"user_type": "driver"})
-    if count == 0:
-        return
-    logger.info(f"[migration] Moving {count} driver document(s) from db.users → db.drivers …")
-    drivers = await db.users.find({"user_type": "driver"}).to_list(None)
-    for drv in drivers:
-        existing = await db.drivers.find_one({"_id": drv["_id"]})
-        if not existing:
-            await db.drivers.insert_one(drv)
-        await db.users.delete_one({"_id": drv["_id"]})
-    logger.info(f"[migration] Complete — {count} driver(s) moved to db.drivers.")
-JWT_SECRET = os.environ["JWT_SECRET"]
-JWT_ALGORITHM = "HS256"
-PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
-PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
-APP_COMMISSION_RATE = 0.08  # 8%
-
-# SMTP configuration — supports BOTH a transactional mailbox (info@) and a
-# support mailbox (support@). The `category` argument on send_email picks
-# the right credentials; Reply-To always points to support so users land in
-# the support inbox when they hit "reply".
-SMTP_SERVER = os.environ.get("SMTP_SERVER", "smtp.gmail.com")
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "false").lower() in ("1", "true", "yes")
-SMTP_INFO_USERNAME = os.environ.get("SMTP_INFO_USERNAME") or os.environ.get("SMTP_USERNAME", "")
-SMTP_INFO_PASSWORD = os.environ.get("SMTP_INFO_PASSWORD") or os.environ.get("SMTP_PASSWORD", "")
-SMTP_SUPPORT_USERNAME = os.environ.get("SMTP_SUPPORT_USERNAME") or SMTP_INFO_USERNAME
-SMTP_SUPPORT_PASSWORD = os.environ.get("SMTP_SUPPORT_PASSWORD") or SMTP_INFO_PASSWORD
-SMTP_REPLY_TO = os.environ.get("SMTP_REPLY_TO") or SMTP_SUPPORT_USERNAME
-# Back-compat aliases (other code may still reference these)
-SMTP_USERNAME = SMTP_INFO_USERNAME
-SMTP_PASSWORD = SMTP_INFO_PASSWORD
-SMTP_FROM_NAME = os.environ.get("SMTP_FROM_NAME", "Mover")
-
-# Create the main app
-limiter = Limiter(key_func=get_remote_address)
+# ── App + router ──────────────────────────────────────────────────────────
 app = FastAPI(title="Mover API")
 app.state.limiter = limiter
 app.add_middleware(SlowAPIMiddleware)
 api_router = APIRouter(prefix="/api")
-security = HTTPBearer(auto_error=False)
-
-# Configure logging
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
-
-# ============== WEBSOCKET CONNECTION MANAGER ==============
-# Real-time chat broadcast layer. This is ADDITIVE to the existing REST
-# endpoints — REST still handles auth, persistence, notifications, and
-# unread counters. After each successful message insert we call
-# `ws_manager.broadcast(room, payload)` so any connected client instantly
-# receives the new message and can skip a poll.
-#
-# Rooms are namespaced strings, e.g. "job:<jobId>" or "support:<chatId>".
-class WSConnectionManager:
-    def __init__(self):
-        # room -> set of connected WebSockets
-        self.rooms: Dict[str, set] = {}
-        self._lock = asyncio.Lock()
-
-    async def connect(self, room: str, websocket: WebSocket):
-        await websocket.accept()
-        async with self._lock:
-            self.rooms.setdefault(room, set()).add(websocket)
-
-    async def disconnect(self, room: str, websocket: WebSocket):
-        async with self._lock:
-            if room in self.rooms:
-                self.rooms[room].discard(websocket)
-                if not self.rooms[room]:
-                    self.rooms.pop(room, None)
-
-    async def broadcast(self, room: str, payload: dict):
-        """Fire-and-forget broadcast. Never raises — dropped sockets are pruned."""
-        conns = list(self.rooms.get(room, ()))
-        if not conns:
-            return
-        dead = []
-        for ws in conns:
-            try:
-                await ws.send_json(payload)
-            except Exception:
-                dead.append(ws)
-        if dead:
-            async with self._lock:
-                for ws in dead:
-                    self.rooms.get(room, set()).discard(ws)
-
-
-ws_manager = WSConnectionManager()
-
-
-def _authenticate_ws_token(token: str) -> Optional[dict]:
-    """Decode a JWT provided via the WebSocket `?token=` query param.
-    Uses the same rotation-aware verification chain as REST requests."""
-    if not token:
-        return None
-    for secret in _iter_jwt_verification_secrets():
-        try:
-            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
-            user_id = payload.get("user_id")
-            if not user_id:
-                return None
-            return {"user_id": user_id, "user_type": payload.get("user_type")}
-        except jwt.ExpiredSignatureError:
-            return None
-        except jwt.InvalidTokenError:
-            continue
-    return None
-
-
-
-# ============== HELPER FUNCTIONS ==============
-# GPS / Geocoding settings (Phase 2)
-GPS_TOLERANCE_M = 200  # meters
-NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
-NOMINATIM_HEADERS = {"User-Agent": "Mover-App/1.0 (support@mover.app)"}
-_geocode_cache: dict = {}
-
-
-async def geocode_address(address: str) -> Optional[dict]:
-    """Convert a text address to {lat, lng} via OpenStreetMap Nominatim. Cached in-memory."""
-    if not address or not isinstance(address, str):
-        return None
-    key = address.strip().lower()
-    if key in _geocode_cache:
-        return _geocode_cache[key]
-    try:
-        async with httpx.AsyncClient(timeout=8.0, headers=NOMINATIM_HEADERS) as client:
-            r = await client.get(NOMINATIM_URL, params={"q": address, "format": "json", "limit": 1})
-            if r.status_code == 200:
-                data = r.json()
-                if data and isinstance(data, list):
-                    coords = {"lat": float(data[0]["lat"]), "lng": float(data[0]["lon"])}
-                    _geocode_cache[key] = coords
-                    return coords
-    except Exception as e:
-        logger.warning(f"Geocoding failed for '{address}': {e}")
-    _geocode_cache[key] = None
-    return None
-
-
-def haversine_distance_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    """Great-circle distance in meters between two GPS points."""
-    R = 6371000.0  # Earth radius in meters
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    dphi = math.radians(lat2 - lat1)
-    dlambda = math.radians(lng2 - lng1)
-    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
-    return 2 * R * math.asin(math.sqrt(a))
-
-
-def get_password_hash(password: str) -> str:
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-
-def verify_password(plain_password: str, hashed_password: str) -> bool:
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
-
-def create_access_token(data: dict, expires_delta: timedelta = timedelta(days=7)):
-    to_encode = data.copy()
-    expire = datetime.utcnow() + expires_delta
-    to_encode.update({"exp": expire})
-    # Always sign with the CURRENT secret from the runtime rotation state.
-    # See `_jwt_state` / `get_jwt_signing_secret` below — during a grace
-    # window the previous secret is still accepted for verification.
-    secret = get_jwt_signing_secret()
-    return jwt.encode(to_encode, secret, algorithm=JWT_ALGORITHM)
-
-
-# How long user & driver sessions last before the app forces a fresh login.
-# Admin sessions deliberately stay at the shorter 7-day default of
-# `create_access_token` because admin credentials carry higher blast radius.
-USER_SESSION_DURATION = timedelta(days=90)
-
-
-async def create_user_session_token(user: dict) -> str:
-    """Build a 90-day session token for a user or driver.
-
-    Embeds the user's current `token_version` into the payload so that the
-    "Log out from all devices" action can invalidate every outstanding
-    token by simply incrementing `token_version` in the user document —
-    no server-side token blacklist required.
-    """
-    token_version = int(user.get("token_version") or 0)
-    return create_access_token(
-        {
-            "user_id": str(user["_id"]),
-            "user_type": user["user_type"],
-            "tv": token_version,
-        },
-        expires_delta=USER_SESSION_DURATION,
-    )
-
-
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)):
-    if not credentials:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    token = credentials.credentials
-    # Try the current signing secret first; fall back to the previous one if
-    # we're still inside the grace window after a rotation. This lets tokens
-    # issued moments before the rotation continue to work until they expire
-    # naturally. Grace is sized to match the max user-session lifetime
-    # (90 days) so long-lived mobile sessions survive scheduled rotations.
-    for secret in _iter_jwt_verification_secrets():
-        try:
-            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
-            user_id = payload.get("user_id")
-            user_type = payload.get("user_type")
-            if not user_id:
-                raise HTTPException(status_code=401, detail="Invalid token")
-
-            # Enforce `token_version` for user/driver sessions so that the
-            # "Log out from all devices" action in profile actually revokes
-            # every outstanding token. Admin tokens don't carry a version
-            # claim (shorter 7-day lifetime makes blast radius acceptable).
-            if user_type in ("user", "driver"):
-                try:
-                    user_doc = await _user_col(user_type).find_one(
-                        {"_id": ObjectId(user_id)},
-                        {"token_version": 1},
-                    )
-                except Exception:
-                    user_doc = None
-                if not user_doc:
-                    raise HTTPException(status_code=401, detail="Invalid token")
-                payload_tv = int(payload.get("tv") or 0)
-                current_tv = int(user_doc.get("token_version") or 0)
-                if payload_tv < current_tv:
-                    # Token was issued before a global sign-out; force a
-                    # fresh login. 401 lets the client fall back to the
-                    # login screen naturally.
-                    raise HTTPException(
-                        status_code=401,
-                        detail="Session revoked. Please sign in again.",
-                    )
-
-            return {"user_id": user_id, "user_type": user_type}
-        except jwt.ExpiredSignatureError:
-            raise HTTPException(status_code=401, detail="Token expired")
-        except jwt.InvalidTokenError:
-            # Wrong secret — try the next one in the chain.
-            continue
-    # No secret in the chain could verify the token — reject.
-    raise HTTPException(status_code=401, detail="Invalid token")
-
-
-# ---------- JWT secret rotation state ----------
-# Persisted in Mongo (`secrets` collection, doc key='jwt_secret') so a
-# container restart doesn't reset the schedule and doesn't invalidate every
-# outstanding token by re-reading the .env value. Rotation cadence: every
-# 30 days; the previous secret is retained for 90 days — matching the max
-# user/driver session lifetime so a scheduled rotation never kicks a
-# phone-logged-in user back to the login screen prematurely.
-JWT_ROTATION_INTERVAL = timedelta(days=30)
-JWT_ROTATION_GRACE = timedelta(days=90)
-
-_jwt_state: dict = {
-    "current": JWT_SECRET,
-    "previous": None,          # string or None
-    "rotated_at": None,        # datetime when we last rotated
-    "grace_until": None,       # datetime after which `previous` stops being accepted
-}
-
-
-def get_jwt_signing_secret() -> str:
-    """Return the secret used to SIGN new tokens (always the current one)."""
-    return _jwt_state["current"]
-
-
-def _iter_jwt_verification_secrets():
-    """Yield secrets in the order they should be tried for VERIFICATION:
-    current first, then previous (only if still inside the grace window)."""
-    yield _jwt_state["current"]
-    prev = _jwt_state.get("previous")
-    grace_until = _jwt_state.get("grace_until")
-    if prev and grace_until and datetime.utcnow() < grace_until:
-        yield prev
-
-
-async def _load_jwt_state_from_db():
-    """On startup, hydrate `_jwt_state` from Mongo so rotations survive
-    container restarts. First-time boot uses the .env value and stamps
-    `rotated_at = now` so we don't immediately rotate on the next tick."""
-    try:
-        doc = await db.secrets.find_one({"key": "jwt_secret"})
-    except Exception as e:
-        logger.warning(f"_load_jwt_state_from_db: read failed: {e}")
-        return
-    now = datetime.utcnow()
-    if doc:
-        _jwt_state["current"] = doc.get("current") or JWT_SECRET
-        _jwt_state["previous"] = doc.get("previous")
-        _jwt_state["rotated_at"] = doc.get("rotated_at") or now
-        gu = doc.get("grace_until")
-        _jwt_state["grace_until"] = gu if isinstance(gu, datetime) else None
-        logger.info(
-            f"JWT state loaded: rotated_at={_jwt_state['rotated_at']} "
-            f"grace_until={_jwt_state['grace_until']}"
-        )
-    else:
-        # First boot with this feature — persist the .env value as current.
-        _jwt_state["current"] = JWT_SECRET
-        _jwt_state["previous"] = None
-        _jwt_state["rotated_at"] = now
-        _jwt_state["grace_until"] = None
-        try:
-            await db.secrets.update_one(
-                {"key": "jwt_secret"},
-                {"$set": {
-                    "key": "jwt_secret",
-                    "current": JWT_SECRET,
-                    "previous": None,
-                    "rotated_at": now,
-                    "grace_until": None,
-                }},
-                upsert=True,
-            )
-            logger.info("JWT state initialized on first boot")
-        except Exception as e:
-            logger.error(f"Failed to persist initial JWT state: {e}")
-
-
-async def rotate_jwt_secret_if_due():
-    """Daily job: if `rotated_at` is older than JWT_ROTATION_INTERVAL,
-    rotate the JWT secret. Previous secret is retained for JWT_ROTATION_GRACE
-    days so tokens signed before rotation continue to work.
-    Safe to call more often — no-op if not yet due."""
-    try:
-        now = datetime.utcnow()
-        rotated_at = _jwt_state.get("rotated_at") or (now - JWT_ROTATION_INTERVAL - timedelta(days=1))
-        if now - rotated_at < JWT_ROTATION_INTERVAL:
-            return  # Not due yet.
-
-        new_secret = secrets.token_urlsafe(48)
-        old_current = _jwt_state["current"]
-
-        _jwt_state["previous"] = old_current
-        _jwt_state["current"] = new_secret
-        _jwt_state["rotated_at"] = now
-        _jwt_state["grace_until"] = now + JWT_ROTATION_GRACE
-
-        try:
-            await db.secrets.update_one(
-                {"key": "jwt_secret"},
-                {"$set": {
-                    "current": new_secret,
-                    "previous": old_current,
-                    "rotated_at": now,
-                    "grace_until": now + JWT_ROTATION_GRACE,
-                }},
-                upsert=True,
-            )
-        except Exception as e:
-            # Rollback in-memory if persistence failed so we don't diverge.
-            _jwt_state["current"] = old_current
-            _jwt_state["previous"] = None
-            _jwt_state["rotated_at"] = rotated_at
-            _jwt_state["grace_until"] = None
-            logger.error(f"JWT rotation persistence FAILED — rolled back: {e}")
-            return
-
-        await db.audit_logs.insert_one({
-            "actor_id": "system",
-            "actor_type": "system",
-            "action": "jwt_secret_rotated",
-            "entity": "secret",
-            "entity_id": "jwt_secret",
-            "details": {
-                "rotated_at": now.isoformat(),
-                "grace_until": (now + JWT_ROTATION_GRACE).isoformat(),
-            },
-            "created_at": now,
-        })
-        logger.info(
-            f"JWT secret rotated. Previous secret honoured until {now + JWT_ROTATION_GRACE}"
-        )
-    except Exception as e:
-        logger.exception(f"rotate_jwt_secret_if_due failed: {e}")
-
-
-
-def serialize_doc(doc):
-    if doc is None:
-        return None
-    doc = dict(doc)
-    if '_id' in doc:
-        doc['id'] = str(doc['_id'])
-        del doc['_id']
-    return doc
-
-async def send_email(to_email: str, subject: str, html_body: str, category: str = "transactional") -> bool:
-    """Send email via SMTP with 3-attempt retry on transient failures.
-
-    `category` selects which mailbox we send from:
-      - "transactional" (default) → info@…   (welcome, password reset, payment,
-        status updates, driver approval/decline).
-      - "support" → support@…  (admin replies, dispute chat notifications).
-
-    Reply-To always points to SMTP_REPLY_TO (support@) so users land in the
-    support inbox when they reply, regardless of which mailbox sent it.
-
-    Returns True on success, False if all retries fail. Callers that need
-    at-least-once semantics (e.g. the notification-email sweeper) must gate
-    their side-effects on this return value.
-    """
-    # Pick credentials based on category.
-    if category == "support":
-        from_addr = SMTP_SUPPORT_USERNAME
-        username = SMTP_SUPPORT_USERNAME
-        password = SMTP_SUPPORT_PASSWORD
-    else:
-        from_addr = SMTP_INFO_USERNAME
-        username = SMTP_INFO_USERNAME
-        password = SMTP_INFO_PASSWORD
-
-    # Sanity check — if credentials aren't configured, log and bail
-    # gracefully without raising (preserves prior best-effort behaviour).
-    if not username or not password:
-        logger.error(f"SMTP credentials missing for category={category}; skipping email to {to_email}")
-        return False
-
-    def _send():
-        msg = MIMEMultipart('alternative')
-        msg['Subject'] = subject
-        msg['From'] = f"{SMTP_FROM_NAME} <{from_addr}>"
-        msg['To'] = to_email
-        if SMTP_REPLY_TO:
-            msg['Reply-To'] = SMTP_REPLY_TO
-        html_part = MIMEText(html_body, 'html')
-        msg.attach(html_part)
-        if SMTP_USE_SSL:
-            # Port 465 — implicit TLS, no starttls.
-            with smtplib.SMTP_SSL(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
-                server.login(username, password)
-                server.sendmail(from_addr, to_email, msg.as_string())
-        else:
-            # Port 587 / 25 — explicit TLS via starttls.
-            with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=20) as server:
-                server.starttls()
-                server.login(username, password)
-                server.sendmail(from_addr, to_email, msg.as_string())
-
-    # Retry policy: 3 attempts with 1s / 2s / 5s back-off. We only retry on
-    # transient network/SSL errors — permanent errors (auth failure, bad
-    # recipient) are surfaced immediately so we don't stall the sweeper.
-    delays = [1.0, 2.0, 5.0]
-    last_exc: Optional[Exception] = None
-    for attempt in range(3):
-        try:
-            await asyncio.get_event_loop().run_in_executor(None, _send)
-            logger.info(f"Email sent via {category} mailbox to {to_email}: {subject}")
-            return True
-        except (
-            ssl.SSLError,
-            smtplib.SMTPServerDisconnected,
-            smtplib.SMTPConnectError,
-            ConnectionResetError,
-            ConnectionError,
-            TimeoutError,
-            socket.timeout,
-            OSError,
-        ) as e:
-            last_exc = e
-            logger.warning(
-                f"Transient SMTP failure to {to_email} (attempt {attempt + 1}/3): {e}"
-            )
-            if attempt < 2:
-                await asyncio.sleep(delays[attempt])
-            continue
-        except smtplib.SMTPResponseException as e:
-            # 4xx codes are transient; 5xx are permanent.
-            last_exc = e
-            code = getattr(e, "smtp_code", 0)
-            if 400 <= code < 500 and attempt < 2:
-                logger.warning(
-                    f"Transient SMTP {code} to {to_email} (attempt {attempt + 1}/3): {e}"
-                )
-                await asyncio.sleep(delays[attempt])
-                continue
-            logger.error(f"Permanent SMTP {code} to {to_email}: {e}")
-            return False
-        except Exception as e:
-            # Anything else — treat as permanent (bad payload, coding error).
-            logger.error(f"Failed to send email to {to_email}: {e}")
-            return False
-
-    logger.error(
-        f"Failed to send email to {to_email} after 3 attempts: {last_exc}"
-    )
-    return False
-
-
-def email_template(title: str, body: str, cta_text: str = "", cta_url: str = "") -> str:
-    """Generate HTML email template with Mover branding."""
-    cta_html = ""
-    if cta_text and cta_url:
-        cta_html = f'<a href="{cta_url}" style="display:inline-block;padding:12px 24px;background:#16A34A;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;margin-top:16px;">{cta_text}</a>'
-    return f"""
-    <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;background:#f9fafb;padding:0;">
-        <div style="background:#16A34A;padding:24px;text-align:center;">
-            <h1 style="color:#fff;margin:0;font-size:28px;">Mover</h1>
-        </div>
-        <div style="padding:32px 24px;background:#fff;">
-            <h2 style="color:#111827;margin-top:0;">{title}</h2>
-            <div style="color:#374151;font-size:15px;line-height:1.6;">{body}</div>
-            <div style="text-align:center;margin-top:24px;">{cta_html}</div>
-        </div>
-        <div style="padding:16px 24px;text-align:center;color:#6b7280;font-size:12px;">
-            <p>&copy; 2025 Mover. All rights reserved.</p>
-        </div>
-    </div>
-    """
-
-# ============== COUNTRIES AND CURRENCIES DATA ==============
-# Country → currency + provinces lookup. Extracted to `data/countries.py`
-# as the first step of the routers split so external modules (e.g.
-# `routers/countries.py`) can share a single source of truth without
-# importing this monolith. This re-export keeps every existing
-# `COUNTRIES_DATA[...]` reference inside server.py working unchanged.
-from data.countries import COUNTRIES_DATA  # noqa: E402
-
-
-# ============== EXCHANGE RATE HELPER ==============
-# Live rates fetched from open.er-api.com (free, key-less). Cached in-process for
-# 1 hour. All conversions go through ZAR (the platform billing currency) so the
-# helper always returns "1 <currency> = X ZAR". A missing currency returns 1.0.
-
-_RATES_CACHE: Dict[str, Any] = {"fetched_at": 0, "to_zar": {"ZAR": 1.0}}
-
-
-async def _refresh_rates_if_stale() -> None:
-    """Hit the free ExchangeRate-API community endpoint once per hour."""
-    import time as _time
-    now = _time.time()
-    if now - _RATES_CACHE["fetched_at"] < 3600 and "ZAR" in _RATES_CACHE["to_zar"] and len(_RATES_CACHE["to_zar"]) > 1:
-        return
-    try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.get("https://open.er-api.com/v6/latest/USD")
-            if resp.status_code == 200:
-                data = resp.json()
-                rates_usd = data.get("rates", {}) or {}
-                usd_per_zar = rates_usd.get("ZAR")
-                if isinstance(usd_per_zar, (int, float)) and usd_per_zar > 0:
-                    to_zar = {"ZAR": 1.0}
-                    for code, r_usd in rates_usd.items():
-                        if not isinstance(r_usd, (int, float)) or r_usd <= 0:
-                            continue
-                        to_zar[code] = usd_per_zar / r_usd
-                    _RATES_CACHE["to_zar"] = to_zar
-                    _RATES_CACHE["fetched_at"] = now
-    except Exception as e:
-        logger.warning(f"Exchange rate fetch failed, keeping previous cache: {e}")
-
-
-async def convert_to_zar(amount: float, from_currency: str) -> float:
-    """Convert an amount from any currency to ZAR. Returns the same amount if
-    the currency is already ZAR or unknown (so we never silently zero-out)."""
-    if not amount:
-        return 0.0
-    code = (from_currency or "ZAR").upper()
-    if code == "ZAR":
-        return float(amount)
-    await _refresh_rates_if_stale()
-    rate = _RATES_CACHE["to_zar"].get(code)
-    if not rate or rate <= 0:
-        return float(amount)
-    return float(amount) * float(rate)
-
-
-async def convert_from_zar(amount_zar: float, to_currency: str) -> float:
-    """Convert a ZAR amount to any target currency."""
-    if not amount_zar:
-        return 0.0
-    code = (to_currency or "ZAR").upper()
-    if code == "ZAR":
-        return float(amount_zar)
-    await _refresh_rates_if_stale()
-    rate = _RATES_CACHE["to_zar"].get(code)
-    if not rate or rate <= 0:
-        return float(amount_zar)
-    return float(amount_zar) / float(rate)
-
-
-async def get_all_rates_to_zar() -> Dict[str, float]:
-    await _refresh_rates_if_stale()
-    return dict(_RATES_CACHE["to_zar"])
-
-# ============== PYDANTIC MODELS ==============
-class UserRegister(BaseModel):
-    full_name: str
-    surname: str
-    email: EmailStr
-    physical_address: str
-    country: str
-    province: str
-    password: str
-    user_type: str  # 'user' or 'driver'
-    terms_accepted: bool
-    phone: Optional[str] = None
-
-class UserLogin(BaseModel):
-    email: EmailStr
-    password: str
-
-class DriverVerification(BaseModel):
-    vehicle_type: str
-    bus_seats: Optional[str] = None
-    bakkie_size: Optional[str] = None
-    license_doc: Optional[str] = None      # base64 — optional for partial saves
-    roadworthy_doc: Optional[str] = None   # base64
-    police_clearance_doc: Optional[str] = None  # base64
-    id_doc: Optional[str] = None           # base64
-    profile_photo: Optional[str] = None    # base64
-    phone: Optional[str] = None
-    license_plate: Optional[str] = None
-    vehicle_photo: Optional[str] = None    # base64
-
-class FleetRegistration(BaseModel):
-    company_name: str
-    cipc: str
-    vehicles_count: int
-    vehicle_types: List[str]
-
-class JobCreate(BaseModel):
-    item_type: str  # rubble_removal, furniture_moving, long_distance, boxes, construction_materials, office_equipment, people, other
-    pickup_location: str
-    pickup_lat: Optional[float] = None
-    pickup_lng: Optional[float] = None
-    dropoff_location: str
-    dropoff_lat: Optional[float] = None
-    dropoff_lng: Optional[float] = None
-    pickup_date: str
-    pickup_time: str
-    vehicle_type: str  # van, truck, bus, small_vehicle, bakkie
-    bus_seats: Optional[str] = None
-    bakkie_size: Optional[str] = None
-    additional_info: Optional[str] = None
-    is_fragile: bool = False
-    photos: List[str] = []  # base64 encoded
-    # Bus / Small Vehicle specific fields
-    trip_type: Optional[str] = None  # short_trip, long_distance
-    number_of_people: Optional[str] = None
-    trip_direction: Optional[str] = None  # one_way, return
-    travel_days: Optional[str] = None
-    return_date: Optional[str] = None
-    special_requests: Optional[str] = None
-
-class JobUpdate(BaseModel):
-    item_type: Optional[str] = None
-    pickup_location: Optional[str] = None
-    pickup_lat: Optional[float] = None
-    pickup_lng: Optional[float] = None
-    dropoff_location: Optional[str] = None
-    dropoff_lat: Optional[float] = None
-    dropoff_lng: Optional[float] = None
-    pickup_date: Optional[str] = None
-    pickup_time: Optional[str] = None
-    vehicle_type: Optional[str] = None
-    bus_seats: Optional[str] = None
-    bakkie_size: Optional[str] = None
-    additional_info: Optional[str] = None
-    is_fragile: Optional[bool] = None
-    photos: Optional[List[str]] = None
-    # Bus / Small Vehicle specific fields (mirror JobCreate so an "edit" round
-    # trip never loses information that was set during creation).
-    trip_type: Optional[str] = None
-    number_of_people: Optional[str] = None
-    trip_direction: Optional[str] = None
-    travel_days: Optional[str] = None
-    return_date: Optional[str] = None
-    special_requests: Optional[str] = None
-
-class QuoteCreate(BaseModel):
-    job_id: str
-    amount: float
-    message: Optional[str] = None
-    # Optional labour headcount — the number of extra people the driver is
-    # bringing to help with the job. Surfaced to the customer alongside the
-    # quote so they can factor manpower into their decision. 0/None means
-    # "just the driver".
-    labour: Optional[int] = None
-
-class QuoteUpdate(BaseModel):
-    amount: float
-    message: Optional[str] = None
-    labour: Optional[int] = None
-
-class ChatMessage(BaseModel):
-    job_id: str
-    message: str
-
-class WithdrawalRequest(BaseModel):
-    amount: float
-
-class RefundRequest(BaseModel):
-    job_id: str
-    reason: str
-
-class WalletRefundRequest(BaseModel):
-    bank_name: str
-    account_holder: str
-    account_number: str
-    branch_code: Optional[str] = None
-
-class BankDetails(BaseModel):
-    bank_name: str
-    account_number: str
-    account_holder: str
-    branch_code: Optional[str] = None
-
-class AdminCreate(BaseModel):
-    email: EmailStr
-    password: str
-    role: str  # support, finance, full_access
-
-class SuggestionCreate(BaseModel):
-    message: str
-    suggestion_type: str  # suggestion or complaint
-
-class DriverRating(BaseModel):
-    rating: int  # 1-5
-    comment: Optional[str] = None
-
-class ForgotPasswordRequest(BaseModel):
-    email: str
-
-class ResetPasswordRequest(BaseModel):
-    email: str
-    code: str
-    new_password: str
-
 
 # ============== AUTH ENDPOINTS ==============
 @api_router.post("/auth/register")
@@ -908,15 +178,6 @@ async def register(request: Request, data: UserRegister):
 
 
 # ─── Email verification ─────────────────────────────────────────────────
-class EmailVerifyRequest(BaseModel):
-    email: EmailStr
-    code: str
-
-
-class EmailResendRequest(BaseModel):
-    email: EmailStr
-
-
 @api_router.post("/auth/verify-email")
 @limiter.limit("10/minute")
 async def verify_email(request: Request, data: EmailVerifyRequest):
@@ -1125,23 +386,6 @@ def build_session_user_payload(user: dict) -> dict:
 # details every Mover account needs (role, country, province, terms).
 EMERGENT_SESSION_DATA_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 GOOGLE_SIGNUP_TICKET_TTL = timedelta(minutes=30)
-
-
-class GoogleSessionRequest(BaseModel):
-    session_id: str
-    user_type: Optional[str] = None  # 'user' | 'driver' when started from sign-up
-
-
-class GoogleCompleteRequest(BaseModel):
-    signup_ticket: str
-    user_type: str
-    full_name: str
-    surname: str
-    physical_address: str
-    country: str
-    province: str
-    phone: Optional[str] = None
-    terms_accepted: bool
 
 
 @api_router.post("/auth/session")
@@ -1441,13 +685,6 @@ async def admin_login(request: Request, data: UserLogin):
     }
 
 
-class AdminChangePasswordRequest(BaseModel):
-    admin_id: Optional[str] = None
-    change_token: Optional[str] = None
-    current_password: str
-    new_password: str
-
-
 @api_router.post("/auth/admin/change-password")
 async def admin_change_password(data: AdminChangePasswordRequest, credentials: HTTPAuthorizationCredentials = Depends(security)):
     """Change an admin's password. Two flows are supported:
@@ -1620,13 +857,6 @@ async def get_profile(current_user: dict = Depends(get_current_user)):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     return serialize_doc(user)
-
-class ProfileUpdate(BaseModel):
-    full_name: Optional[str] = None
-    surname: Optional[str] = None
-    physical_address: Optional[str] = None
-    profile_photo: Optional[str] = None
-    vehicle_photo: Optional[str] = None  # base64 image
 
 @api_router.put("/user/profile")
 async def update_profile(
@@ -4738,11 +3968,6 @@ def _chat_party_check(chat: dict, current_user: dict) -> bool:
     return False
 
 
-class GeneralChatCreate(BaseModel):
-    subject: Optional[str] = None
-    initial_message: Optional[str] = None
-
-
 @api_router.post("/support/chats")
 async def create_general_support_chat(
     data: GeneralChatCreate,
@@ -5655,10 +4880,6 @@ async def admin_approve_driver(driver_id: str, current_user: dict = Depends(get_
         ))
     
     return {"message": "Driver approved successfully"}
-
-class DeclineDriverBody(BaseModel):
-    reason: Optional[str] = None
-
 
 @api_router.post("/admin/drivers/{driver_id}/decline")
 async def admin_decline_driver(
