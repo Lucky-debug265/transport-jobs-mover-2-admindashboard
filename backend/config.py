@@ -25,7 +25,8 @@ PAYSTACK_SECRET_KEY: str = os.environ.get("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_PUBLIC_KEY: str = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 
 # ── App constants ─────────────────────────────────────────────────────────
-APP_COMMISSION_RATE: float = 0.08  # 8%
+APP_COMMISSION_RATE: float = 0.08  # 8% (standard)
+STAFF_TRANSPORT_COMMISSION_RATE: float = 0.20  # 20% (staff transport)
 
 # ── SMTP ──────────────────────────────────────────────────────────────────
 SMTP_SERVER: str = os.environ.get("SMTP_SERVER", "smtp.gmail.com")

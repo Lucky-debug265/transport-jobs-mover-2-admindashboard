@@ -1,0 +1,59 @@
+{
+  "summary": "Staff Transport feature testing: Backend 20% commission rate, frontend create-job form filtering, and driver job-details commission notices all verified. One UI bug found: inline quote preview hardcodes 8% instead of using dynamic rate for staff_transport.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {
+        "endpoint": "GET /api/health",
+        "issue": "No /api/health endpoint exists in the backend. Backend is running fine (verified via auth endpoint). Not a new issue."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "(driver)/job-details.tsx quotePreview section (lines 851-858)",
+        "issue": "Inline quote preview hardcodes '8% Commission', 0.08 multiplier, and 0.92 earnings multiplier. For Staff Transport jobs, the live preview while typing a quote shows wrong 8% rate. The confirmation Alert (handleSubmitQuote) correctly uses 20%, but the live preview is misleading.",
+        "testID": "N/A - no testID on quotePreview",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_results": {
+    "staff_transport_in_dropdown": "PASS - 'Staff Transport' option appears in Item Type dropdown",
+    "number_of_people_field_shown": "PASS - 'Number of People *' input appears when Staff Transport selected",
+    "vehicle_type_filtered": "PASS - Only 'Bus' and 'Private Vehicle' shown in Vehicle Type dropdown for Staff Transport",
+    "vehicle_type_restored": "PASS - All 6 vehicle types restored when switching from Staff Transport to another type",
+    "photos_optional_for_staff_transport": "PASS - Photos label shows 'Photos (Optional, Max 3)' for Staff Transport",
+    "validation_number_of_people": "PASS - Validation error shown when Number of People is empty for Staff Transport",
+    "driver_commission_banner": "PASS - Red banner 'Staff Transport job — 20% app commission applies. The quoted amount recurs per trip.' shown on driver job details",
+    "backend_20pct_commission": "PASS - Quote for staff_transport job correctly returns commission=200.0 and driver_earnings=800.0 on 1000 quote (20%)",
+    "backend_8pct_commission": "PASS - Quote for regular job correctly returns commission=80.0 and driver_earnings=920.0 on 1000 quote (8%)",
+    "quote_preview_20pct_label": "FAIL - Inline quote preview in submit-quote card shows '8% Commission' hardcoded, not dynamic 20% for staff_transport"
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_staff_transport.py",
+    "/app/test_reports/pytest/test_staff_transport.xml"
+  ],
+  "action_items": [
+    "HIGH BUG: Fix quotePreview section in /app/frontend/app/(driver)/job-details.tsx lines 851-858. Change hardcoded '8% Commission', 0.08, and 0.92 to use dynamic values: const isStaffTransport = job?.item_type === 'staff_transport'; const previewRate = isStaffTransport ? 0.20 : 0.08; const previewLabel = isStaffTransport ? '20% Commission' : '8% Commission'; const previewEarningsRate = 1 - previewRate;"
+  ],
+  "critical_code_review_comments": [
+    "job-details.tsx lines 851-858: quotePreview hardcodes '8% Commission' and 0.08/0.92 multipliers. The handleSubmitQuote Alert correctly uses dynamic commission rate, but the inline preview doesn't. This creates a UX inconsistency where driver sees wrong preview (8%) for staff_transport jobs before the confirmation alert shows the correct 20%."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_staff_transport.py"
+  ],
+  "success_rate": {
+    "backend": "100% (5/5 key tests pass, 3 skipped due to rate limiting but covered by manual verification)",
+    "frontend": "90% (9/10 tests pass, 1 UI bug in inline quote preview)"
+  },
+  "seed_data_creation": "Created 1 staff_transport test job (TEST_ Sandton City to TEST_ Rosebank Mall) with a quote from james@test.com. Job has quotes so cannot be auto-deleted (status=has_quote). Left in DB.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Staff Transport feature is fully implemented and working. Backend 20% commission verified via pytest. Frontend create-job form correctly shows Staff Transport in dropdown, Number of People field, filtered vehicle types (Bus+Private Vehicle only), and optional photos. Driver job-details page shows the red 20% commission banner correctly. ONE BUG: inline quote preview in submit-quote card still hardcodes 8%. Fix is in job-details.tsx lines 851-858.",
+  "rca_of_issue": "BUG: quotePreview section in driver/job-details.tsx was not updated when the 20% commission feature was added. The handleSubmitQuote function uses `const isStaffTransport = job?.item_type === 'staff_transport'; const commissionRate = isStaffTransport ? 0.20 : 0.08;` dynamically, but the JSX inline preview (lines 843-861) was missed and still hardcodes 8%. Fix: derive commissionRate before the JSX return or use existing isStaffTransport variable (defined at line 434) with same logic inside the preview block."
+}

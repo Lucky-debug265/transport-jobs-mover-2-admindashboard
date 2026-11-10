@@ -30,7 +30,7 @@ import httpx
 # ── Internal utility modules ──────────────────────────────────────────────
 from config import (
     MONGO_URL, DB_NAME, JWT_SECRET, JWT_ALGORITHM,
-    PAYSTACK_SECRET_KEY, PAYSTACK_PUBLIC_KEY, APP_COMMISSION_RATE,
+    PAYSTACK_SECRET_KEY, PAYSTACK_PUBLIC_KEY, APP_COMMISSION_RATE, STAFF_TRANSPORT_COMMISSION_RATE,
     SMTP_SERVER, SMTP_PORT, SMTP_USE_SSL,
     SMTP_INFO_USERNAME, SMTP_INFO_PASSWORD,
     SMTP_SUPPORT_USERNAME, SMTP_SUPPORT_PASSWORD,
@@ -68,6 +68,15 @@ from models import (
 from data.countries import COUNTRIES_DATA
 
 logger = logging.getLogger(__name__)
+
+
+def get_commission_rate(item_type: str | None) -> float:
+    """Return the platform commission rate for a given item_type.
+    Staff Transport jobs attract 20%; all others use the standard 8%."""
+    if item_type == "staff_transport":
+        return STAFF_TRANSPORT_COMMISSION_RATE
+    return APP_COMMISSION_RATE
+
 
 # ── App + router ──────────────────────────────────────────────────────────
 app = FastAPI(title="Mover API")
@@ -1624,7 +1633,8 @@ async def _recalculate_driver_pending_balance(driver_id: str) -> float:
         if job.get("status") in ("completed", "cancelled", "refunded"):
             continue
         amount = q.get("amount", 0) or 0
-        driver_share = amount - (amount * APP_COMMISSION_RATE)
+        # Use stored driver_earnings if available (already calculated at correct rate)
+        driver_share = q.get("driver_earnings", amount - (amount * get_commission_rate(None)))
         total_pending += driver_share
 
     # Round to 2 dp to avoid float artifacts on the wallet UI.
@@ -1653,8 +1663,9 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
     driver_doc = None
     quote_amount = 0.0
     if quote:
-        commission = quote["amount"] * APP_COMMISSION_RATE
-        driver_amount = quote["amount"] - commission
+        # Use stored commission/earnings from quote (already calculated at correct rate)
+        commission = quote.get("commission", quote["amount"] * get_commission_rate(job.get("item_type")))
+        driver_amount = quote.get("driver_earnings", quote["amount"] - commission)
         quote_amount = quote["amount"]
         # Credit available + revenue. Mark quote completed FIRST so recompute
         # below correctly excludes this job from pending.
@@ -1734,7 +1745,7 @@ async def _complete_job_internal(job_id: str, source: str = "user"):
         # Email to DRIVER
         if driver_doc and driver_doc.get("email"):
             driver_name = driver_doc.get("full_name") or "there"
-            driver_share = (quote_amount - quote_amount * APP_COMMISSION_RATE) if quote_amount else 0.0
+            driver_share = quote.get("driver_earnings", (quote_amount - quote_amount * APP_COMMISSION_RATE)) if quote_amount else 0.0
             driver_body = (
                 f"<p>Hi {driver_name},</p>"
                 f"<p><strong>Job #{short_id}</strong> has been completed{' automatically' if source == 'auto' else ''}.</p>"
@@ -2353,13 +2364,8 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
     if existing:
         raise HTTPException(status_code=400, detail="You already submitted a quote for this job")
     
-    commission = data.amount * APP_COMMISSION_RATE
+    commission = data.amount * get_commission_rate(job.get("item_type"))
     driver_earnings = data.amount - commission
-    
-    # Multi-currency snapshot: the driver quoted in their local currency. Store
-    # both the original amount AND its ZAR equivalent (canonical billing
-    # currency) so admin reporting and payment routing stay consistent even if
-    # rates move later.
     driver_currency = driver.get("currency", "ZAR")
     driver_currency_symbol = driver.get("currency_symbol", "R")
     amount_zar = await convert_to_zar(data.amount, driver_currency)
@@ -2419,7 +2425,8 @@ async def create_quote(data: QuoteCreate, current_user: dict = Depends(get_curre
         ))
     
     quote_doc["id"] = str(result.inserted_id)
-    quote_doc["commission_notice"] = f"Note: 8% app commission ({job.get('currency_symbol', '$')}{commission:.2f}) will be deducted from your earnings"
+    rate_pct = int(get_commission_rate(job.get("item_type")) * 100)
+    quote_doc["commission_notice"] = f"Note: {rate_pct}% app commission ({job.get('currency_symbol', '$')}{commission:.2f}) will be deducted from your earnings"
     
     return serialize_doc(quote_doc)
 
@@ -2435,7 +2442,9 @@ async def update_quote(quote_id: str, data: QuoteUpdate, current_user: dict = De
     if quote["status"] != "pending":
         raise HTTPException(status_code=400, detail="Can only modify pending quotes")
     
-    commission = data.amount * APP_COMMISSION_RATE
+    # Look up job to determine correct commission rate (staff_transport = 20%, others = 8%)
+    job_doc = await db.jobs.find_one({"_id": ObjectId(quote["job_id"])})
+    commission = data.amount * get_commission_rate((job_doc or {}).get("item_type"))
     driver_earnings = data.amount - commission
 
     update_doc = {
@@ -2566,8 +2575,9 @@ async def pay_with_wallet(job_id: str, current_user: dict = Depends(get_current_
     )
     
     # 4. Calculate commission; recompute driver pending from in-flight quotes
-    commission = quote_amount * APP_COMMISSION_RATE
-    driver_amount = quote_amount - commission
+    # Use stored commission from quote (already calculated at correct rate for item_type)
+    commission = quote.get("commission", quote_amount * get_commission_rate(job.get("item_type")))
+    driver_amount = quote.get("driver_earnings", quote_amount - commission)
     
     await _recalculate_driver_pending_balance(quote["driver_id"])
     
@@ -2736,8 +2746,9 @@ async def verify_payment(reference: str, current_user: dict = Depends(get_curren
             # Update quote status and add to driver pending balance
             quote = await db.quotes.find_one({"_id": ObjectId(job["accepted_quote_id"])})
             if quote:
-                commission = quote["amount"] * APP_COMMISSION_RATE
-                driver_amount = quote["amount"] - commission
+                # Use stored commission from quote (already calculated at correct rate)
+                commission = quote.get("commission", quote["amount"] * get_commission_rate(job.get("item_type")))
+                driver_amount = quote.get("driver_earnings", quote["amount"] - commission)
                 
                 await db.quotes.update_one(
                     {"_id": quote["_id"]},

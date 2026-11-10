@@ -67,6 +67,9 @@ export default function CreateJobScreen() {
   const [selectedPeriod, setSelectedPeriod] = useState<'AM' | 'PM'>('AM');
 
   const isBusOrSmall = formData.vehicle_type === 'bus' || formData.vehicle_type === 'small_vehicle';
+  const isStaffTransport = formData.item_type === 'staff_transport';
+  // Vehicles allowed for staff transport (small vehicles and buses)
+  const STAFF_TRANSPORT_VEHICLES = ['small_vehicle', 'bus'];
 
   const HOURS = ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12'];
   const MINUTES = ['00', '05', '10', '15', '20', '25', '30', '35', '40', '45', '50', '55'];
@@ -278,14 +281,19 @@ export default function CreateJobScreen() {
     if (!formData.pickup_time) missing.push('Pickup time');
     if (!formData.vehicle_type) missing.push('Vehicle type');
 
-    // Conditional requirements for bus/small-vehicle workflow.
-    if (isBusOrSmall) {
+    // Conditional requirements for bus/small-vehicle workflow (not applicable to staff_transport).
+    if (isBusOrSmall && !isStaffTransport) {
       if (!formData.trip_type) missing.push('Trip type');
       if (!formData.number_of_people) missing.push('Number of people');
       if (!formData.trip_direction) missing.push('Trip direction');
       if (formData.trip_direction === 'return' && !formData.return_date) {
         missing.push('Return date');
       }
+    }
+
+    // Staff Transport requires number of people
+    if (isStaffTransport && !formData.number_of_people) {
+      missing.push('Number of people (required for Staff Transport)');
     }
     if (formData.vehicle_type === 'bus' && !formData.bus_seats) {
       missing.push('Bus seat option');
@@ -294,8 +302,8 @@ export default function CreateJobScreen() {
       missing.push('Bakkie size');
     }
 
-    // Photos are required for everything except people.
-    if (photos.length === 0 && formData.item_type !== 'people') {
+    // Photos are required for everything except people/staff_transport.
+    if (photos.length === 0 && formData.item_type !== 'people' && formData.item_type !== 'staff_transport') {
       missing.push('At least one photo');
     }
 
@@ -330,7 +338,10 @@ export default function CreateJobScreen() {
   };
 
   const itemTypeOptions = ITEM_TYPES.map(i => ({ label: i.label, value: i.id }));
-  const vehicleOptions = VEHICLE_TYPES.map(v => ({ label: v.label, value: v.id }));
+  // When staff transport is selected, only show private vehicle and bus
+  const vehicleOptions = isStaffTransport
+    ? VEHICLE_TYPES.filter(v => STAFF_TRANSPORT_VEHICLES.includes(v.id)).map(v => ({ label: v.label, value: v.id }))
+    : VEHICLE_TYPES.map(v => ({ label: v.label, value: v.id }));
   const busOptions = BUS_SEAT_OPTIONS.map(b => ({ label: b.label, value: b.id }));
   const bakkieOptions = BAKKIE_SIZE_OPTIONS.map(b => ({ label: b.label, value: b.id }));
 
@@ -352,7 +363,18 @@ export default function CreateJobScreen() {
           placeholder="What are you moving?"
           value={formData.item_type}
           options={itemTypeOptions}
-          onSelect={(value) => setFormData({ ...formData, item_type: value, item_type_other: '' })}
+          onSelect={(value) => {
+            const newIsStaff = value === 'staff_transport';
+            const currentVehicleValid = !newIsStaff || STAFF_TRANSPORT_VEHICLES.includes(formData.vehicle_type);
+            setFormData({
+              ...formData,
+              item_type: value,
+              item_type_other: '',
+              // Reset vehicle_type when switching to staff_transport if current vehicle is not allowed
+              vehicle_type: currentVehicleValid ? formData.vehicle_type : '',
+              bus_seats: currentVehicleValid ? formData.bus_seats : '',
+            });
+          }}
         />
 
         {/* Other — custom description field */}
@@ -364,6 +386,18 @@ export default function CreateJobScreen() {
             onChangeText={(text) => setFormData({ ...formData, item_type_other: text })}
             leftIcon="edit-3"
             maxLength={120}
+          />
+        )}
+
+        {/* Staff Transport — number of people */}
+        {isStaffTransport && (
+          <Input
+            label="Number of People *"
+            placeholder="How many people need transport?"
+            value={formData.number_of_people}
+            onChangeText={(text) => setFormData({ ...formData, number_of_people: text.replace(/[^0-9]/g, '') })}
+            leftIcon="users"
+            keyboardType="numeric"
           />
         )}
 
@@ -606,8 +640,8 @@ export default function CreateJobScreen() {
           />
         )}
 
-        {/* Bus / Small Vehicle Extra Fields */}
-        {isBusOrSmall && (
+        {/* Bus / Small Vehicle Extra Fields — hidden for Staff Transport (uses its own fields) */}
+        {isBusOrSmall && !isStaffTransport && (
           <View style={styles.tripFieldsContainer}>
             <View style={styles.tripFieldsHeader}>
               <Feather name="navigation" size={16} color={COLORS.primary} />
@@ -777,7 +811,7 @@ export default function CreateJobScreen() {
         {/* Photos */}
         <View style={styles.photosSection}>
           <Text style={styles.photosLabel}>
-            {formData.item_type === 'people' ? 'Photos (Optional, Max 3)' : 'Photos * (Max 3)'}
+            {(formData.item_type === 'people' || formData.item_type === 'staff_transport') ? 'Photos (Optional, Max 3)' : 'Photos * (Max 3)'}
           </Text>
           <View style={styles.photosGrid}>
             {photos.map((photo, index) => (

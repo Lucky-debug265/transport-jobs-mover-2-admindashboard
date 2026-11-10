@@ -67,6 +67,7 @@ export const ITEM_TYPES = [
   { id: 'construction_materials', label: 'Construction Materials', icon: 'tool' },
   { id: 'office_equipment', label: 'Office Equipment', icon: 'briefcase' },
   { id: 'people', label: 'People', icon: 'users' },
+  { id: 'staff_transport', label: 'Staff Transport', icon: 'users' },
   { id: 'other', label: 'Other', icon: 'package' },
 ];
 

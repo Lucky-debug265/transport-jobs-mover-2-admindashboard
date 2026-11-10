@@ -431,12 +431,15 @@ export default function DriverJobDetailsScreen() {
       return;
     }
 
-    const commission = amount * 0.08;
+    const isStaffTransport = job?.item_type === 'staff_transport';
+    const commissionRate = isStaffTransport ? 0.20 : 0.08;
+    const commissionLabel = isStaffTransport ? '20% Commission' : '8% Commission';
+    const commission = amount * commissionRate;
     const earnings = amount - commission;
 
     Alert.alert(
       'Confirm Quote',
-      `Quote Amount: ${job?.currency_symbol}${amount.toFixed(2)}\n8% Commission: ${job?.currency_symbol}${commission.toFixed(2)}\nYour Earnings: ${job?.currency_symbol}${earnings.toFixed(2)}`,
+      `Quote Amount: ${job?.currency_symbol}${amount.toFixed(2)}\n${commissionLabel}: ${job?.currency_symbol}${commission.toFixed(2)}\nYour Earnings: ${job?.currency_symbol}${earnings.toFixed(2)}${isStaffTransport ? '\n\n⚠ Staff Transport jobs attract a 20% app commission.' : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -685,6 +688,16 @@ export default function DriverJobDetailsScreen() {
           )}
         </View>
 
+        {/* Staff Transport — persistent commission notice shown at the top of the page */}
+        {job.item_type === 'staff_transport' && (
+          <View style={styles.staffTransportNoticeBanner}>
+            <Feather name="alert-circle" size={16} color="#FFFFFF" />
+            <Text style={styles.staffTransportNoticeBannerText}>
+              Staff Transport job — 20% app commission applies. The quoted amount recurs per trip.
+            </Text>
+          </View>
+        )}
+
         {/* Photos */}
         {job.photos?.length > 0 && (
           <View style={styles.card}>
@@ -711,7 +724,9 @@ export default function DriverJobDetailsScreen() {
                 </Text>
               </View>
               <View style={styles.quoteAmountRow}>
-                <Text style={styles.quoteLabel}>8% Commission</Text>
+                <Text style={styles.quoteLabel}>
+                  {job.item_type === 'staff_transport' ? '20% Commission' : '8% Commission'}
+                </Text>
                 <Text style={styles.commissionValue}>-{job.currency_symbol}{myQuote.commission?.toFixed(2)}</Text>
               </View>
               <View style={styles.quoteAmountRow}>
@@ -777,6 +792,19 @@ export default function DriverJobDetailsScreen() {
               </View>
             )}
 
+            {/* Staff Transport 20% commission alert */}
+            {job.item_type === 'staff_transport' && (
+              <View style={styles.staffTransportNotice}>
+                <Feather name="alert-circle" size={18} color="#FFFFFF" />
+                <View style={styles.staffTransportNoticeBody}>
+                  <Text style={styles.staffTransportNoticeTitle}>Staff Transport — 20% Commission</Text>
+                  <Text style={styles.staffTransportNoticeText}>
+                    A 20% app commission is deducted from every staff transport quote. The amount you quote is what the client pays and will recur for each trip.
+                  </Text>
+                </View>
+              </View>
+            )}
+
             <Input
               label={`Quote Amount (${job.currency_symbol})`}
               placeholder="Enter your quote"
@@ -820,13 +848,15 @@ export default function DriverJobDetailsScreen() {
                   <Text>{job.currency_symbol}{parseFloat(quoteAmount).toFixed(2)}</Text>
                 </View>
                 <View style={styles.quotePreviewRow}>
-                  <Text>8% Commission:</Text>
-                  <Text style={{ color: COLORS.danger }}>-{job.currency_symbol}{(parseFloat(quoteAmount) * 0.08).toFixed(2)}</Text>
+                  <Text>{job.item_type === 'staff_transport' ? '20% Commission:' : '8% Commission:'}</Text>
+                  <Text style={{ color: COLORS.danger }}>
+                    -{job.currency_symbol}{(parseFloat(quoteAmount) * (job.item_type === 'staff_transport' ? 0.20 : 0.08)).toFixed(2)}
+                  </Text>
                 </View>
                 <View style={[styles.quotePreviewRow, styles.quotePreviewTotal]}>
                   <Text style={{ fontWeight: '600' }}>Your Earnings:</Text>
                   <Text style={{ fontWeight: '600', color: COLORS.primary }}>
-                    {job.currency_symbol}{(parseFloat(quoteAmount) * 0.92).toFixed(2)}
+                    {job.currency_symbol}{(parseFloat(quoteAmount) * (job.item_type === 'staff_transport' ? 0.80 : 0.92)).toFixed(2)}
                   </Text>
                 </View>
               </View>
@@ -1653,6 +1683,45 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12.5,
     color: COLORS.darkGray,
+    lineHeight: 18,
+  },
+  staffTransportNotice: {
+    flexDirection: 'row',
+    backgroundColor: '#DC2626',
+    borderRadius: SIZES.radius,
+    padding: 14,
+    marginBottom: 16,
+    gap: 12,
+    alignItems: 'flex-start',
+  },
+  staffTransportNoticeBody: {
+    flex: 1,
+  },
+  staffTransportNoticeTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+  },
+  staffTransportNoticeText: {
+    fontSize: 12.5,
+    color: '#FEE2E2',
+    lineHeight: 18,
+  },
+  staffTransportNoticeBanner: {
+    flexDirection: 'row',
+    backgroundColor: '#DC2626',
+    borderRadius: SIZES.radius,
+    padding: 12,
+    marginBottom: 12,
+    gap: 10,
+    alignItems: 'center',
+  },
+  staffTransportNoticeBannerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#FFFFFF',
     lineHeight: 18,
   },
   startJobBtn: {
