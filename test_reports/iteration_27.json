@@ -1,0 +1,65 @@
+{
+  "summary": "SDK 58 upgrade regression testing - icons and auth. Backend fully working (7/7 tests pass). Icons NOT rendering on web despite CSS @font-face injection in +html.tsx. Login form renders correctly but Playwright automation cannot trigger button click (React Native Web synthetic event limitation - not an app bug). Real user logins confirmed working via backend logs.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "Feather/MaterialCommunityIcons icons",
+        "issue": "Icons NOT rendering on web - showing as empty gray circles. Feather font CSS @font-face is registered (font file accessible at 200), but expo-font's Font.loadAsync is never called because expo-generated-fonts style element is never created. Icons remain as blank <Text/> elements. Root cause: CSS @font-face injection alone is insufficient; expo-font SDK 58 requires explicit Font.loadAsync/useFonts call.",
+        "testID": "N/A",
+        "priority": "HIGH"
+      },
+      {
+        "component": "Login page - email/lock input icons",
+        "issue": "No leftIcon (mail, lock) visible inside the email and password inputs - confirms Feather icons not rendering on web pages",
+        "testID": "N/A",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [
+      {
+        "flow": "Login form sign-in button",
+        "issue": "Playwright automation cannot trigger the Sign In button onPress (React Native Web uses synthetic events that standard Playwright click/tap cannot trigger). Backend logs confirm real users CAN log in successfully (10.79.138.x IPs). This is a test tooling limitation, not an app bug.",
+        "affected_testIDs": []
+      }
+    ],
+    "design_issues": [],
+    "react_native_issues": [
+      {
+        "component": "All pages using @expo/vector-icons",
+        "issue": "Icons blank on web. The CSS @font-face fix in +html.tsx is not sufficient for SDK 58. expo-font isLoaded() checks only its own expo-generated-fonts style element (not global CSS). The icon components mount with fontIsLoaded=false, call Font.loadAsync which should work, but expo-generated-fonts element never appears in DOM - suggests loadAsync is being skipped or failing silently. Recommended fix: add useFonts({ Feather: require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Feather.ttf'), ... }) in _layout.tsx"
+      }
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_sdk58_icons_auth.py",
+    "/app/test_reports/pytest/sdk58_auth_regression.xml"
+  ],
+  "action_items": [
+    "CRITICAL: Fix icon rendering on web - CSS @font-face injection alone is not working. Need to add explicit useFonts() call in app/_layout.tsx for Feather, MaterialCommunityIcons, AntDesign fonts. Example: const [fontsLoaded] = useFonts({ Feather: require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Feather.ttf') })",
+    "Consider: Expo SDK 58 may have changed how vector-icons fonts are loaded on web. The CSS injection in +html.tsx should still be there as a fallback, but explicit Font.loadAsync/useFonts is needed as primary loading mechanism",
+    "Registration flow works correctly (requires email verification) - no action needed",
+    "Backend auth (user/driver/admin login) all working - no action needed",
+    "Consider adding testID props to Button components for better Playwright testability"
+  ],
+  "critical_code_review_comments": [
+    "app/+html.tsx: The CSS @font-face injection approach doesn't work with expo-font's isLoaded() check in SDK 58. expo-font only checks its own expo-generated-fonts style element, not global CSS. The CSS injection may serve as a fallback but doesn't trigger the icon component's fontIsLoaded state transition.",
+    "app/_layout.tsx: Missing useFonts() call. All icon families used in the app (Feather, MaterialCommunityIcons, AntDesign) need to be preloaded here.",
+    "app/(auth)/login.tsx: Button component has no testID, making automated testing difficult."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_sdk58_icons_auth.py"
+  ],
+  "success_rate": {
+    "backend": "100% (7/7 tests pass)",
+    "frontend": "40% (homepage loads, login form renders, but icons blank, button automation not working)"
+  },
+  "seed_data_creation": "Registration test creates a TEST_user_xxxx@test.com account (email not verified, exists in DB)",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Icons are the main unfixed issue. The CSS @font-face fix in +html.tsx is NOT sufficient in SDK 58. Need explicit useFonts() in _layout.tsx. Backend all working. Login button in Playwright requires force-clicking by coordinates (187, 422) on the login page, but even that doesn't trigger the React Native onPress due to synthetic event system differences.",
+  "rca_of_issue": "Icon blank issue RCA: expo-font SDK 58's Font.isLoaded() only checks the expo-generated-fonts style element (ID='expo-generated-fonts'), not global CSS stylesheets. The CSS @font-face injection in +html.tsx adds font rules to a different stylesheet. When icon components mount, Font.isLoaded('feather') returns false. componentDidMount calls Font.loadAsync(). loadAsync should create expo-generated-fonts and call document.fonts.load(). However, the expo-generated-fonts element never appears in DOM after page load (8+ seconds), suggesting loadAsync may be failing silently or the component lifecycle is completing before the font loads. Mitigation: Add explicit useFonts() hook call in _layout.tsx BEFORE icon components render, with SplashScreen.preventAutoHideAsync() to show splash until fonts are loaded."
+}

@@ -8,12 +8,17 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useAuthStore } from '../src/store/authStore';
 import { useLanguageStore } from '../src/store/languageStore';
 import { COLORS } from '../src/constants/theme';
+import { useFonts } from 'expo-font';
+import * as SplashScreen from 'expo-splash-screen';
 import {
   extractSessionId,
   completeGoogleSession,
   routeAfterGoogle,
   googleErrorMessage,
 } from '../src/services/googleAuth';
+
+// Keep splash screen visible while fonts load
+SplashScreen.preventAutoHideAsync();
 
 function stripSessionIdFromWebUrl() {
   const { pathname, search, hash } = window.location;
@@ -30,6 +35,22 @@ export default function RootLayout() {
   const router = useRouter();
   const loadUser = useAuthStore((state) => state.loadUser);
   const hydrateLang = useLanguageStore((s) => s.hydrate);
+
+  // Load icon fonts explicitly so @expo/vector-icons renders correctly on web
+  const [fontsLoaded] = useFonts({
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    feather: require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Feather.ttf'),
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    'material-community': require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialCommunityIcons.ttf'),
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    anticon: require('@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/AntDesign.ttf'),
+  });
+
+  useEffect(() => {
+    if (fontsLoaded) {
+      SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded]);
 
   useEffect(() => {
     hydrateLang();
@@ -58,6 +79,9 @@ export default function RootLayout() {
     const sub = Linking.addEventListener('url', ({ url }) => handle(url));
     return () => sub.remove();
   }, []);
+
+  // Block render until icon fonts are ready
+  if (!fontsLoaded) return null;
 
   return (
     <SafeAreaProvider>

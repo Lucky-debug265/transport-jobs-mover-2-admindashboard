@@ -3,14 +3,11 @@ import { ScrollViewStyleReset, useServerDocumentContext } from "expo-router/html
 import type { PropsWithChildren } from "react";
 
 export default function Root({ children }: PropsWithChildren) {
-  // SDK 58: headNodes carries the React Native Web atomic CSS stylesheet.
-  // Without this, all class-based RNW styles (layout, colors, spacing) are absent.
-  // NOTE: We deliberately omit bodyNodes — it injects an asyncRoutes bundle URL that
-  //       breaks client-side hydration in the web preview.
-  const { headNodes } = useServerDocumentContext();
+  // SDK 58: headNodes = RNW atomic CSS; bodyNodes = React hydration script tags
+  const { htmlAttributes, bodyAttributes, headNodes, bodyNodes } = useServerDocumentContext();
 
   return (
-    <html lang="en" style={{ height: "100%" }}>
+    <html lang="en" style={{ height: "100%" }} {...(htmlAttributes || {})}>
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
@@ -34,9 +31,33 @@ export default function Root({ children }: PropsWithChildren) {
         />
         {/* SDK 58 required: React Native Web CSS rules injected by the SSR render */}
         {headNodes}
+        {/* Icon fonts: injected here so glyphs are available before JS hydration */}
+        <style
+          dangerouslySetInnerHTML={{
+            __html: `
+              @font-face {
+                font-family: 'feather';
+                src: url('/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/Feather.ttf') format('truetype');
+                font-display: block;
+              }
+              @font-face {
+                font-family: 'material-community';
+                src: url('/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/MaterialCommunityIcons.ttf') format('truetype');
+                font-display: block;
+              }
+              @font-face {
+                font-family: 'anticon';
+                src: url('/assets/node_modules/@expo/vector-icons/build/vendor/react-native-vector-icons/Fonts/AntDesign.ttf') format('truetype');
+                font-display: block;
+              }
+            `,
+          }}
+        />
       </head>
-      <body>
+      <body {...(bodyAttributes || {})}>
         {children}
+        {/* SDK 58: script tags that bootstrap React hydration on the client */}
+        {bodyNodes}
       </body>
     </html>
   );
