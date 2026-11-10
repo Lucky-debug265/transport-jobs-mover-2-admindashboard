@@ -8,14 +8,18 @@ import {
   RefreshControl,
   Modal,
   Dimensions,
+  BackHandler,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Logo } from '../../src/components/Logo';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
+import { useAuthStore } from '../../src/store/authStore';
+import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 
 const { width } = Dimensions.get('window');
 
@@ -64,11 +68,22 @@ const SIDEBAR_ITEMS = [
 export default function AdminDashboard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  
+  const { logout } = useAuthStore();
+  const resetNav = useNavigationReset();
+
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
+
+  // ── Android back-button: prevent leaving dashboard to wrong-role screen ──
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+      return () => sub.remove();
+    }, [])
+  );
 
   const loadData = async () => {
     try {
@@ -92,8 +107,8 @@ export default function AdminDashboard() {
   }, []);
 
   const handleLogout = async () => {
-    await AsyncStorage.multiRemove(['adminToken', 'admin']);
-    router.replace('/');
+    await logout();
+    resetNav();
   };
 
   const totalBuses = data?.fleet_overview.bus

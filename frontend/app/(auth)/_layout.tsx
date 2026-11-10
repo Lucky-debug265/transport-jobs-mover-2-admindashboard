@@ -8,6 +8,8 @@ export default function AuthLayout() {
       <Stack.Screen name="admin-login" />
       <Stack.Screen name="admin-change-password" />
       <Stack.Screen name="google-complete" />
+      <Stack.Screen name="forgot-password" />
+      <Stack.Screen name="verify-email" />
     </Stack>
   );
 }

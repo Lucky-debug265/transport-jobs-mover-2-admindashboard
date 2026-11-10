@@ -19,10 +19,12 @@ import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
 import { userAPI, driverAPI, authAPI } from '../../src/services/api';
 import { ImageViewer } from '../../src/components/ImageViewer';
+import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 
 export default function DriverProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const resetNav = useNavigationReset();
   const { user, updateUser, logout } = useAuthStore();
   
   const [profile, setProfile] = useState<any>(null);
@@ -120,7 +122,7 @@ export default function DriverProfileScreen() {
 
   const handleLogout = async () => {
     await logout();
-    router.replace('/');
+    resetNav();
   };
 
   // Revokes every outstanding session for this account server-side (bumps
@@ -143,7 +145,7 @@ export default function DriverProfileScreen() {
               // sign out locally so the driver is never stuck.
             }
             await logout();
-            router.replace('/');
+            resetNav();
           },
         },
       ],

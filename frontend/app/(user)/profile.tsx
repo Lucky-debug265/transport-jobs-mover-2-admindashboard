@@ -18,11 +18,13 @@ import { Input } from '../../src/components/Input';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
 import { userAPI, authAPI } from '../../src/services/api';
+import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 
 export default function ProfileScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, updateUser, logout } = useAuthStore();
+  const resetNav = useNavigationReset();
   
   const [profile, setProfile] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -90,7 +92,7 @@ export default function ProfileScreen() {
 
   const handleLogout = async () => {
     await logout();
-    router.replace('/');
+    resetNav();
   };
 
   // Revokes every outstanding session for this account server-side (bumps
@@ -99,7 +101,7 @@ export default function ProfileScreen() {
   const handleLogoutEverywhere = () => {
     Alert.alert(
       'Log out from all devices?',
-      'This will immediately sign you out everywhere — including this device. You\'ll need to sign in again on every phone or tablet you use.',
+      "This will immediately sign you out everywhere — including this device. You'll need to sign in again on every phone or tablet you use.",
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -113,7 +115,7 @@ export default function ProfileScreen() {
               // sign out locally so the user is never stuck.
             }
             await logout();
-            router.replace('/');
+            resetNav();
           },
         },
       ],

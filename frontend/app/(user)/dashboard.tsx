@@ -10,8 +10,10 @@ import {
   Alert,
   Dimensions,
   Image,
+  BackHandler,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
@@ -22,6 +24,7 @@ import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/authStore';
 import { useT } from '../../src/store/languageStore';
 import { LanguagePicker } from '../../src/components/LanguagePicker';
+import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 import { jobAPI, userAPI } from '../../src/services/api';
 import { formatNotifTime, useNow } from '../../src/utils/relativeTime';
 
@@ -49,6 +52,15 @@ export default function UserDashboard() {
   const [showNotifications, setShowNotifications] = useState(false);
   // Re-evaluates every 30s so relative notification times stay accurate.
   const now = useNow(30_000);
+
+  // ── Android back-button: prevent leaving dashboard to wrong-role screen ──
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+      return () => sub.remove();
+    }, [])
+  );
 
   const loadData = async () => {
     try {
@@ -119,9 +131,11 @@ export default function UserDashboard() {
     );
   };
 
+  const resetNav = useNavigationReset();
+
   const handleLogout = async () => {
     await logout();
-    router.replace('/');
+    resetNav();
   };
 
   const { t } = useT();

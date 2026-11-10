@@ -11,8 +11,10 @@ import {
   Dimensions,
   Linking,
   Image,
+  BackHandler,
+  Platform,
 } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Logo } from '../../src/components/Logo';
@@ -24,6 +26,7 @@ import { useT } from '../../src/store/languageStore';
 import { LanguagePicker } from '../../src/components/LanguagePicker';
 import { driverAPI, userAPI } from '../../src/services/api';
 import { formatNotifTime, useNow } from '../../src/utils/relativeTime';
+import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 
 const { width } = Dimensions.get('window');
 const AUTO_REFRESH_INTERVAL = 30000; // 30 seconds
@@ -32,7 +35,8 @@ export default function DriverDashboard() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuthStore();
-  
+  const resetNav = useNavigationReset();
+
   const [activeTab, setActiveTab] = useState<'available' | 'my_jobs'>('available');
   const [availableJobs, setAvailableJobs] = useState<any[]>([]);
   const [myJobs, setMyJobs] = useState<any[]>([]);
@@ -47,6 +51,15 @@ export default function DriverDashboard() {
   const lateReportShown = React.useRef(false);
   // Re-evaluates every 30s so relative notification times stay accurate.
   const now = useNow(30_000);
+
+  // ── Android back-button: prevent leaving dashboard to wrong-role screen ──
+  useFocusEffect(
+    useCallback(() => {
+      if (Platform.OS !== 'android') return;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => true);
+      return () => sub.remove();
+    }, [])
+  );
 
   // ─── Verification gate ─────────────────────────────────────────────
   // Auto-redirect drivers who registered but never uploaded documents to the
@@ -169,7 +182,7 @@ export default function DriverDashboard() {
 
   const handleLogout = async () => {
     await logout();
-    router.replace('/');
+    resetNav();
   };
 
   const { t } = useT();
