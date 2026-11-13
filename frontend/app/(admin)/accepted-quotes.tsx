@@ -246,7 +246,9 @@ export default function AcceptedQuotesScreen() {
                 </View>
               </View>
               <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>8% Commission:</Text>
+                <Text style={styles.detailLabel}>
+                  {quote.job?.item_type === 'staff_transport' ? '20% Commission:' : '8% Commission:'}
+                </Text>
                 <View style={styles.detailValueWrap}>
                   <Text style={styles.commissionValue}>
                     {quote.driver_currency_symbol || '$'}{quote.commission?.toFixed(2)}
@@ -305,6 +307,36 @@ export default function AcceptedQuotesScreen() {
                   <Feather name="flag" size={12} color={COLORS.gray} />
                   <Text style={styles.jobLocation}>{quote.job.dropoff_location}</Text>
                 </View>
+                {/* Staff Transport extra info */}
+                {quote.job.item_type === 'staff_transport' && (
+                  <View style={styles.staffTransportChips}>
+                    {quote.job.number_of_people ? (
+                      <View style={styles.staffChip}>
+                        <Feather name="users" size={11} color={COLORS.primary} />
+                        <Text style={styles.staffChipText}>{quote.job.number_of_people} people</Text>
+                      </View>
+                    ) : null}
+                    {quote.job.payment_frequency ? (
+                      <View style={[styles.staffChip, styles.staffChipFreq]}>
+                        <Feather name={quote.job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'} size={11} color={COLORS.white} />
+                        <Text style={[styles.staffChipText, styles.staffChipFreqText]}>
+                          {quote.job.payment_frequency === 'weekly' ? 'Weekly' : 'Monthly'}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                )}
+                {/* Per-person pickups */}
+                {quote.job.item_type === 'staff_transport' && Array.isArray(quote.job.pickup_locations) && quote.job.pickup_locations.length > 0 && (
+                  <View style={styles.perPersonPickups}>
+                    {quote.job.pickup_locations.map((loc: string, i: number) => (
+                      <View key={i} style={styles.personPickupRow}>
+                        <Text style={styles.personPickupLabel}>{'P' + (i + 1) + ':'}</Text>
+                        <Text style={styles.personPickupText}>{loc}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
               </View>
             )}
           </View>
@@ -616,6 +648,58 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     color: COLORS.gray,
+  },
+  staffTransportChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+    marginBottom: 4,
+  },
+  staffChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.primary + '12',
+  },
+  staffChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.primary,
+  },
+  staffChipFreq: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  staffChipFreqText: {
+    color: COLORS.white,
+  },
+  perPersonPickups: {
+    marginTop: 8,
+    gap: 4,
+  },
+  personPickupRow: {
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'flex-start',
+  },
+  personPickupLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.primary,
+    minWidth: 20,
+    marginTop: 1,
+  },
+  personPickupText: {
+    flex: 1,
+    fontSize: 12,
+    color: COLORS.gray,
+    lineHeight: 16,
   },
   emptyState: {
     alignItems: 'center',

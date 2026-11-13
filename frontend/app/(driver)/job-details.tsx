@@ -571,14 +571,35 @@ export default function DriverJobDetailsScreen() {
 
           {/* Locations */}
           <View style={styles.locationSection}>
-            <View style={styles.locationRow}>
-              <Feather name="map-pin" size={18} color={COLORS.primary} />
-              <View style={styles.locationInfo}>
-                <Text style={styles.locationLabel}>Pickup</Text>
-                <Text style={styles.locationText}>{job.pickup_location}</Text>
-              </View>
-            </View>
-            <View style={styles.locationLine} />
+            {/* Per-person pickups for Staff Transport */}
+            {job.item_type === 'staff_transport' && Array.isArray(job.pickup_locations) && job.pickup_locations.length > 0 ? (
+              <>
+                {job.pickup_locations.map((loc: string, idx: number) => (
+                  <View key={idx}>
+                    <View style={styles.locationRow}>
+                      <Feather name="map-pin" size={18} color={COLORS.primary} />
+                      <View style={styles.locationInfo}>
+                        <Text style={styles.locationLabel}>{'Person ' + (idx + 1) + ' Pickup'}</Text>
+                        <Text style={styles.locationText}>{loc}</Text>
+                      </View>
+                    </View>
+                    {idx < job.pickup_locations.length - 1 ? <View style={styles.locationLine} /> : null}
+                  </View>
+                ))}
+                <View style={styles.locationLine} />
+              </>
+            ) : (
+              <>
+                <View style={styles.locationRow}>
+                  <Feather name="map-pin" size={18} color={COLORS.primary} />
+                  <View style={styles.locationInfo}>
+                    <Text style={styles.locationLabel}>Pickup</Text>
+                    <Text style={styles.locationText}>{job.pickup_location}</Text>
+                  </View>
+                </View>
+                <View style={styles.locationLine} />
+              </>
+            )}
             <View style={styles.locationRow}>
               <Feather name="flag" size={18} color={COLORS.danger} />
               <View style={styles.locationInfo}>
@@ -695,6 +716,35 @@ export default function DriverJobDetailsScreen() {
             <Text style={styles.staffTransportNoticeBannerText}>
               Staff Transport job — 20% app commission applies. The quoted amount recurs per trip.
             </Text>
+          </View>
+        )}
+
+        {/* Staff Transport — people count + payment frequency info card */}
+        {job.item_type === 'staff_transport' && (job.number_of_people || job.payment_frequency) && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>Staff Transport Details</Text>
+            <View style={styles.staffInfoGrid}>
+              {job.number_of_people ? (
+                <View style={styles.staffInfoItem}>
+                  <Feather name="users" size={18} color={COLORS.primary} />
+                  <View style={styles.staffInfoBody}>
+                    <Text style={styles.staffInfoLabel}>People</Text>
+                    <Text style={styles.staffInfoValue}>{job.number_of_people}</Text>
+                  </View>
+                </View>
+              ) : null}
+              {job.payment_frequency ? (
+                <View style={styles.staffInfoItem}>
+                  <Feather name={job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'} size={18} color={COLORS.primary} />
+                  <View style={styles.staffInfoBody}>
+                    <Text style={styles.staffInfoLabel}>Payment Frequency</Text>
+                    <Text style={[styles.staffInfoValue, styles.staffInfoFreqBadge]}>
+                      {job.payment_frequency === 'weekly' ? 'Weekly' : 'Monthly'}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+            </View>
           </View>
         )}
 
@@ -840,7 +890,7 @@ export default function DriverJobDetailsScreen() {
               maxLength={2}
             />
             
-            {quoteAmount && parseFloat(quoteAmount) > 0 && (
+            {!!quoteAmount && parseFloat(quoteAmount) > 0 && (
               <View style={styles.quotePreview}>
                 <Text style={styles.quotePreviewTitle}>Quote Summary</Text>
                 <View style={styles.quotePreviewRow}>
@@ -1723,6 +1773,30 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#FFFFFF',
     lineHeight: 18,
+  },
+  staffInfoGrid: {
+    gap: 14,
+  },
+  staffInfoItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  staffInfoBody: {
+    flex: 1,
+  },
+  staffInfoLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    marginBottom: 2,
+  },
+  staffInfoValue: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.dark,
+  },
+  staffInfoFreqBadge: {
+    color: COLORS.primary,
   },
   startJobBtn: {
     flexDirection: 'row',

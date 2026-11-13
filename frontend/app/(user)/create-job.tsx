@@ -55,8 +55,11 @@ export default function CreateJobScreen() {
     travel_days: '',
     return_date: '',
     special_requests: '',
+    // Staff Transport fields
+    payment_frequency: '',
   });
   const [photos, setPhotos] = useState<string[]>([]);
+  const [pickupLocations, setPickupLocations] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [gettingLocation, setGettingLocation] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
@@ -118,8 +121,13 @@ export default function CreateJobScreen() {
           travel_days: job.travel_days || '',
           return_date: job.return_date || '',
           special_requests: job.special_requests || '',
+          payment_frequency: job.payment_frequency || '',
         });
         setPhotos(Array.isArray(job.photos) ? job.photos : []);
+        // Restore per-person pickup locations for staff transport edit
+        if (job.item_type === 'staff_transport' && Array.isArray(job.pickup_locations) && job.pickup_locations.length > 0) {
+          setPickupLocations(job.pickup_locations);
+        }
       } catch (err: any) {
         Alert.alert('Could not load job', err?.response?.data?.detail || 'Please try again.');
       }
@@ -275,7 +283,18 @@ export default function CreateJobScreen() {
     if (formData.item_type === 'other' && !formData.item_type_other.trim()) {
       missing.push('Item description (required when "Other" is selected)');
     }
-    if (!formData.pickup_location.trim()) missing.push('Pickup location');
+    // For staff transport: validate per-person pickups; otherwise validate single field
+    if (isStaffTransport) {
+      if (pickupLocations.length === 0) {
+        missing.push('Number of people (enter at least 1 to add pickup locations)');
+      } else {
+        pickupLocations.forEach((loc, i) => {
+          if (!loc.trim()) missing.push(`Person ${i + 1} pickup location`);
+        });
+      }
+    } else {
+      if (!formData.pickup_location.trim()) missing.push('Pickup location');
+    }
     if (!formData.dropoff_location.trim()) missing.push('Drop-off location');
     if (!formData.pickup_date) missing.push('Pickup date');
     if (!formData.pickup_time) missing.push('Pickup time');
@@ -291,9 +310,9 @@ export default function CreateJobScreen() {
       }
     }
 
-    // Staff Transport requires number of people
-    if (isStaffTransport && !formData.number_of_people) {
-      missing.push('Number of people (required for Staff Transport)');
+    // Staff Transport number_of_people is already validated above via pickupLocations check
+    if (isStaffTransport && !formData.payment_frequency) {
+      missing.push('Payment frequency (Weekly or Monthly)');
     }
     if (formData.vehicle_type === 'bus' && !formData.bus_seats) {
       missing.push('Bus seat option');
@@ -318,14 +337,23 @@ export default function CreateJobScreen() {
 
     setLoading(true);
     try {
+      const payload = {
+        ...formData,
+        photos,
+        // For staff transport pass per-person pickup locations; set pickup_location to summary
+        ...(isStaffTransport && pickupLocations.length > 0 ? {
+          pickup_locations: pickupLocations,
+          pickup_location: pickupLocations[0] || '',
+        } : {}),
+      };
       if (isEditing && editJobId) {
         // Edit flow → PUT /jobs/{id}, then return to the job details screen.
-        await jobAPI.update(String(editJobId), { ...formData, photos });
+        await jobAPI.update(String(editJobId), payload);
         Alert.alert('Saved', 'Your job has been updated.', [
           { text: 'OK', onPress: () => router.replace(`/(user)/job-details?id=${editJobId}`) },
         ]);
       } else {
-        const response = await jobAPI.create({ ...formData, photos });
+        const response = await jobAPI.create(payload);
         Alert.alert('Success', 'Job created successfully!', [
           { text: 'OK', onPress: () => router.push(`/(user)/job-details?id=${response.data.id}`) },
         ]);
@@ -374,6 +402,11 @@ export default function CreateJobScreen() {
               vehicle_type: currentVehicleValid ? formData.vehicle_type : '',
               bus_seats: currentVehicleValid ? formData.bus_seats : '',
             });
+            // Reset pickup locations when switching away from staff transport
+            if (!newIsStaff) {
+              setPickupLocations([]);
+              setFormData(prev => ({ ...prev, payment_frequency: '' }));
+            }
           }}
         />
 
@@ -391,34 +424,103 @@ export default function CreateJobScreen() {
 
         {/* Staff Transport — number of people */}
         {isStaffTransport && (
-          <Input
-            label="Number of People *"
-            placeholder="How many people need transport?"
-            value={formData.number_of_people}
-            onChangeText={(text) => setFormData({ ...formData, number_of_people: text.replace(/[^0-9]/g, '') })}
-            leftIcon="users"
-            keyboardType="numeric"
-          />
+          <>
+            <Input
+              label="Number of People *"
+              placeholder="How many people need transport?"
+              value={formData.number_of_people}
+              onChangeText={(text) => {
+                const sanitized = text.replace(/[^0-9]/g, '');
+                const count = Math.min(parseInt(sanitized) || 0, 50);
+                setFormData({ ...formData, number_of_people: sanitized });
+                // Resize per-person pickup array, preserving existing values
+                setPickupLocations(prev => {
+                  if (count > prev.length) {
+                    return [...prev, ...Array(count - prev.length).fill('')];
+                  }
+                  return prev.slice(0, count);
+                });
+              }}
+              leftIcon="users"
+              keyboardType="numeric"
+            />
+
+            {/* Payment Frequency */}
+            <View style={styles.payFreqSection}>
+              <Text style={styles.payFreqLabel}>Payment Frequency *</Text>
+              <View style={styles.payFreqRow}>
+                {(['weekly', 'monthly'] as const).map((opt) => {
+                  const active = formData.payment_frequency === opt;
+                  return (
+                    <TouchableOpacity
+                      key={opt}
+                      style={[styles.payFreqBtn, active && styles.payFreqBtnActive]}
+                      onPress={() => setFormData({ ...formData, payment_frequency: opt })}
+                      activeOpacity={0.8}
+                    >
+                      <Feather
+                        name={opt === 'weekly' ? 'calendar' : 'repeat'}
+                        size={16}
+                        color={active ? COLORS.white : COLORS.darkGray}
+                      />
+                      <Text style={[styles.payFreqBtnText, active && styles.payFreqBtnTextActive]}>
+                        {opt === 'weekly' ? 'Weekly' : 'Monthly'}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          </>
         )}
 
-        {/* Pickup Location */}
-        <View style={styles.locationContainer}>
-          <Input
-            label="Pickup Location *"
-            placeholder="Enter pickup address"
-            value={formData.pickup_location}
-            onChangeText={(text) => setFormData({ ...formData, pickup_location: text })}
-            leftIcon="map-pin"
-          />
-          <TouchableOpacity
-            style={styles.locationButton}
-            onPress={() => getCurrentLocation('pickup')}
-            disabled={gettingLocation}
-          >
-            <Feather name="crosshair" size={20} color={COLORS.primary} />
-            <Text style={styles.locationButtonText}>Use Current</Text>
-          </TouchableOpacity>
-        </View>
+        {/* Pickup Location(s) */}
+        {isStaffTransport ? (
+          /* Staff Transport — one field per person */
+          pickupLocations.length > 0 ? (
+            pickupLocations.map((loc, idx) => (
+              <View key={idx} style={styles.locationContainer}>
+                <Input
+                  label={`Person ${idx + 1} Pickup Location *`}
+                  placeholder={`Enter pickup address for Person ${idx + 1}`}
+                  value={loc}
+                  onChangeText={(text) => {
+                    const updated = [...pickupLocations];
+                    updated[idx] = text;
+                    setPickupLocations(updated);
+                  }}
+                  leftIcon="map-pin"
+                />
+              </View>
+            ))
+          ) : (
+            <View style={styles.staffPickupHint}>
+              <Feather name="info" size={14} color={COLORS.darkGray} />
+              <Text style={styles.staffPickupHintText}>
+                Enter the number of people above to add pickup locations for each person.
+              </Text>
+            </View>
+          )
+        ) : (
+          /* Standard single pickup */
+          <View style={styles.locationContainer}>
+            <Input
+              label="Pickup Location *"
+              placeholder="Enter pickup address"
+              value={formData.pickup_location}
+              onChangeText={(text) => setFormData({ ...formData, pickup_location: text })}
+              leftIcon="map-pin"
+            />
+            <TouchableOpacity
+              style={styles.locationButton}
+              onPress={() => getCurrentLocation('pickup')}
+              disabled={gettingLocation}
+            >
+              <Feather name="crosshair" size={20} color={COLORS.primary} />
+              <Text style={styles.locationButtonText}>Use Current</Text>
+            </TouchableOpacity>
+          </View>
+        )}
 
         {/* Dropoff Location */}
         <View style={styles.locationContainer}>
@@ -883,6 +985,58 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: COLORS.primary,
     fontWeight: '500',
+  },
+  staffPickupHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.lightGray,
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 8,
+  },
+  staffPickupHintText: {
+    flex: 1,
+    fontSize: 13,
+    color: COLORS.darkGray,
+    lineHeight: 18,
+  },
+  payFreqSection: {
+    marginBottom: 8,
+  },
+  payFreqLabel: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: COLORS.darkGray,
+    marginBottom: 10,
+  },
+  payFreqRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  payFreqBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 14,
+    borderRadius: SIZES.radius,
+    borderWidth: 1.5,
+    borderColor: COLORS.lightGray,
+    backgroundColor: COLORS.white,
+  },
+  payFreqBtnActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  payFreqBtnText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.darkGray,
+  },
+  payFreqBtnTextActive: {
+    color: COLORS.white,
   },
   row: {
     flexDirection: 'row',

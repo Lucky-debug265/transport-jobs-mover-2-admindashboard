@@ -1348,6 +1348,10 @@ async def create_job(data: JobCreate, current_user: dict = Depends(get_current_u
         "travel_days": data.travel_days,
         "return_date": data.return_date,
         "special_requests": data.special_requests,
+        # Staff Transport — per-person pickup locations
+        "pickup_locations": data.pickup_locations or [],
+        # Staff Transport — billing cycle
+        "payment_frequency": data.payment_frequency or "",
         "status": "pending",
         "country": user["country"],
         "province": user["province"],

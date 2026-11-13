@@ -1,4 +1,4 @@
-"""Tests for Staff Transport feature: item type, 20% commission rate, vehicle restrictions"""
+"""Tests for Staff Transport feature: item type, 20% commission rate, vehicle restrictions, per-person pickup_locations"""
 import pytest
 import requests
 import os
@@ -37,6 +37,7 @@ class TestStaffTransportJobCreation:
     """Staff transport job creation and commission"""
 
     created_job_id = None
+    created_job_with_locations_id = None
 
     def test_create_staff_transport_job(self, api_client, user_token):
         """Create a staff_transport job and verify it persists"""
@@ -60,6 +61,36 @@ class TestStaffTransportJobCreation:
         assert data.get("number_of_people") == "15", f"number_of_people mismatch: {data}"
         TestStaffTransportJobCreation.created_job_id = data.get("id")
 
+    def test_create_staff_transport_job_with_pickup_locations(self, api_client, user_token):
+        """Create a staff_transport job with 3 per-person pickup locations"""
+        api_client.headers["Authorization"] = f"Bearer {user_token}"
+        payload = {
+            "item_type": "staff_transport",
+            "pickup_location": "TEST_ Person 1 Location, Johannesburg",
+            "pickup_locations": [
+                "TEST_ Person 1 Location, Johannesburg",
+                "TEST_ Person 2 Location, Sandton",
+                "TEST_ Person 3 Location, Fourways"
+            ],
+            "dropoff_location": "TEST_ Office Park, Midrand",
+            "pickup_date": "2026-03-20",
+            "pickup_time": "07:30 AM",
+            "vehicle_type": "small_vehicle",
+            "number_of_people": "3",
+            "additional_info": "TEST_ staff transport with pickup locations",
+            "photos": []
+        }
+        r = api_client.post(f"{BASE_URL}/api/jobs", json=payload)
+        assert r.status_code in [200, 201], f"Job creation with pickup_locations failed: {r.status_code} {r.text}"
+        data = r.json()
+        assert data.get("item_type") == "staff_transport"
+        assert isinstance(data.get("pickup_locations"), list), f"pickup_locations should be a list: {data}"
+        assert len(data.get("pickup_locations", [])) == 3, f"Expected 3 pickup_locations, got: {data.get('pickup_locations')}"
+        assert data["pickup_locations"][0] == "TEST_ Person 1 Location, Johannesburg"
+        assert data["pickup_locations"][1] == "TEST_ Person 2 Location, Sandton"
+        assert data["pickup_locations"][2] == "TEST_ Person 3 Location, Fourways"
+        TestStaffTransportJobCreation.created_job_with_locations_id = data.get("id")
+
     def test_get_staff_transport_job_has_correct_fields(self, api_client, user_token):
         """Verify the created job returns staff_transport type"""
         if not TestStaffTransportJobCreation.created_job_id:
@@ -69,7 +100,32 @@ class TestStaffTransportJobCreation:
         assert r.status_code == 200, f"Get job failed: {r.text}"
         data = r.json()
         assert data.get("item_type") == "staff_transport"
-        assert data.get("vehicle_type") in ["bus", "private_vehicle"], f"Vehicle type unexpected: {data.get('vehicle_type')}"
+        assert data.get("vehicle_type") in ["bus", "private_vehicle", "small_vehicle"], f"Vehicle type unexpected: {data.get('vehicle_type')}"
+
+    def test_get_job_has_pickup_locations_array(self, api_client, user_token):
+        """GET on staff transport job returns pickup_locations array with correct values"""
+        if not TestStaffTransportJobCreation.created_job_with_locations_id:
+            pytest.skip("No created job with pickup locations")
+        api_client.headers["Authorization"] = f"Bearer {user_token}"
+        r = api_client.get(f"{BASE_URL}/api/jobs/{TestStaffTransportJobCreation.created_job_with_locations_id}")
+        assert r.status_code == 200, f"Get job failed: {r.text}"
+        data = r.json()
+        assert data.get("item_type") == "staff_transport"
+        locs = data.get("pickup_locations")
+        assert isinstance(locs, list), f"pickup_locations should be a list: {data}"
+        assert len(locs) == 3, f"Expected 3 locations, got: {locs}"
+        assert locs[0] == "TEST_ Person 1 Location, Johannesburg"
+        assert locs[2] == "TEST_ Person 3 Location, Fourways"
+        # pickup_location (single) should be first location
+        assert data.get("pickup_location") == "TEST_ Person 1 Location, Johannesburg"
+
+    def test_cleanup_job_with_locations(self, api_client, user_token):
+        """Delete the pickup_locations test job"""
+        if not TestStaffTransportJobCreation.created_job_with_locations_id:
+            pytest.skip("No job to clean up")
+        api_client.headers["Authorization"] = f"Bearer {user_token}"
+        r = api_client.delete(f"{BASE_URL}/api/jobs/{TestStaffTransportJobCreation.created_job_with_locations_id}")
+        assert r.status_code in [200, 204, 400, 404]
 
     def test_driver_quote_uses_20pct_commission_for_staff_transport(self, api_client, driver_token):
         """Submit a quote on staff_transport job and verify 20% commission is applied"""

@@ -599,14 +599,35 @@ export default function JobDetailsScreen() {
 
           {/* Locations */}
           <View style={styles.locationSection}>
-            <View style={styles.locationRow}>
-              <Feather name="map-pin" size={18} color={COLORS.primary} />
-              <View style={styles.locationInfo}>
-                <Text style={styles.locationLabel}>Pickup</Text>
-                <Text style={styles.locationText}>{job.pickup_location}</Text>
-              </View>
-            </View>
-            <View style={styles.locationLine} />
+            {/* Per-person pickups for Staff Transport */}
+            {job.item_type === 'staff_transport' && Array.isArray(job.pickup_locations) && job.pickup_locations.length > 0 ? (
+              <>
+                {job.pickup_locations.map((loc: string, idx: number) => (
+                  <View key={idx}>
+                    <View style={styles.locationRow}>
+                      <Feather name="map-pin" size={18} color={COLORS.primary} />
+                      <View style={styles.locationInfo}>
+                        <Text style={styles.locationLabel}>{'Person ' + (idx + 1) + ' Pickup'}</Text>
+                        <Text style={styles.locationText}>{loc}</Text>
+                      </View>
+                    </View>
+                    {idx < job.pickup_locations.length - 1 ? <View style={styles.locationLine} /> : null}
+                  </View>
+                ))}
+                <View style={styles.locationLine} />
+              </>
+            ) : (
+              <>
+                <View style={styles.locationRow}>
+                  <Feather name="map-pin" size={18} color={COLORS.primary} />
+                  <View style={styles.locationInfo}>
+                    <Text style={styles.locationLabel}>Pickup</Text>
+                    <Text style={styles.locationText}>{job.pickup_location}</Text>
+                  </View>
+                </View>
+                <View style={styles.locationLine} />
+              </>
+            )}
             <View style={styles.locationRow}>
               <Feather name="flag" size={18} color={COLORS.danger} />
               <View style={styles.locationInfo}>

@@ -64,6 +64,10 @@ class JobCreate(BaseModel):
     travel_days: Optional[str] = None
     return_date: Optional[str] = None
     special_requests: Optional[str] = None
+    # Staff Transport — per-person pickup addresses
+    pickup_locations: Optional[List[str]] = None
+    # Staff Transport — billing cycle
+    payment_frequency: Optional[str] = None  # 'weekly' | 'monthly'
 
 
 class JobUpdate(BaseModel):
@@ -88,6 +92,10 @@ class JobUpdate(BaseModel):
     travel_days: Optional[str] = None
     return_date: Optional[str] = None
     special_requests: Optional[str] = None
+    # Staff Transport — per-person pickup addresses
+    pickup_locations: Optional[List[str]] = None
+    # Staff Transport — billing cycle
+    payment_frequency: Optional[str] = None  # 'weekly' | 'monthly'
 
 
 class QuoteCreate(BaseModel):
