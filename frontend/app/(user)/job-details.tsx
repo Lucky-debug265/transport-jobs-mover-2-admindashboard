@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
   TextInput,
   Linking,
   RefreshControl,
@@ -15,6 +14,7 @@ import {
   Modal,
   ScrollView,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -688,7 +688,7 @@ export default function JobDetailsScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {job.photos.map((photo: string, index: number) => (
                 <TouchableOpacity key={index} onPress={() => setViewerImage(photo)} activeOpacity={0.8}>
-                  <Image source={{ uri: photo }} style={styles.photo} />
+                  <Image source={{ uri: photo }} style={styles.photo} contentFit="cover" cachePolicy="memory-disk" />
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -728,7 +728,7 @@ export default function JobDetailsScreen() {
                   <View style={styles.driverProfileRow}>
                     {driver.profile_photo ? (
                       <TouchableOpacity onPress={() => setViewerImage(driver.profile_photo)} activeOpacity={0.8}>
-                        <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} />
+                        <Image source={{ uri: driver.profile_photo }} style={styles.driverProfilePhoto} contentFit="cover" cachePolicy="memory-disk" />
                       </TouchableOpacity>
                     ) : (
                       <View style={styles.driverPhotoPlaceholderLg}>
@@ -798,7 +798,7 @@ export default function JobDetailsScreen() {
                     <View style={styles.vehiclePhotoSection}>
                       <Text style={styles.vehiclePhotoLabel}>Vehicle Photo</Text>
                       <TouchableOpacity onPress={() => setViewerImage(driver.vehicle_photo)} activeOpacity={0.8}>
-                        <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} />
+                        <Image source={{ uri: driver.vehicle_photo }} style={styles.vehiclePhoto} contentFit="cover" cachePolicy="memory-disk" />
                       </TouchableOpacity>
                     </View>
                   )}
@@ -1078,7 +1078,7 @@ export default function JobDetailsScreen() {
                     onPress={() => setViewerImage(uri)}
                     style={styles.dropoffPhotoThumb}
                   >
-                    <Image source={{ uri }} style={styles.dropoffPhotoImg} />
+                    <Image source={{ uri }} style={styles.dropoffPhotoImg} contentFit="cover" cachePolicy="memory-disk" />
                   </TouchableOpacity>
                 ))}
               </ScrollView>
@@ -1862,7 +1862,6 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 180,
     borderRadius: 12,
-    resizeMode: 'cover',
   },
   modalOverlay: {
     flex: 1,

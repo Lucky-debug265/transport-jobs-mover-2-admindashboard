@@ -5,11 +5,11 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
   Platform,
   Modal,
   Linking,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
@@ -287,10 +287,9 @@ export default function CreateJobScreen() {
     if (isStaffTransport) {
       if (pickupLocations.length === 0) {
         missing.push('Number of people (enter at least 1 to add pickup locations)');
-      } else {
-        pickupLocations.forEach((loc, i) => {
-          if (!loc.trim()) missing.push(`Person ${i + 1} pickup location`);
-        });
+      } else if (!pickupLocations[0]?.trim()) {
+        // Only the first pickup is mandatory; the rest are optional
+        missing.push('Person 1 pickup location is required');
       }
     } else {
       if (!formData.pickup_location.trim()) missing.push('Pickup location');
@@ -481,7 +480,7 @@ export default function CreateJobScreen() {
             pickupLocations.map((loc, idx) => (
               <View key={idx} style={styles.locationContainer}>
                 <Input
-                  label={`Person ${idx + 1} Pickup Location *`}
+                  label={idx === 0 ? 'Person 1 Pickup Location *' : `Person ${idx + 1} Pickup Location (Optional)`}
                   placeholder={`Enter pickup address for Person ${idx + 1}`}
                   value={loc}
                   onChangeText={(text) => {
@@ -918,7 +917,7 @@ export default function CreateJobScreen() {
           <View style={styles.photosGrid}>
             {photos.map((photo, index) => (
               <View key={index} style={styles.photoContainer}>
-                <Image source={{ uri: photo }} style={styles.photo} />
+                <Image source={{ uri: photo }} style={styles.photo} contentFit="cover" cachePolicy="memory-disk" />
                 <TouchableOpacity
                   style={styles.removePhoto}
                   onPress={() => removePhoto(index)}

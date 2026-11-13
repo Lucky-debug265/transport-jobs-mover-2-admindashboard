@@ -307,23 +307,29 @@ export default function AcceptedQuotesScreen() {
                   <Feather name="flag" size={12} color={COLORS.gray} />
                   <Text style={styles.jobLocation}>{quote.job.dropoff_location}</Text>
                 </View>
-                {/* Staff Transport extra info */}
+                {/* Staff Transport extra info — always show for staff transport */}
                 {quote.job.item_type === 'staff_transport' && (
                   <View style={styles.staffTransportChips}>
-                    {quote.job.number_of_people ? (
-                      <View style={styles.staffChip}>
-                        <Feather name="users" size={11} color={COLORS.primary} />
-                        <Text style={styles.staffChipText}>{quote.job.number_of_people} people</Text>
-                      </View>
-                    ) : null}
-                    {quote.job.payment_frequency ? (
-                      <View style={[styles.staffChip, styles.staffChipFreq]}>
-                        <Feather name={quote.job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'} size={11} color={COLORS.white} />
-                        <Text style={[styles.staffChipText, styles.staffChipFreqText]}>
-                          {quote.job.payment_frequency === 'weekly' ? 'Weekly' : 'Monthly'}
-                        </Text>
-                      </View>
-                    ) : null}
+                    <View style={styles.staffChip}>
+                      <Feather name="users" size={11} color={COLORS.primary} />
+                      <Text style={styles.staffChipText}>
+                        {quote.job.number_of_people ? quote.job.number_of_people + ' people' : 'People: N/A'}
+                      </Text>
+                    </View>
+                    <View style={[styles.staffChip, styles.staffChipFreq]}>
+                      <Feather
+                        name={quote.job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'}
+                        size={11}
+                        color={COLORS.white}
+                      />
+                      <Text style={[styles.staffChipText, styles.staffChipFreqText]}>
+                        {quote.job.payment_frequency === 'weekly'
+                          ? 'Weekly'
+                          : quote.job.payment_frequency === 'monthly'
+                          ? 'Monthly'
+                          : 'Freq: N/A'}
+                      </Text>
+                    </View>
                   </View>
                 )}
                 {/* Per-person pickups */}

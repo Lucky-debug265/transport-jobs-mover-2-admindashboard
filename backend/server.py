@@ -5990,6 +5990,32 @@ async def start_scheduler():
     except Exception as e:
         logger.warning(f"google_pending_signups index setup skipped: {e}")
 
+    # ── Performance indexes ────────────────────────────────────────────────
+    try:
+        # jobs — most common query patterns
+        await db.jobs.create_index("status")
+        await db.jobs.create_index("user_id")
+        await db.jobs.create_index("driver_id")
+        await db.jobs.create_index("item_type")
+        await db.jobs.create_index([("status", 1), ("item_type", 1)])
+        await db.jobs.create_index([("status", 1), ("vehicle_type", 1)])
+        await db.jobs.create_index([("created_at", -1)])
+        # quotes — joined with jobs on every job-details load
+        await db.quotes.create_index("job_id")
+        await db.quotes.create_index("driver_id")
+        await db.quotes.create_index([("job_id", 1), ("status", 1)])
+        # users / drivers
+        await db.users.create_index("email", unique=True, sparse=True)
+        await db.drivers.create_index("email", unique=True, sparse=True)
+        await db.drivers.create_index("vehicle_type")
+        await db.drivers.create_index("verification_status")
+        # notifications
+        await db.notifications.create_index([("user_id", 1), ("read", 1)])
+        await db.notifications.create_index([("driver_id", 1), ("read", 1)])
+        logger.info("MongoDB performance indexes created / verified")
+    except Exception as e:
+        logger.warning(f"Performance index setup skipped (non-fatal): {e}")
+
     scheduler.add_job(check_not_started_jobs, "interval", minutes=5, id="check_not_started", replace_existing=True)
     scheduler.add_job(check_auto_complete_jobs, "interval", minutes=5, id="check_auto_complete", replace_existing=True)
     # Notification → email fan-out. Every minute, sweep fresh in-app

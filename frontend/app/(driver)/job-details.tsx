@@ -5,13 +5,13 @@ import {
   StyleSheet,
   TouchableOpacity,
   Alert,
-  Image,
   TextInput,
   Linking,
   RefreshControl,
   Modal,
   ScrollView,
 } from 'react-native';
+import { Image } from 'expo-image';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -439,7 +439,7 @@ export default function DriverJobDetailsScreen() {
 
     Alert.alert(
       'Confirm Quote',
-      `Quote Amount: ${job?.currency_symbol}${amount.toFixed(2)}\n${commissionLabel}: ${job?.currency_symbol}${commission.toFixed(2)}\nYour Earnings: ${job?.currency_symbol}${earnings.toFixed(2)}${isStaffTransport ? '\n\n⚠ Staff Transport jobs attract a 20% app commission.' : ''}`,
+      `Quote Amount: ${job?.currency_symbol}${amount.toFixed(2)}\n${commissionLabel}: ${job?.currency_symbol}${commission.toFixed(2)}\nYour Earnings: ${job?.currency_symbol}${earnings.toFixed(2)}${isStaffTransport ? '\n\nStaff Transport job-20% app commission applies as the quoted amount will recur on your end without the app' : ''}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -714,36 +714,32 @@ export default function DriverJobDetailsScreen() {
           <View style={styles.staffTransportNoticeBanner}>
             <Feather name="alert-circle" size={16} color="#FFFFFF" />
             <Text style={styles.staffTransportNoticeBannerText}>
-              Staff Transport job — 20% app commission applies. The quoted amount recurs per trip.
+              {'Staff Transport job-20% app commission applies as the quoted amount will recur on your end without the app'}
             </Text>
           </View>
         )}
 
         {/* Staff Transport — people count + payment frequency info card */}
-        {job.item_type === 'staff_transport' && (job.number_of_people || job.payment_frequency) && (
+        {job.item_type === 'staff_transport' && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Staff Transport Details</Text>
             <View style={styles.staffInfoGrid}>
-              {job.number_of_people ? (
-                <View style={styles.staffInfoItem}>
-                  <Feather name="users" size={18} color={COLORS.primary} />
-                  <View style={styles.staffInfoBody}>
-                    <Text style={styles.staffInfoLabel}>People</Text>
-                    <Text style={styles.staffInfoValue}>{job.number_of_people}</Text>
-                  </View>
+              <View style={styles.staffInfoItem}>
+                <Feather name="users" size={18} color={COLORS.primary} />
+                <View style={styles.staffInfoBody}>
+                  <Text style={styles.staffInfoLabel}>People</Text>
+                  <Text style={styles.staffInfoValue}>{job.number_of_people || 'Not specified'}</Text>
                 </View>
-              ) : null}
-              {job.payment_frequency ? (
-                <View style={styles.staffInfoItem}>
-                  <Feather name={job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'} size={18} color={COLORS.primary} />
-                  <View style={styles.staffInfoBody}>
-                    <Text style={styles.staffInfoLabel}>Payment Frequency</Text>
-                    <Text style={[styles.staffInfoValue, styles.staffInfoFreqBadge]}>
-                      {job.payment_frequency === 'weekly' ? 'Weekly' : 'Monthly'}
-                    </Text>
-                  </View>
+              </View>
+              <View style={styles.staffInfoItem}>
+                <Feather name={job.payment_frequency === 'weekly' ? 'calendar' : 'repeat'} size={18} color={COLORS.primary} />
+                <View style={styles.staffInfoBody}>
+                  <Text style={styles.staffInfoLabel}>Payment Frequency</Text>
+                  <Text style={[styles.staffInfoValue, styles.staffInfoFreqBadge]}>
+                    {job.payment_frequency === 'weekly' ? 'Weekly' : job.payment_frequency === 'monthly' ? 'Monthly' : 'Not specified'}
+                  </Text>
                 </View>
-              ) : null}
+              </View>
             </View>
           </View>
         )}
@@ -755,7 +751,7 @@ export default function DriverJobDetailsScreen() {
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               {job.photos.map((photo: string, index: number) => (
                 <TouchableOpacity key={index} onPress={() => setViewerImage(photo)} activeOpacity={0.8}>
-                  <Image source={{ uri: photo }} style={styles.photo} />
+                  <Image source={{ uri: photo }} style={styles.photo} contentFit="cover" cachePolicy="memory-disk" />
                 </TouchableOpacity>
               ))}
             </ScrollView>
@@ -849,7 +845,7 @@ export default function DriverJobDetailsScreen() {
                 <View style={styles.staffTransportNoticeBody}>
                   <Text style={styles.staffTransportNoticeTitle}>Staff Transport — 20% Commission</Text>
                   <Text style={styles.staffTransportNoticeText}>
-                    A 20% app commission is deducted from every staff transport quote. The amount you quote is what the client pays and will recur for each trip.
+                    {'Staff Transport job-20% app commission applies as the quoted amount will recur on your end without the app'}
                   </Text>
                 </View>
               </View>
@@ -1181,7 +1177,7 @@ export default function DriverJobDetailsScreen() {
             <View style={styles.photosRow}>
               {pickupPhotos.map((uri, idx) => (
                 <View key={idx} style={styles.photoThumb}>
-                  <Image source={{ uri }} style={styles.photoThumbImg} />
+                  <Image source={{ uri }} style={styles.photoThumbImg} contentFit="cover" cachePolicy="memory-disk" />
                   <TouchableOpacity
                     style={styles.photoRemoveBtn}
                     onPress={() => removePickupPhoto(idx)}
@@ -1252,7 +1248,7 @@ export default function DriverJobDetailsScreen() {
             <View style={styles.photosRow}>
               {dropoffPhotos.map((uri, idx) => (
                 <View key={idx} style={styles.photoThumb}>
-                  <Image source={{ uri }} style={styles.photoThumbImg} />
+                  <Image source={{ uri }} style={styles.photoThumbImg} contentFit="cover" cachePolicy="memory-disk" />
                   <TouchableOpacity
                     style={styles.photoRemoveBtn}
                     onPress={() => removeDropoffPhoto(idx)}
