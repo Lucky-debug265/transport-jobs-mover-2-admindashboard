@@ -1,0 +1,24 @@
+{
+  "summary": "RETEST of the 4 fixes on the admin-only Mover Admin Expo web build (375x667) against the PREVIEW backend. No data was changed. All 4 fixes PASSED. FIX 1: the inline error box (admin-login-error) shows 'Please enter your admin email and password.' for empty fields and 'Invalid admin credentials' for a wrong password and for sarah@test.com (both 401, no token stored, no native dialog). FIX 2: header-back on /withdrawals opened directly, and on /users after a reload, goes to /dashboard. FIX 3: with the session open and no interaction, setting localStorage adminLastActive to now-31min signed the admin out after 26s. The app went to /admin-login, showed the alert 'You were signed out after 30 minutes of inactivity.', and cleared adminToken and adminLastActive. FIX 4: opening /support-chat while signed out redirects to /admin-login. Regression PASSED: a valid admin login goes to /dashboard. The revenue card shows 'Total Platform Revenue' with 'R6264.80' and no '$' on the page. Logout (sidebar, admin-logout) goes to /admin-login and clears the token. After sign-out, /dashboard and /withdrawals redirect to login. No API errors (4xx/5xx) appeared during the signed-in flows. Deprecated packages: none. SafeAreaView issues: none (the Dropdown.tsx import from react-native has been removed).",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [".screenshots/fix1_empty.png", ".screenshots/fix1_wrong.png", ".screenshots/fix1_sarah.png", ".screenshots/fix3.png", ".screenshots/fix4.png"],
+  "action_items": [
+    "Optional: add testIDs to the dashboard hamburger/menu button, refresh button and sidebar items (tests currently click the hamburger by coordinates 28,22)",
+    "Before release, revert EXPO_PUBLIC_ADMIN_API_URL to https://mover-driver-app.emergent.host (currently points at the preview backend)"
+  ],
+  "critical_code_review_comments": [
+    "Header leftIcon/rightIcon TouchableOpacity have no testID (src/components/Header.tsx:41,49)"
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (frontend only)", "frontend": "100% (4/4 fixes + 4 regression checks)"},
+  "seed_data_creation": "None",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Admin login is limited to 3/minute. Log in once, save localStorage adminToken and admin, and re-inject them with adminLastActive=Date.now() to restore the session. The idle interval check runs every 30s. Logout is in the dashboard sidebar: open it by clicking the hamburger at (28,22), then click admin-logout."
+}

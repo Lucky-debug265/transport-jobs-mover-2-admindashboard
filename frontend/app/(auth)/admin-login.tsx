@@ -4,8 +4,6 @@ import {
   Text,
   StyleSheet,
   ScrollView,
-  TouchableOpacity,
-  Alert,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -26,10 +24,12 @@ export default function AdminLoginScreen() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const handleLogin = async () => {
+    setError('');
     if (!email || !password) {
-      Alert.alert('Error', 'Please fill in all fields');
+      setError('Please enter your admin email and password.');
       return;
     }
 
@@ -52,7 +52,7 @@ export default function AdminLoginScreen() {
       }
       router.replace('/(admin)/dashboard');
     } catch (error: any) {
-      Alert.alert('Login Failed', error.response?.data?.detail || 'Invalid credentials');
+      setError(error.response?.data?.detail || 'Invalid credentials');
     } finally {
       setLoading(false);
     }
@@ -67,16 +67,16 @@ export default function AdminLoginScreen() {
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 20 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <Feather name="arrow-left" size={24} color={COLORS.black} />
-        </TouchableOpacity>
-
         <View style={styles.header}>
           <View style={styles.logoContainer}>
             <Logo color={COLORS.primary} size="lg" />
           </View>
-          <Text style={styles.title}>Admin Portal</Text>
+          <Text style={styles.title}>Mover Admin</Text>
           <Text style={styles.subtitle}>Sign in to manage the platform</Text>
+          <View style={styles.notice}>
+            <Feather name="shield" size={14} color={COLORS.gray} />
+            <Text style={styles.noticeText}>Restricted to Mover administrators</Text>
+          </View>
         </View>
 
         <View style={styles.form}>
@@ -88,6 +88,7 @@ export default function AdminLoginScreen() {
             keyboardType="email-address"
             autoCapitalize="none"
             leftIcon="mail"
+            testID="admin-login-email"
           />
 
           <Input
@@ -97,13 +98,22 @@ export default function AdminLoginScreen() {
             onChangeText={setPassword}
             isPassword
             leftIcon="lock"
+            testID="admin-login-password"
           />
+
+          {!!error && (
+            <View style={styles.errorBox} testID="admin-login-error">
+              <Feather name="alert-circle" size={16} color={COLORS.danger} />
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          )}
 
           <Button
             title="Sign In as Admin"
             onPress={handleLogin}
             loading={loading}
             style={styles.loginButton}
+            testID="admin-login-submit"
           />
         </View>
       </ScrollView>
@@ -120,12 +130,34 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: 24,
   },
-  backButton: {
-    marginBottom: 20,
-  },
   header: {
+    marginTop: 24,
     marginBottom: 32,
     alignItems: 'center',
+  },
+  notice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+  },
+  noticeText: {
+    fontSize: 13,
+    color: COLORS.gray,
+  },
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.danger + '15',
+    borderRadius: 8,
+    padding: 12,
+    marginBottom: 8,
+  },
+  errorText: {
+    flex: 1,
+    fontSize: 14,
+    color: COLORS.danger,
   },
   logoContainer: {
     marginBottom: 24,

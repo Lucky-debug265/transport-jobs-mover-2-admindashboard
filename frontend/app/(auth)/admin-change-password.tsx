@@ -26,7 +26,6 @@ import {
 } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { api } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
@@ -80,26 +79,7 @@ export default function AdminChangePasswordScreen() {
       const { data } = await api.post('/auth/admin/change-password', payload);
 
       // Hydrate the full admin session in AsyncStorage + Zustand.
-      await AsyncStorage.setItem('adminToken', data.token);
-      await AsyncStorage.setItem('admin', JSON.stringify(data.admin));
-      const adminUser = {
-        id: data.admin.id,
-        email: data.admin.email,
-        full_name: data.admin.email?.split('@')[0] || 'Admin',
-        user_type: 'admin' as const,
-        is_verified: true,
-        verification_status: 'verified',
-        country: 'ZA',
-        province: '',
-        currency: 'ZAR',
-        currency_symbol: 'R',
-        role: data.admin.role,
-      };
-      useAuthStore.setState({
-        user: adminUser as any,
-        token: data.token,
-        isAuthenticated: true,
-      });
+      await useAuthStore.getState().setAdminSession(data.token, data.admin);
 
       Alert.alert('Password changed', 'Your admin password has been updated.', [
         { text: 'OK', onPress: () => router.replace('/(admin)/dashboard') },

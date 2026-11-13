@@ -10,10 +10,11 @@
  *  - Simple room API: `subscribe(room, onMessage)` returns `unsubscribe()`.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { API_BASE_URL } from '../config';
 
 type Handler = (msg: any) => void;
 
-const API_URL = process.env.EXPO_PUBLIC_BACKEND_URL || '';
+const API_URL = API_BASE_URL;
 
 function toWsUrl(path: string): string {
   // API_URL is like "https://foo.bar.com" — convert to wss://
@@ -25,13 +26,8 @@ function toWsUrl(path: string): string {
   return path;
 }
 
-async function pickToken(useAdminToken: boolean): Promise<string | null> {
-  if (useAdminToken) {
-    return (await AsyncStorage.getItem('adminToken')) ||
-           (await AsyncStorage.getItem('token'));
-  }
-  return (await AsyncStorage.getItem('token')) ||
-         (await AsyncStorage.getItem('adminToken'));
+async function pickToken(): Promise<string | null> {
+  return AsyncStorage.getItem('adminToken');
 }
 
 interface RoomState {
@@ -49,7 +45,7 @@ const rooms: Map<string, RoomState> = new Map();
 
 async function openSocket(state: RoomState) {
   if (state.closed) return;
-  const token = await pickToken(state.useAdminToken);
+  const token = await pickToken();
   if (!token) return; // Not logged in yet — silently skip. Polling still works.
   const url = toWsUrl(state.path) + `?token=${encodeURIComponent(token)}`;
   try {

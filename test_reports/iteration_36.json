@@ -1,0 +1,46 @@
+{
+  "summary": "Tested the admin-only 'Mover Admin' Expo web build (375x667) against the PREVIEW backend, with no data changes. PASSED: / redirects to /admin-login when signed out. The login screen has no register/user/driver/back links. /login, /register, /(user)/dashboard, /(driver)/dashboard, /user/dashboard and /driver/dashboard all show expo-router 'Unmatched Route'. A valid admin login goes to /dashboard. Invalid, sarah@test.com and james@test.com logins are rejected with 401 and no token is stored. All 14 admin screens load with no 4xx/5xx responses, and the header back button returns to the dashboard when the screen was opened from the dashboard. Reloading and opening / while signed in keep the admin on /dashboard. Reloading with adminLastActive set 31 minutes old lands on /admin-login and clears storage. With a fake clock (Playwright clock), real inactivity signs the admin out between 30 and 31.5 minutes and shows the alert 'You were signed out after 30 minutes of inactivity.'. A tap at 20 minutes resets the timer. Logout returns to /admin-login, and /dashboard, /users and browser back all redirect to login afterwards. FAILED/ISSUES: (1) On web, the login screen shows no error for invalid credentials or empty fields, because Alert.alert does nothing in react-native-web. (2) The requested in-session check (set localStorage adminLastActive old, then wait 40s) does NOT sign out, because isIdleExpired uses Math.max(stored, in-memory lastActive). The real inactivity path works. (3) The header back button does nothing on any admin screen opened directly or after a reload (GO_BACK not handled). (4) /support-chat is outside the (admin) guard and renders when signed out. Support chat via disputes could NOT be tested: the preview DB has 0 disputes and 0 support chats (active and resolved). Deprecated packages: none found (no expo-av, expo-barcode-scanner or expo-background-fetch). SafeAreaView issue: src/components/Dropdown.tsx imports the deprecated SafeAreaView from react-native.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "AdminLoginScreen error feedback", "issue": "Alert.alert('Login Failed' / 'Please fill in all fields') does nothing on web (react-native-web stub). Invalid, user and driver logins are correctly rejected with 401, but the web user sees no feedback at all. Use window.alert on web (as useIdleLogout already does) or an inline error Text. Ref: app/(auth)/admin-login.tsx:31,54", "testID": "none", "priority": "MEDIUM"},
+      {"component": "Header back button", "issue": "When an admin screen is opened by deep link or reload (e.g. /withdrawals), the back arrow calls router.back() with no history: console shows 'GO_BACK was not handled by any navigator' and the admin is stuck. Fallback: router.canGoBack() ? router.back() : router.replace('/(admin)/dashboard'). Ref: src/components/Header.tsx:32", "testID": "none", "priority": "MEDIUM"},
+      {"component": "Dashboard revenue card", "issue": "Revenue uses a hardcoded '$' prefix ($6264.80), while the Revenue screen shows 'ZAR 6,353.89'. The currency symbol and the total are inconsistent. Ref: app/(admin)/dashboard.tsx:151", "testID": "none", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "Idle logout: in-session localStorage tamper", "issue": "Setting adminLastActive to Date.now()-31min and waiting 42s does NOT sign out. isIdleExpired returns Date.now()-Math.max(stored, lastActive), and the module-level lastActive is still recent. Real inactivity was verified with a fake clock: sign-out plus alert between 30 and 31.5 minutes, and a tap resets the timer. Design choice, not a functional bug, but the requested test scenario fails. Ref: src/store/authStore.ts:113-117", "affected_testIDs": []},
+      {"flow": "Route guard /support-chat", "issue": "support-chat.tsx is outside the (admin) group and has no auth guard. Signed out, /support-chat?chatId=abc renders 'Support Chat - This chat has been resolved. Read-only.' The API returns 401, so no data leaks, but the screen should redirect to /admin-login. Ref: app/support-chat.tsx, app/_layout.tsx:58", "affected_testIDs": []},
+      {"flow": "Support chat from disputes", "issue": "NOT TESTED: the preview DB has 0 open/resolved disputes and 0 active/resolved support chats, so there is no 'Open Support Chat' or 'View Chat' entry point.", "affected_testIDs": []}
+    ],
+    "design_issues": [
+      {"screen": "All", "issues": ["Only 3 testIDs exist in the whole app. Menu, refresh, logout, header back, sidebar items, login inputs and the login button have none. Add testIDs (e.g. admin-login-email, admin-login-submit, dashboard-menu-btn, sidebar-logout-btn, header-back-btn).", "Idle activity is only recorded on touch/mouse-down (onStartShouldSetResponderCapture). On web, wheel scrolling and keyboard typing do not count as activity (verified: wheel-only for 32 minutes leads to sign-out)."]},
+      {"screen": "Unmatched route", "issues": ["Removed user/driver routes show the default expo-router 'Unmatched Route' page with a 'Sitemap' link. Consider adding app/+not-found.tsx that redirects to '/'."]}
+    ],
+    "react_native_issues": [
+      {"component": "SafeAreaView (react-native)", "issue": "Dropdown imports the deprecated SafeAreaView from 'react-native'. Use the one from react-native-safe-area-context. Reference: /app/frontend/src/components/Dropdown.tsx:9"}
+    ]
+  },
+  "test_report_links": ["/app/test_reports/iteration_36.json"],
+  "action_items": [
+    "Show login errors on web: Platform.OS==='web' ? window.alert(msg) : Alert.alert(...), or an inline error Text (app/(auth)/admin-login.tsx)",
+    "Header back fallback: router.canGoBack() ? router.back() : router.replace('/(admin)/dashboard') (src/components/Header.tsx)",
+    "Guard /support-chat: move it into the (admin) group or add the same isAuthenticated/user_type==='admin' redirect",
+    "Optional: make isIdleExpired trust the stored adminLastActive (or reset in-memory lastActive from storage) if tampering or other tabs should drive logout; optionally count keydown and wheel as activity on web",
+    "Replace react-native SafeAreaView in src/components/Dropdown.tsx with react-native-safe-area-context",
+    "Add testIDs to interactive elements (login inputs and button, dashboard menu/refresh, sidebar items, logout, header back)",
+    "Optional: add app/+not-found.tsx redirecting to '/', and fix the hardcoded '$' on the dashboard revenue card",
+    "Before release, revert EXPO_PUBLIC_ADMIN_API_URL to https://mover-driver-app.emergent.host (currently points at the preview backend)"
+  ],
+  "critical_code_review_comments": [
+    "authStore.isIdleExpired: Math.max(stored, lastActive) ignores an older stored value. Cross-tab activity works, but storage cannot force an expiry.",
+    "config.ts falls back to the production URL when EXPO_PUBLIC_ADMIN_API_URL is missing. This is acceptable as product intent but differs from the fail-fast env guideline.",
+    "useIdleLogout: on native, AppState 'active' re-check is good. On web, background-tab timer throttling could delay the check but the expiry is still enforced on reload via loadUser."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "83% (15/18 checks passed; support chat not testable, no data)"},
+  "seed_data_creation": "None. No mutations were performed. 1 UI admin login was made, and its JWT was injected into localStorage for later runs to respect the 3/min rate limit.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Admin login is limited to 3/minute: log in once, then inject localStorage keys adminToken, admin ({id,email,role}) and adminLastActive (ms). Use page.clock.install() and run_for() to test idle logout. Header back and dashboard menu have no testID; select by position (top<120, left<70 among [tabindex=0]). The preview DB has no disputes or support chats.",
+  "rca_of_issue": "Login error invisible on web: react-native-web's Alert.alert is a no-op. Dead back button: Header always calls router.back(); a directly loaded route has no history. In-session tamper not triggering: the module-level lastActive is recent and wins over the stored value in Math.max."
+}

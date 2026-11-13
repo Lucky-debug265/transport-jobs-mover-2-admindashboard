@@ -1,38 +1,23 @@
 {
   "expo": {
-    "name": "Mover",
-    "slug": "mover",
+    "name": "Mover Admin",
+    "slug": "mover-admin",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mover",
+    "scheme": "moveradmin",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "org.wheelymovers.mover",
-      "infoPlist": {
-        "NSCameraUsageDescription": "Upload photos of items for your move",
-        "NSPhotoLibraryUsageDescription": "Select photos of items for your move",
-        "NSLocationWhenInUseUsageDescription": "Share your location to track driver progress",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "Share your location during an active move"
-      }
+      "bundleIdentifier": "org.wheelymovers.moveradmin"
     },
     "android": {
-      "package": "org.wheelymovers.mover",
-      "googleServicesFile": "./google-services.json",
+      "package": "org.wheelymovers.moveradmin",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#16A34A"
       },
-      "permissions": [
-        "CAMERA",
-        "READ_EXTERNAL_STORAGE",
-        "ACCESS_FINE_LOCATION",
-        "ACCESS_COARSE_LOCATION",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_LOCATION"
-      ],
       "edgeToEdgeEnabled": true
     },
     "androidStatusBar": {
@@ -56,14 +41,6 @@
       ],
       "expo-web-browser",
       "expo-font",
-      "expo-localization",
-      [
-        "expo-location",
-        {
-          "locationAlwaysAndWhenInUsePermission": "Share your location during an active move",
-          "locationWhenInUsePermission": "Share your location to track driver progress"
-        }
-      ],
       "expo-image",
       "expo-status-bar"
     ],

@@ -107,3 +107,11 @@ Mover is a multi-role mobile marketplace (Admin / User / Driver) built with Expo
 - Driver job-details shows friendly vehicle label (e.g. "Small Vehicle").
 - Fixed late_action_reopen missing refund log entry (refund_user/currency undefined).
 - Deleted leftover test job 6af6c86e + its quote.
+
+## Update — Standalone "Mover Admin" app (Nov 2026)
+- Frontend is now admin-only. User/driver screens, registration, Google sign-in, onboarding, landing and legal pages were deleted. Backend code is unchanged.
+- Entry: `/` redirects to `/(auth)/admin-login` (or the dashboard if signed in). The root layout redirects every non-auth route when there is no session. Only the admin token is used.
+- Backend: `src/config.ts` reads EXPO_PUBLIC_ADMIN_API_URL from frontend/.env (falls back to https://mover-driver-app.emergent.host). api.ts, socket.ts and pending-drivers all use it.
+- Auto sign-out after 30 min of inactivity (`src/hooks/useIdleLogout.ts` plus `touch()`/`isIdleExpired()` in authStore, key `adminLastActive`).
+- app.json: name "Mover Admin", slug mover-admin, bundle/package org.wheelymovers.moveradmin. Removed google-services, location and camera permissions.
+- Pending: the live admin password differs from the dev one (the user must use their live admin login).

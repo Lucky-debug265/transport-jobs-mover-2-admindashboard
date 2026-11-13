@@ -146,9 +146,9 @@ export default function AdminDashboard() {
           <View style={styles.revenueIcon}>
             <Feather name="dollar-sign" size={32} color={COLORS.white} />
           </View>
-          <Text style={styles.revenueLabel}>Total Platform Revenue (8% Commission)</Text>
+          <Text style={styles.revenueLabel}>Total Platform Revenue</Text>
           <Text style={styles.revenueAmount}>
-            ${data?.total_revenue?.toFixed(2) || '0.00'}
+            R{data?.total_revenue?.toFixed(2) || '0.00'}
           </Text>
           <View style={styles.revenueTap}>
             <Text style={styles.revenueTapText}>Tap to view breakdown</Text>
@@ -332,7 +332,7 @@ export default function AdminDashboard() {
               ))}
             </ScrollView>
 
-            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+            <TouchableOpacity style={styles.logoutButton} onPress={handleLogout} testID="admin-logout">
               <Feather name="log-out" size={22} color={COLORS.danger} />
               <Text style={styles.logoutText}>Logout</Text>
             </TouchableOpacity>

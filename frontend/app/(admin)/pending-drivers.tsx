@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { API_BASE_URL } from '../../src/config';
 
 const DEFAULT_DECLINE_REASON =
   'You were declined due to verification documents and information not matching. Please re-upload documents that match the information you provided.';
@@ -86,8 +87,7 @@ export default function PendingDriversScreen() {
         setDownloading(false);
         return;
       }
-      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
-      const url = `${backendUrl}/api/admin/drivers/pending/download-all?token=${token}`;
+      const url = `${API_BASE_URL}/api/admin/drivers/pending/download-all?token=${token}`;
       await Linking.openURL(url);
     } catch (error) {
       Alert.alert('Error', 'Failed to download documents. Please try again.');
@@ -103,8 +103,7 @@ export default function PendingDriversScreen() {
         Alert.alert('Error', 'Admin session expired. Please login again.');
         return;
       }
-      const backendUrl = process.env.EXPO_PUBLIC_BACKEND_URL || '';
-      const url = `${backendUrl}/api/admin/drivers/${driverId}/download-docs?token=${token}`;
+      const url = `${API_BASE_URL}/api/admin/drivers/${driverId}/download-docs?token=${token}`;
       await Linking.openURL(url);
     } catch (error) {
       Alert.alert('Error', `Failed to download documents for ${driverName}. Please try again.`);

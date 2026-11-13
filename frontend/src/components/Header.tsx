@@ -29,7 +29,11 @@ export const Header: React.FC<HeaderProps> = ({
     <View style={[styles.container, { paddingTop: insets.top + 10 }]}>
       <View style={styles.left}>
         {showBack && (
-          <TouchableOpacity onPress={() => router.back()} style={styles.iconButton}>
+          <TouchableOpacity
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/(admin)/dashboard'))}
+            style={styles.iconButton}
+            testID="header-back"
+          >
             <Feather name="arrow-left" size={24} color={COLORS.white} />
           </TouchableOpacity>
         )}
