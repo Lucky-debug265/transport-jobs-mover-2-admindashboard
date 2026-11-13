@@ -8,7 +8,7 @@ import requests
 import json
 
 # Backend URL from environment  
-BACKEND_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
+BACKEND_URL = "https://transport-jobs-2--51k6g4le.preview.emergentagent.com/api"
 
 class MoverInvestigator:
     def __init__(self):

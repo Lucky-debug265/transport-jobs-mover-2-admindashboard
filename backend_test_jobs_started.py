@@ -11,7 +11,7 @@ import json
 from datetime import datetime
 
 # Backend URL from environment
-BACKEND_URL = "https://driver-quotes-1.preview.emergentagent.com/api"
+BACKEND_URL = "https://transport-jobs-2--51k6g4le.preview.emergentagent.com/api"
 
 def test_jobs_started_feature():
     """Test the Jobs Started feature endpoints."""

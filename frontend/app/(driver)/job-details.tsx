@@ -18,7 +18,7 @@ import * as Location from 'expo-location';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS, ITEM_TYPES } from '../../src/constants/theme';
+import { COLORS, SIZES, ITEM_TYPES, VEHICLE_TYPES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { Input } from '../../src/components/Input';
@@ -631,10 +631,12 @@ export default function DriverJobDetailsScreen() {
               <Text style={styles.detailLabel}>Vehicle</Text>
               <View style={styles.detailValueRow}>
                 <Feather name="truck" size={16} color={COLORS.gray} />
-                <Text style={styles.detailText}>{job.vehicle_type}</Text>
+                <Text style={styles.detailText}>
+                  {VEHICLE_TYPES.find((v) => v.id === job.vehicle_type)?.label || job.vehicle_type}
+                </Text>
               </View>
             </View>
-            {job.is_fragile && (
+            {!!job.is_fragile && (
               <View style={styles.detailItem}>
                 <Text style={styles.detailLabel}>Handling</Text>
                 <View style={[styles.detailValueRow, styles.fragileItem]}>
@@ -645,7 +647,7 @@ export default function DriverJobDetailsScreen() {
             )}
           </View>
 
-          {job.additional_info && (
+          {!!job.additional_info && (
             <View style={styles.additionalInfo}>
               <Text style={styles.additionalLabel}>Additional Info:</Text>
               <Text style={styles.additionalText}>{job.additional_info}</Text>
@@ -653,14 +655,14 @@ export default function DriverJobDetailsScreen() {
           )}
 
           {/* Trip Details (Bus / Small Vehicle) */}
-          {(job.trip_type || job.number_of_people || job.trip_direction) && (
+          {!!(job.trip_type || job.number_of_people || job.trip_direction) && (
             <View style={styles.tripDetailsSection}>
               <View style={styles.tripDetailsHeader}>
                 <Feather name="navigation" size={16} color={COLORS.primary} />
                 <Text style={styles.tripDetailsTitle}>Trip Details</Text>
               </View>
               <View style={styles.tripGrid}>
-                {job.trip_type && (
+                {!!job.trip_type && (
                   <View style={styles.tripItem}>
                     <Feather name="map" size={14} color={COLORS.gray} />
                     <Text style={styles.tripItemLabel}>Trip Type</Text>
@@ -669,14 +671,14 @@ export default function DriverJobDetailsScreen() {
                     </Text>
                   </View>
                 )}
-                {job.number_of_people && (
+                {!!job.number_of_people && (
                   <View style={styles.tripItem}>
                     <Feather name="users" size={14} color={COLORS.gray} />
                     <Text style={styles.tripItemLabel}>People</Text>
                     <Text style={styles.tripItemValue}>{job.number_of_people}</Text>
                   </View>
                 )}
-                {job.trip_direction && (
+                {!!job.trip_direction && (
                   <View style={styles.tripItem}>
                     <Feather name="repeat" size={14} color={COLORS.gray} />
                     <Text style={styles.tripItemLabel}>Direction</Text>
@@ -685,7 +687,7 @@ export default function DriverJobDetailsScreen() {
                     </Text>
                   </View>
                 )}
-                {job.travel_days && (
+                {!!job.travel_days && (
                   <View style={styles.tripItem}>
                     <Feather name="sun" size={14} color={COLORS.gray} />
                     <Text style={styles.tripItemLabel}>Days</Text>
@@ -693,13 +695,13 @@ export default function DriverJobDetailsScreen() {
                   </View>
                 )}
               </View>
-              {job.return_date && (
+              {!!job.return_date && (
                 <View style={styles.returnDateRow}>
                   <Feather name="calendar" size={14} color={COLORS.primary} />
                   <Text style={styles.returnDateText}>Return Date: {job.return_date}</Text>
                 </View>
               )}
-              {job.special_requests && (
+              {!!job.special_requests && (
                 <View style={styles.specialRequestsBox}>
                   <Text style={styles.specialRequestsLabel}>Special Requests</Text>
                   <Text style={styles.specialRequestsText}>{job.special_requests}</Text>
@@ -759,7 +761,7 @@ export default function DriverJobDetailsScreen() {
         )}
 
         {/* My Quote Status */}
-        {myQuote && (
+        {!!myQuote && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Your Quote</Text>
             <View style={styles.myQuoteInfo}>
@@ -1014,7 +1016,7 @@ export default function DriverJobDetailsScreen() {
         )}
 
         {/* Job Started Confirmation */}
-        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
+        {!!job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
           <View style={styles.startedConfirmation}>
             <Feather name="play-circle" size={20} color={COLORS.info} />
             <Text style={styles.startedText}>Job is in progress</Text>
@@ -1025,7 +1027,7 @@ export default function DriverJobDetailsScreen() {
             Shows driver's current GPS position + destination while job
             is active. Location is emitted to the backend WebSocket so
             users and admins can see it in real time.                    */}
-        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
+        {!!job.job_started && job.status !== 'completed' && isMyQuoteAccepted && (
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Navigation</Text>
             <LiveTrackingMap
@@ -1036,7 +1038,7 @@ export default function DriverJobDetailsScreen() {
               height={220}
             />
             {/* Distance / ETA row */}
-            {driverLocation && dropoffCoords && (() => {
+            {!!driverLocation && !!dropoffCoords && (() => {
               const km = haversineKm(
                 driverLocation.lat, driverLocation.lng,
                 dropoffCoords.lat, dropoffCoords.lng
@@ -1073,7 +1075,7 @@ export default function DriverJobDetailsScreen() {
         )}
 
         {/* Arrived at Dropoff Button — visible after start, before completion, before arrival logged */}
-        {job.job_started && job.status !== 'completed' && isMyQuoteAccepted && !job.gps_arrived_at && (
+        {!!job.job_started && job.status !== 'completed' && isMyQuoteAccepted && !job.gps_arrived_at && (
           <TouchableOpacity
             style={styles.arrivedBtn}
             onPress={handleArrived}
@@ -1088,7 +1090,7 @@ export default function DriverJobDetailsScreen() {
         )}
 
         {/* Arrival logged confirmation */}
-        {job.gps_arrived_at && job.status !== 'completed' && (
+        {!!job.gps_arrived_at && job.status !== 'completed' && (
           <View style={styles.arrivedBanner}>
             <Feather name="check-circle" size={18} color={COLORS.primary} />
             <Text style={styles.arrivedBannerText}>
@@ -1098,7 +1100,7 @@ export default function DriverJobDetailsScreen() {
         )}
 
         {/* Call Customer Button (after payment or when reported late) */}
-        {(job.payment_status === 'paid' || job.reported_late) && job.job_poster?.phone && (
+        {(job.payment_status === 'paid' || job.reported_late) && !!job.job_poster?.phone && (
           <View style={styles.callSection}>
             <Text style={styles.callSectionTitle}>Customer Contact</Text>
             <Text style={styles.callSectionName}>

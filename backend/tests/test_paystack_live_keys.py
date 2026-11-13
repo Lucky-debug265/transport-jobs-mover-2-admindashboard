@@ -23,7 +23,7 @@ BASE_URL = os.environ.get(
     "EXPO_BACKEND_URL",
     os.environ.get(
         "EXPO_PUBLIC_BACKEND_URL",
-        "https://mover-driver-app.preview.emergentagent.com",
+        "https://transport-jobs-2--51k6g4le.preview.emergentagent.com",
     ),
 ).rstrip("/")
 

@@ -50,7 +50,7 @@ from bson import ObjectId
 sys.path.insert(0, "/app/backend")
 load_dotenv("/app/backend/.env")
 
-BASE_URL = "https://mover-driver-app.preview.emergentagent.com"
+BASE_URL = "https://transport-jobs-2--51k6g4le.preview.emergentagent.com"
 BACKEND_ERR_LOG = Path("/var/log/supervisor/backend.err.log")
 
 MONGO_URL = os.environ["MONGODB_URI"]

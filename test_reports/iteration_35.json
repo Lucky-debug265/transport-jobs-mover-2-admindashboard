@@ -1,0 +1,47 @@
+{
+  "summary": "Router-split regression + driver job-details text-node fix. Backend: 47/47 pytest pass across auth (user/driver/admin), users, drivers, jobs (staff_transport weekly/monthly + pickup_locations + number_of_people, normal, list, get, delete->404), quotes (20% staff / 8% normal, PUT recomputes 20%, duplicate 400, accept -> driver_assigned), admin (dashboard, revenue, revenue/by-country, accepted-quotes, in-progress, disputes, support chats, suggestions, jobs-started, audit-logs, 403 for non-admin), support my-chats/unread-count, refunds, suggestions, geocode, exchange-rates, countries/provinces. No NameError/Traceback in backend.err.log. A static AST/pyflakes check of every star-imported name in routers/*.py found only one unresolved symbol, a bug that predates the split (see minor). Frontend: driver job-details for a staff_transport job shows Person 1/2/3 pickups, Trip Details (People 3), the red notice 'Staff Transport job-20% app commission applies as the quoted amount will recur on your end without the app', the Staff Transport Details card with Payment Frequency 'Weekly', and the Quote Summary at 20% (R150 -> -R30 -> R120). The normal job hides all staff sections and uses 8%. 0 'Unexpected text node' console messages on either page, including after typing '.', '0', '150' and '' into the quote amount.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/jobs/{job_id}/late-action/reopen", "issue": "Bug that predates the split (also in the old server.py): late_action_reopen uses `refund_user` and `currency`, which are only defined in late_action_refund (routers/jobs.py:956-960). A try/except swallows the NameError, so the 'driver_no_show' refund audit entry is never written for reopen. Fix: fetch refund_user and currency = job.get('currency','USD') inside late_action_reopen. Reference: /app/backend/routers/jobs.py:899-967"}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Driver job-details VEHICLE field", "issue": "Shows the raw value 'Small_vehicle' (underscore shown, only first letter capitalised) instead of a label such as 'Small Vehicle'. Reference: /app/frontend/app/(driver)/job-details.tsx:634", "testID": "N/A", "priority": "LOW"},
+      {"component": "Driver job-details Job #", "issue": "The short id is the first 8 chars of the ObjectId (the timestamp part), so two jobs created in the same second both show 'Job #6af77965'. Using the last 6-8 chars would make it unique.", "testID": "N/A", "priority": "LOW"}
+    ],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Driver job-details", "issues": ["The quote amount TextInput shows a black browser focus outline on web that doesn't match the input border (web only; add outlineStyle:'none' for web)"]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_router_split_regression.py",
+    "/app/backend/tests/check_router_names.py",
+    "/app/backend/tests/ui_jobs_helper.py",
+    "/app/test_reports/pytest/router_split_results.xml"
+  ],
+  "action_items": [
+    "Fix late_action_reopen NameError (refund_user/currency undefined) in /app/backend/routers/jobs.py so the no-show refund audit log is written",
+    "Show a formatted vehicle label in driver job-details (e.g. 'small_vehicle' -> 'Small Vehicle')",
+    "Optional: add testIDs to the login screen inputs and Sign In button (/app/frontend/app/(auth)/login.tsx has none)",
+    "Optional: leftover test data from earlier iterations (Nov 10-13): jobs 6af38cd963afcb78f0fc109c, 6af38cdb63afcb78f0fc109e, 6af38d038f40d63884dab4ae, 6af391be37c38fee32d998bb, 6af6c55df6760e6a7e76c902 with 'TEST_' quotes still exist. Not created this run, so not deleted."
+  ],
+  "critical_code_review_comments": [
+    "routers/jobs.py (1032 lines) and routers/admin_manage.py (756) and routers/auth.py (783) exceed the 700-line guideline; job-details.tsx is 2056 lines",
+    "`from routers.common import *` hides undefined names from ruff (F405 instead of F821). Run tests/check_router_names.py after future moves to catch NameErrors",
+    "Unused locals: routers/admin.py:168 job_data, routers/admin_manage.py:78 user_id, routers/jobs.py:866/870 currency/refund_user in late_action_refund (these are the variables reopen was meant to use)"
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_router_split_regression.py",
+    "/app/backend/tests/check_router_names.py",
+    "/app/backend/tests/ui_jobs_helper.py"
+  ],
+  "success_rate": {"backend": "100% (47/47)", "frontend": "100% (staff + normal job-details render correctly, 0 text-node warnings)"},
+  "seed_data_creation": "Created TEST_ jobs/quotes/suggestion through the API (sarah/james). All deleted by their ids at teardown (jobs, quotes, related notifications, suggestion). Verified 0 remaining. Job 6af6c86e confirmed gone.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Frontend env key is EXPO_PUBLIC_BACKEND_URL (not EXPO_BACKEND_URL); the regression test reads either. The login screen has no testIDs, so use placeholders 'Enter your email'/'Enter your password' and the text 'Sign In'. The driver job-details route on web is /job-details?id=<id>. /api/geocode returns 404 for fake addresses (expected), which logs 2 console 404s per job-details page. Admin login worked with the DEFAULT_ADMIN_PASSWORD once per session."
+}

@@ -100,3 +100,10 @@ Mover is a multi-role mobile marketplace (Admin / User / Driver) built with Expo
 - Firebase reconnect for `org.wheelymovers.mover` (needs new google-services.json from user)
 - Continue routers/ extraction: auth → jobs → chat → admin → support
 - Native push notifications (requires user to deploy + generate build + provide Firebase file)
+
+## Update — Backend split + cleanup (Nov 2026)
+- server.py (6,092 lines) split into routers/: auth, users, drivers, jobs, quotes, payments, chat, refunds, misc, admin, disputes, support, tracking, admin_manage, countries (+ routers/common.py shared imports). server.py (~710 lines) keeps app setup, startup tasks, scheduler. All 119 routes unchanged (47/47 regression tests pass).
+- Fixed "Unexpected text node" warnings on driver job-details (`!!value &&` guards).
+- Driver job-details shows friendly vehicle label (e.g. "Small Vehicle").
+- Fixed late_action_reopen missing refund log entry (refund_user/currency undefined).
+- Deleted leftover test job 6af6c86e + its quote.

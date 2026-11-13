@@ -38,7 +38,7 @@ ADMIN_HISTORICAL_PASSWORD = "QA96LYnQizfV@NY"
 BASE_URL = (
     os.environ.get("EXPO_BACKEND_URL")
     or os.environ.get("EXPO_PUBLIC_BACKEND_URL")
-    or "https://mover-driver-app.preview.emergentagent.com"
+    or "https://transport-jobs-2--51k6g4le.preview.emergentagent.com"
 ).rstrip("/")
 
 USER_EMAIL = "sarah@test.com"
