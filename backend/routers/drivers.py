@@ -95,14 +95,17 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
     all_complete_after = all(bool(merged_docs.get(k)) for k in _REQUIRED_DOC_KEYS)
     admin_notified = False
 
-    # Email full-access admins the FIRST time all 5 required documents are present
-    if all_complete_after and not all_complete_before:
+    # Email full-access admins whenever documents are submitted or updated
+    if all_complete_after:
         driver_name = f"{driver.get('full_name', '')} {driver.get('surname', '')}".strip() or driver.get("email", "Unknown")
         driver_email = driver.get("email", "")
         vehicle = data.vehicle_type
         now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        is_update = all_complete_before  # True when re-submitting after prior complete set
+        action_label = "Updated" if is_update else "Submitted"
+        subject_line = f"Driver Docs {action_label} — {driver_name}"
         admin_body = f"""
-            <p>A driver has completed their verification document submission and is awaiting review:</p>
+            <p>A driver has {'updated' if is_update else 'completed'} their verification document submission and is awaiting review:</p>
             <table style="border-collapse:collapse;width:100%;margin-top:12px;">
               <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Name</td>
                   <td style="padding:8px;border:1px solid #e5e7eb;">{driver_name}</td></tr>
@@ -110,7 +113,7 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
                   <td style="padding:8px;border:1px solid #e5e7eb;">{driver_email}</td></tr>
               <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Vehicle Type</td>
                   <td style="padding:8px;border:1px solid #e5e7eb;">{vehicle}</td></tr>
-              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Submitted At</td>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">{action_label} At</td>
                   <td style="padding:8px;border:1px solid #e5e7eb;">{now_str}</td></tr>
             </table>
             <p style="margin-top:16px;">Please log in to the admin panel to review and approve or decline this driver.</p>
@@ -123,8 +126,13 @@ async def submit_verification(data: DriverVerification, current_user: dict = Dep
             if aemail:
                 asyncio.create_task(send_email(
                     aemail,
-                    f"New Driver Verification Submitted — {driver_name}",
-                    email_template("Driver Verification Submission", admin_body),
+                    subject_line,
+                    email_template(
+                        f"Driver Verification {action_label}",
+                        admin_body,
+                        cta_text="Review Driver",
+                        cta_url="https://mover-driver-app.emergent.host/pending-drivers",
+                    ),
                 ))
         admin_notified = True
 

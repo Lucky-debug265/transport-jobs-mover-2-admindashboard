@@ -170,6 +170,41 @@ async def verify_email(request: Request, data: EmailVerifyRequest):
         email_template("Welcome to Mover!", welcome_body),
         category="transactional",
     ))
+
+    # Notify all full-access admins when a new DRIVER verifies their email
+    if user['user_type'] == 'driver':
+        driver_name = f"{user.get('full_name', '')} {user.get('surname', '')}".strip() or email
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC")
+        reg_body = f"""
+            <p>A new driver has registered and verified their email address:</p>
+            <table style="border-collapse:collapse;width:100%;margin-top:12px;">
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Name</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{driver_name}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Email</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{email}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Location</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{user.get('province', '')}, {user.get('country', '')}</td></tr>
+              <tr><td style="padding:8px;border:1px solid #e5e7eb;font-weight:600;">Registered At</td>
+                  <td style="padding:8px;border:1px solid #e5e7eb;">{now_str}</td></tr>
+            </table>
+            <p style="margin-top:16px;">They have not yet submitted verification documents. You will receive another email when their documents are ready for review.</p>
+        """
+        full_access_admins = await db.admins.find(
+            {"role": {"$in": ["full_access", "superadmin"]}}
+        ).to_list(None)
+        for adm in full_access_admins:
+            aemail = adm.get("email")
+            if aemail:
+                asyncio.create_task(send_email(
+                    aemail,
+                    f"New Driver Registered — {driver_name}",
+                    email_template(
+                        "New Driver Registered",
+                        reg_body,
+                        cta_text="View Pending Drivers",
+                        cta_url="https://mover-driver-app.emergent.host/pending-drivers",
+                    ),
+                ))
     
     token = await create_user_session_token(user)
     return {

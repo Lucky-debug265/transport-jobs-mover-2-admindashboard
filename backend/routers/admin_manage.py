@@ -72,18 +72,21 @@ async def admin_download_all_pending_docs(token: Optional[str] = None):
     """Download all pending driver verification documents as a ZIP file."""
     if not token:
         raise HTTPException(status_code=401, detail="Token required")
-    
-    try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        user_id = payload.get("user_id")
-        user_type = payload.get("user_type")
-        if user_type != "admin":
-            raise HTTPException(status_code=403, detail="Admin access required")
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except jwt.InvalidTokenError:
+
+    payload = None
+    for secret in _iter_jwt_verification_secrets():
+        try:
+            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
+            break
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=401, detail="Token expired")
+        except jwt.InvalidTokenError:
+            continue
+    if payload is None:
         raise HTTPException(status_code=401, detail="Invalid token")
-    
+    if payload.get("user_type") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+
     drivers = await db.drivers.find({
         "verification_status": "pending"
     }).to_list(1000)
@@ -97,7 +100,7 @@ async def admin_download_all_pending_docs(token: Optional[str] = None):
         for driver in drivers:
             driver_name = f"{driver.get('full_name', 'Unknown')}_{driver.get('surname', '')}"
             driver_name = driver_name.replace(" ", "_").replace("/", "_")
-            docs = driver.get("verification_docs", {})
+            docs = driver.get("verification_docs") or {}
             
             doc_map = {
                 "license": "License",
@@ -140,15 +143,19 @@ async def admin_download_driver_docs(driver_id: str, token: Optional[str] = None
     """
     if not token:
         raise HTTPException(status_code=401, detail="Token required")
-    try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        user_type = payload.get("user_type")
-        if user_type != "admin":
-            raise HTTPException(status_code=403, detail="Admin access required")
-    except jwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token expired")
-    except jwt.InvalidTokenError:
+    payload = None
+    for secret in _iter_jwt_verification_secrets():
+        try:
+            payload = jwt.decode(token, secret, algorithms=[JWT_ALGORITHM])
+            break
+        except jwt.ExpiredSignatureError:
+            raise HTTPException(status_code=401, detail="Token expired")
+        except jwt.InvalidTokenError:
+            continue
+    if payload is None:
         raise HTTPException(status_code=401, detail="Invalid token")
+    if payload.get("user_type") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
 
     try:
         driver = await db.drivers.find_one({"_id": ObjectId(driver_id)})
