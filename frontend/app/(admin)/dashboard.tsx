@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,13 +10,15 @@ import {
   Dimensions,
   BackHandler,
   Platform,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather, MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Logo } from '../../src/components/Logo';
-import { COLORS, SIZES } from '../../src/constants/theme';
+import { COLORS, SIZES, JOB_STATUS_COLORS, JOB_STATUS_LABELS } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 import { useNavigationReset } from '../../src/hooks/useNavigationReset';
@@ -50,6 +52,7 @@ interface DashboardData {
 const SIDEBAR_ITEMS = [
   { icon: 'home', label: 'Dashboard', route: '/(admin)/dashboard' },
   { icon: 'trending-up', label: 'Platform Revenue', route: '/(admin)/revenue' },
+  { icon: 'credit-card', label: 'Wallet Management', route: '/(admin)/wallet' },
   { icon: 'play-circle', label: 'Jobs Started', route: '/(admin)/jobs-started' },
   { icon: 'activity', label: 'In Progress', route: '/(admin)/in-progress' },
   { icon: 'alert-triangle', label: 'Disputes', route: '/(admin)/disputes' },
@@ -75,6 +78,15 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
+
+  // ── Quick Job Search ──────────────────────────────────────────────────
+  const jobSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [jobQuery, setJobQuery] = useState('');
+  const [jobSearching, setJobSearching] = useState(false);
+  const [jobResults, setJobResults] = useState<any[]>([]);
+  const [selectedJob, setSelectedJob] = useState<any | null>(null);
+  const [jobDetail, setJobDetail] = useState<any | null>(null);
+  const [jobDetailLoading, setJobDetailLoading] = useState(false);
 
   // ── Android back-button: prevent leaving dashboard to wrong-role screen ──
   useFocusEffect(
@@ -109,6 +121,46 @@ export default function AdminDashboard() {
   const handleLogout = async () => {
     await logout();
     resetNav();
+  };
+
+  // ── Job search handlers ───────────────────────────────────────────────
+  const doJobSearch = useCallback(async (q: string) => {
+    if (q.trim().length < 2) { setJobResults([]); setJobSearching(false); return; }
+    setJobSearching(true);
+    try {
+      const res = await adminAPI.searchJobs(q.trim());
+      setJobResults(res.data ?? []);
+    } catch {
+      setJobResults([]);
+    } finally {
+      setJobSearching(false);
+    }
+  }, []);
+
+  const onJobQueryChange = (text: string) => {
+    setJobQuery(text);
+    if (jobSearchTimer.current) clearTimeout(jobSearchTimer.current);
+    if (text.trim().length < 2) { setJobResults([]); setJobSearching(false); return; }
+    setJobSearching(true);
+    jobSearchTimer.current = setTimeout(() => doJobSearch(text), 300);
+  };
+
+  const openJobDetail = async (job: any) => {
+    setSelectedJob(job);
+    setJobDetailLoading(true);
+    try {
+      const res = await adminAPI.getJob(job.id);
+      setJobDetail(res.data);
+    } catch {
+      setJobDetail(null);
+    } finally {
+      setJobDetailLoading(false);
+    }
+  };
+
+  const closeJobDetail = () => {
+    setSelectedJob(null);
+    setJobDetail(null);
   };
 
   const totalBuses = data?.fleet_overview.bus
@@ -155,6 +207,78 @@ export default function AdminDashboard() {
             <Feather name="chevron-right" size={14} color={COLORS.white} />
           </View>
         </TouchableOpacity>
+
+        {/* Quick Job Search */}
+        <View style={styles.jobSearchCard}>
+          <Text style={styles.sectionTitle}>Quick Job Search</Text>
+          <View style={styles.jobSearchBar}>
+            <Feather name="search" size={15} color={COLORS.gray} />
+            <TextInput
+              style={styles.jobSearchInput}
+              placeholder="Job #, customer or driver name..."
+              placeholderTextColor={COLORS.gray}
+              value={jobQuery}
+              onChangeText={onJobQueryChange}
+              autoCapitalize="none"
+              returnKeyType="search"
+            />
+            {jobQuery.length > 0 && (
+              <TouchableOpacity onPress={() => { setJobQuery(''); setJobResults([]); }}>
+                <Feather name="x" size={15} color={COLORS.gray} />
+              </TouchableOpacity>
+            )}
+          </View>
+
+          {jobSearching && (
+            <View style={styles.jobSearchStatus}>
+              <ActivityIndicator size="small" color={COLORS.primary} />
+              <Text style={styles.jobSearchStatusText}>Searching…</Text>
+            </View>
+          )}
+
+          {!jobSearching && jobQuery.length >= 2 && jobResults.length === 0 && (
+            <Text style={styles.jobNoResults}>No jobs found for {'"'}{jobQuery}{'"'}</Text>
+          )}
+
+          {jobResults.map(job => (
+            <TouchableOpacity
+              key={job.id}
+              style={styles.jobResultCard}
+              onPress={() => openJobDetail(job)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.jobResultHead}>
+                <View style={styles.jobNumBadge}>
+                  <Text style={styles.jobNumText}>#{job.job_number}</Text>
+                </View>
+                <View style={[styles.jobStatusChip, { backgroundColor: (JOB_STATUS_COLORS[job.status] || COLORS.gray) + '20' }]}>
+                  <Text style={[styles.jobStatusChipText, { color: JOB_STATUS_COLORS[job.status] || COLORS.gray }]}>
+                    {JOB_STATUS_LABELS[job.status] || job.status}
+                  </Text>
+                </View>
+                {!!job.pickup_date && <Text style={styles.jobResultDate} numberOfLines={1}>{job.pickup_date}</Text>}
+              </View>
+              <View style={styles.jobResultRow}>
+                <Feather name="package" size={11} color={COLORS.gray} />
+                <Text style={styles.jobResultText} numberOfLines={1}>
+                  {(job.item_type || '').replace(/_/g, ' ')}
+                </Text>
+              </View>
+              {!!job.customer_name && (
+                <View style={styles.jobResultRow}>
+                  <Feather name="user" size={11} color={COLORS.gray} />
+                  <Text style={styles.jobResultText} numberOfLines={1}>{job.customer_name}</Text>
+                </View>
+              )}
+              {!!job.driver_name && (
+                <View style={styles.jobResultRow}>
+                  <Feather name="truck" size={11} color={COLORS.gray} />
+                  <Text style={styles.jobResultText} numberOfLines={1}>{job.driver_name}</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+          ))}
+        </View>
 
         {/* Stats Grid */}
         <View style={styles.statsGrid}>
@@ -301,6 +425,163 @@ export default function AdminDashboard() {
           </View>
         </View>
       </ScrollView>
+
+      {/* Job Detail Modal */}
+      <Modal
+        visible={!!selectedJob}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={closeJobDetail}
+      >
+        <View style={[styles.jobDetailSheet, { paddingTop: 0 }]}>
+          {/* Header */}
+          <View style={styles.jobDetailHeader}>
+            <TouchableOpacity onPress={closeJobDetail} style={styles.jobDetailClose}>
+              <Feather name="x" size={24} color={COLORS.black} />
+            </TouchableOpacity>
+            <View style={styles.jobDetailTitleArea}>
+              {selectedJob && (
+                <>
+                  <Text style={styles.jobDetailTitle}>Job #{selectedJob.job_number}</Text>
+                  <View style={[styles.jobStatusChip, { backgroundColor: (JOB_STATUS_COLORS[selectedJob.status] || COLORS.gray) + '20', marginTop: 4, alignSelf: 'flex-start' }]}>
+                    <Text style={[styles.jobStatusChipText, { color: JOB_STATUS_COLORS[selectedJob.status] || COLORS.gray }]}>
+                      {JOB_STATUS_LABELS[selectedJob.status] || selectedJob.status}
+                    </Text>
+                  </View>
+                </>
+              )}
+            </View>
+            <View style={{ width: 44 }} />
+          </View>
+
+          {jobDetailLoading ? (
+            <View style={styles.jobDetailLoading}>
+              <ActivityIndicator size="large" color={COLORS.primary} />
+              <Text style={styles.jobDetailLoadingText}>Loading job details…</Text>
+            </View>
+          ) : jobDetail ? (
+            <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+              {/* Job Info */}
+              <View style={styles.jobDetailSection}>
+                <Text style={styles.jobDetailSectionTitle}>Job Info</Text>
+                <View style={styles.jobDetailRow}>
+                  <Text style={styles.jobDetailLabel}>Type</Text>
+                  <Text style={styles.jobDetailValue} numberOfLines={1}>
+                    {(jobDetail.item_type || '').replace(/_/g, ' ') || '—'}
+                  </Text>
+                </View>
+                <View style={styles.jobDetailRow}>
+                  <Text style={styles.jobDetailLabel}>Date</Text>
+                  <Text style={styles.jobDetailValue}>{jobDetail.pickup_date || '—'}{jobDetail.pickup_time ? ` at ${jobDetail.pickup_time}` : ''}</Text>
+                </View>
+                {jobDetail.total_amount != null && (
+                  <View style={styles.jobDetailRow}>
+                    <Text style={styles.jobDetailLabel}>Amount</Text>
+                    <Text style={[styles.jobDetailValue, { color: COLORS.primary, fontWeight: '700' }]}>
+                      {jobDetail.currency_symbol || 'R'}{(jobDetail.total_amount || 0).toFixed(2)}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Locations */}
+              <View style={styles.jobDetailSection}>
+                <Text style={styles.jobDetailSectionTitle}>Locations</Text>
+                <View style={styles.jobDetailRow}>
+                  <Feather name="map-pin" size={13} color={COLORS.primary} style={{ marginTop: 2 }} />
+                  <Text style={[styles.jobDetailValue, { color: COLORS.darkGray }]} numberOfLines={2}>
+                    {jobDetail.pickup_location || '—'}
+                  </Text>
+                </View>
+                <View style={[styles.jobDetailRow, { paddingLeft: 4, marginVertical: 2 }]}>
+                  <Feather name="arrow-down" size={12} color={COLORS.lightGray} />
+                </View>
+                <View style={styles.jobDetailRow}>
+                  <Feather name="map-pin" size={13} color={COLORS.danger} style={{ marginTop: 2 }} />
+                  <Text style={[styles.jobDetailValue, { color: COLORS.darkGray }]} numberOfLines={2}>
+                    {jobDetail.dropoff_location || '—'}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Customer */}
+              {jobDetail.customer && (
+                <View style={styles.jobDetailSection}>
+                  <Text style={styles.jobDetailSectionTitle}>Customer</Text>
+                  <View style={styles.jobDetailRow}>
+                    <Text style={styles.jobDetailLabel}>Name</Text>
+                    <Text style={styles.jobDetailValue}>{jobDetail.customer.full_name || '—'}</Text>
+                  </View>
+                  {!!jobDetail.customer.email && (
+                    <View style={styles.jobDetailRow}>
+                      <Text style={styles.jobDetailLabel}>Email</Text>
+                      <Text style={styles.jobDetailValue} numberOfLines={1}>{jobDetail.customer.email}</Text>
+                    </View>
+                  )}
+                  {!!jobDetail.customer.phone && (
+                    <View style={styles.jobDetailRow}>
+                      <Text style={styles.jobDetailLabel}>Phone</Text>
+                      <Text style={styles.jobDetailValue}>{jobDetail.customer.phone}</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Driver */}
+              {jobDetail.driver && (
+                <View style={styles.jobDetailSection}>
+                  <Text style={styles.jobDetailSectionTitle}>Assigned Driver</Text>
+                  <View style={styles.jobDetailRow}>
+                    <Text style={styles.jobDetailLabel}>Name</Text>
+                    <Text style={styles.jobDetailValue}>{jobDetail.driver.full_name || '—'}</Text>
+                  </View>
+                  {!!jobDetail.driver.email && (
+                    <View style={styles.jobDetailRow}>
+                      <Text style={styles.jobDetailLabel}>Email</Text>
+                      <Text style={styles.jobDetailValue} numberOfLines={1}>{jobDetail.driver.email}</Text>
+                    </View>
+                  )}
+                  {!!jobDetail.driver.phone && (
+                    <View style={styles.jobDetailRow}>
+                      <Text style={styles.jobDetailLabel}>Phone</Text>
+                      <Text style={styles.jobDetailValue}>{jobDetail.driver.phone}</Text>
+                    </View>
+                  )}
+                  {!!jobDetail.driver.vehicle_type && (
+                    <View style={styles.jobDetailRow}>
+                      <Text style={styles.jobDetailLabel}>Vehicle</Text>
+                      <Text style={styles.jobDetailValue}>{jobDetail.driver.vehicle_type}</Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Quotes */}
+              {jobDetail.quotes && jobDetail.quotes.length > 0 && (
+                <View style={styles.jobDetailSection}>
+                  <Text style={styles.jobDetailSectionTitle}>Quotes ({jobDetail.quotes.length})</Text>
+                  {jobDetail.quotes.map((q: any, i: number) => (
+                    <View key={q.id ?? i} style={styles.quoteRow}>
+                      <View style={styles.quoteRowLeft}>
+                        <Text style={styles.quoteDriver} numberOfLines={1}>{q.driver?.full_name || 'Unknown driver'}</Text>
+                        {!!q.message && <Text style={styles.quoteMsg} numberOfLines={1}>{q.message}</Text>}
+                      </View>
+                      <Text style={[styles.quoteAmt, { color: q.status === 'accepted' ? COLORS.primary : COLORS.black }]}>
+                        {jobDetail.currency_symbol || 'R'}{(q.amount || 0).toFixed(2)}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+          ) : (
+            <View style={styles.jobDetailLoading}>
+              <Feather name="alert-circle" size={36} color={COLORS.danger} />
+              <Text style={[styles.jobDetailLoadingText, { color: COLORS.danger }]}>Failed to load job details</Text>
+            </View>
+          )}
+        </View>
+      </Modal>
 
       {/* Sidebar Modal */}
       <Modal visible={showSidebar} animationType="slide" transparent>
@@ -588,4 +869,182 @@ const styles = StyleSheet.create({
     color: COLORS.danger,
     fontWeight: '500',
   },
+
+  // ── Quick Job Search ────────────────────────────────────────────────
+  jobSearchCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: SIZES.radiusLg,
+    padding: 16,
+    marginBottom: 16,
+  },
+  jobSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.background,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    height: 42,
+    gap: 8,
+    marginBottom: 4,
+  },
+  jobSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: COLORS.black,
+  },
+  jobSearchStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  jobSearchStatusText: {
+    fontSize: 12,
+    color: COLORS.gray,
+  },
+  jobNoResults: {
+    fontSize: 13,
+    color: COLORS.gray,
+    textAlign: 'center',
+    paddingVertical: 10,
+  },
+  jobResultCard: {
+    backgroundColor: COLORS.background,
+    borderRadius: SIZES.radius,
+    padding: 10,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: COLORS.lightGray,
+  },
+  jobResultHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginBottom: 5,
+    flexWrap: 'wrap',
+  },
+  jobNumBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    backgroundColor: COLORS.secondary,
+    borderRadius: 6,
+  },
+  jobNumText: {
+    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  jobStatusChip: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  jobStatusChipText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  jobResultRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 2,
+  },
+  jobResultText: {
+    fontSize: 12,
+    color: COLORS.darkGray,
+    flex: 1,
+    textTransform: 'capitalize',
+  },
+  jobResultDate: {
+    fontSize: 11,
+    color: COLORS.gray,
+    flex: 1,
+  },
+
+  // ── Job Detail Modal ────────────────────────────────────────────────
+  jobDetailSheet: {
+    flex: 1,
+    backgroundColor: COLORS.white,
+    marginTop: 60,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    overflow: 'hidden',
+  },
+  jobDetailHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+    backgroundColor: COLORS.white,
+  },
+  jobDetailClose: {
+    padding: 4,
+  },
+  jobDetailTitleArea: {
+    flex: 1,
+    marginHorizontal: 8,
+  },
+  jobDetailTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.black,
+  },
+  jobDetailSection: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.lightGray,
+  },
+  jobDetailSectionTitle: {
+    fontSize: 10,
+    color: COLORS.gray,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+    letterSpacing: 1,
+    marginBottom: 10,
+  },
+  jobDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    marginBottom: 5,
+  },
+  jobDetailLabel: {
+    fontSize: 12,
+    color: COLORS.gray,
+    width: 56,
+    paddingTop: 1,
+    fontWeight: '500',
+  },
+  jobDetailValue: {
+    fontSize: 13,
+    color: COLORS.black,
+    flex: 1,
+    fontWeight: '500',
+  },
+  jobDetailLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  jobDetailLoadingText: {
+    fontSize: 14,
+    color: COLORS.gray,
+  },
+  quoteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.lightGray,
+    gap: 8,
+  },
+  quoteRowLeft: { flex: 1 },
+  quoteDriver: { fontSize: 13, fontWeight: '600', color: COLORS.black },
+  quoteMsg: { fontSize: 11, color: COLORS.gray, marginTop: 2 },
+  quoteAmt: { fontSize: 15, fontWeight: '700' },
 });

@@ -33,6 +33,7 @@ export default function AdminLayout() {
       <Stack.Screen name="late-reports" />
       <Stack.Screen name="suggestions" />
       <Stack.Screen name="manage-admins" />
+      <Stack.Screen name="wallet" />
     </Stack>
   );
 }

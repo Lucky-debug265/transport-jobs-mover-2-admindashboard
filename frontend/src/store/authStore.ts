@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api } from '../services/api';
+import { api, clearApiCache } from '../services/api';
 import { IDLE_TIMEOUT_MS } from '../config';
 
 interface AdminUser {
@@ -77,6 +77,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     lastActive = 0;
+    clearApiCache();
     await AsyncStorage.multiRemove(['adminToken', 'admin', LAST_ACTIVE_KEY]);
     set({ user: null, token: null, isAuthenticated: false });
   },

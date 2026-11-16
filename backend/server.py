@@ -686,7 +686,7 @@ async def start_scheduler():
 import importlib  # noqa: E402
 _ROUTER_MODULES = (
     "auth", "users", "drivers", "jobs", "quotes", "payments", "chat", "refunds",
-    "misc", "admin", "disputes", "support", "tracking", "admin_manage", "countries",
+    "misc", "admin_jobs", "admin", "disputes", "support", "tracking", "admin_manage", "admin_wallet", "countries",
 )
 for _name in _ROUTER_MODULES:
     app.include_router(importlib.import_module(f"routers.{_name}").router)
