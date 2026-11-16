@@ -20,6 +20,7 @@ import { Header } from '../../src/components/Header';
 import { adminAPI, locationAPI } from '../../src/services/api';
 import { subscribeToRoom } from '../../src/services/socket';
 import { LiveTrackingMap, LatLng } from '../../src/components/LiveTrackingMap';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 interface InProgressJob {
   id: string;
@@ -191,9 +192,7 @@ export default function InProgressScreen() {
       <Header title="In Progress" showBack />
 
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <SkeletonList count={4} />
       ) : (
         <ScrollView
           style={styles.scroll}

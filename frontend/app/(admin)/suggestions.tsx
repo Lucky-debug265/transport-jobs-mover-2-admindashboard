@@ -7,6 +7,7 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 export default function AdminSuggestionsScreen() {
   const insets = useSafeAreaInsets();
@@ -70,6 +71,10 @@ export default function AdminSuggestionsScreen() {
         enableOnAndroid
         extraScrollHeight={20}
       >
+        {loading ? (
+          <SkeletonList count={4} />
+        ) : (
+          <>
         <Text style={styles.countText}>{suggestions.length} suggestions/complaints</Text>
         
         {suggestions.map((suggestion, index) => (
@@ -132,6 +137,8 @@ export default function AdminSuggestionsScreen() {
             <Feather name="message-square" size={48} color={COLORS.lightGray} />
             <Text style={styles.emptyText}>No suggestions yet</Text>
           </View>
+        )}
+          </>
         )}
       </KeyboardAwareScrollView>
 

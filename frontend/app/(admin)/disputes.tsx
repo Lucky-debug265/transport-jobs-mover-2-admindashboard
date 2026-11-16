@@ -5,7 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   Modal,
   Image,
   Alert,
@@ -19,6 +18,7 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { formatLocalDateTime } from '../../src/utils/relativeTime';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 interface Dispute {
   id: string;
@@ -262,9 +262,7 @@ export default function AdminDisputesScreen() {
       )}
 
       {loading ? (
-        <View style={styles.loading}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <SkeletonList count={4} />
       ) : (
         <KeyboardAwareScrollView
           style={styles.scroll}

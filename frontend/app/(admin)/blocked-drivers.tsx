@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 export default function BlockedDriversScreen() {
   const insets = useSafeAreaInsets();
@@ -52,6 +53,10 @@ export default function BlockedDriversScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
       >
+        {loading ? (
+          <SkeletonList count={4} />
+        ) : (
+          <>
         <View style={styles.infoCard}>
           <Feather name="info" size={16} color={COLORS.info} />
           <Text style={styles.infoText}>
@@ -84,6 +89,8 @@ export default function BlockedDriversScreen() {
             <Feather name="check-circle" size={48} color={COLORS.lightGray} />
             <Text style={styles.emptyText}>No blocked drivers</Text>
           </View>
+        )}
+          </>
         )}
       </ScrollView>
     </View>

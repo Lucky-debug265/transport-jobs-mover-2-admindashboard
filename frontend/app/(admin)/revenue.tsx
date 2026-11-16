@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   Dimensions,
 } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -14,6 +13,7 @@ import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 const { width } = Dimensions.get('window');
 
@@ -111,9 +111,7 @@ export default function RevenueScreen() {
           <Text style={styles.headerTitle}>Platform Revenue</Text>
           <View style={{ width: 24 }} />
         </View>
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <SkeletonList count={5} header />
       </View>
     );
   }

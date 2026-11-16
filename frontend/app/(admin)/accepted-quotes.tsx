@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 type PayFilter = 'all' | 'paid' | 'pending';
 type SortKey = 'date' | 'amount_zar' | 'job_id';
@@ -209,6 +210,10 @@ export default function AcceptedQuotesScreen() {
         enableOnAndroid
         extraScrollHeight={20}
       >
+        {loading ? (
+          <SkeletonList count={4} />
+        ) : (
+          <>
         <Text style={styles.countText}>
           {visible.length} of {quotes.length} accepted quote{quotes.length === 1 ? '' : 's'}
         </Text>
@@ -355,6 +360,8 @@ export default function AcceptedQuotesScreen() {
               {quotes.length === 0 ? 'No accepted quotes' : 'No quotes match your filters'}
             </Text>
           </View>
+        )}
+          </>
         )}
       </KeyboardAwareScrollView>
 

@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 export default function VerifiedDriversScreen() {
   const insets = useSafeAreaInsets();
@@ -131,6 +132,10 @@ export default function VerifiedDriversScreen() {
         enableOnAndroid
         extraScrollHeight={20}
       >
+        {loading ? (
+          <SkeletonList count={5} />
+        ) : (
+          <>
         <Text style={styles.countText}>{drivers.length} verified drivers</Text>
         
         {drivers.map((driver, index) => (
@@ -171,6 +176,14 @@ export default function VerifiedDriversScreen() {
             </View>
           </View>
         ))}
+        {drivers.length === 0 && (
+          <View style={styles.emptyState}>
+            <Feather name="truck" size={48} color={COLORS.lightGray} />
+            <Text style={styles.emptyText}>No verified drivers</Text>
+          </View>
+        )}
+          </>
+        )}
       </KeyboardAwareScrollView>
 
       {/* Driver Detail Modal */}
@@ -647,5 +660,14 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.gray,
     fontStyle: 'italic',
+  },
+  emptyState: {
+    alignItems: 'center',
+    padding: 48,
+  },
+  emptyText: {
+    marginTop: 12,
+    fontSize: 14,
+    color: COLORS.gray,
   },
 });

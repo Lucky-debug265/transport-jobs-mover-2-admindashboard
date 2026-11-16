@@ -6,7 +6,6 @@ import {
   FlatList,
   TouchableOpacity,
   TextInput,
-  ActivityIndicator,
   RefreshControl,
   Linking,
 } from 'react-native';
@@ -15,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI, dataAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 export default function AdminUsersScreen() {
   const insets = useSafeAreaInsets();
@@ -261,9 +261,7 @@ export default function AdminUsersScreen() {
 
       {/* Users List */}
       {loading ? (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <SkeletonList count={6} />
       ) : (
         <FlatList
           data={users}

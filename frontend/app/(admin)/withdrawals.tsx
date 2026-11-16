@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
 
 export default function WithdrawalsScreen() {
   const insets = useSafeAreaInsets();
@@ -52,6 +53,10 @@ export default function WithdrawalsScreen() {
         contentContainerStyle={[styles.scrollContent, { paddingBottom: insets.bottom + 20 }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[COLORS.primary]} />}
       >
+        {loading ? (
+          <SkeletonList count={4} />
+        ) : (
+          <>
         <Text style={styles.countText}>{withdrawals.length} withdrawal requests</Text>
         
         {withdrawals.map((withdrawal, index) => (
@@ -149,6 +154,8 @@ export default function WithdrawalsScreen() {
             <Feather name="dollar-sign" size={48} color={COLORS.lightGray} />
             <Text style={styles.emptyText}>No withdrawal requests</Text>
           </View>
+        )}
+          </>
         )}
       </ScrollView>
     </View>
