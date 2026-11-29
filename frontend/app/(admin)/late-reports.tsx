@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   RefreshControl,
-  ActivityIndicator,
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
@@ -14,6 +13,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
+import { SkeletonList } from '../../src/components/Skeleton';
+import { useLateOffenders, useLateBlockedDrivers, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 type Tab = 'reports' | 'blocked';
 
@@ -50,48 +51,17 @@ export default function LateReportsScreen() {
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<Tab>('reports');
-  const [reports, setReports] = useState<LateReport[]>([]);
-  const [offenders, setOffenders] = useState<Offender[]>([]);
-  const [blockedDrivers, setBlockedDrivers] = useState<BlockedDriver[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [blockingId, setBlockingId] = useState<string | null>(null);
   const [unblockingId, setUnblockingId] = useState<string | null>(null);
 
-  const loadData = async () => {
-    try {
-      if (activeTab === 'reports') {
-        const [offendersRes, blockedRes] = await Promise.all([
-          adminAPI.getLateOffenders(),
-          adminAPI.getLateBlockedDrivers(),
-        ]);
-        setOffenders(offendersRes.data);
-        setBlockedDrivers(blockedRes.data);
-      } else {
-        const [blockedRes, offendersRes] = await Promise.all([
-          adminAPI.getLateBlockedDrivers(),
-          adminAPI.getLateOffenders(),
-        ]);
-        setBlockedDrivers(blockedRes.data);
-        setOffenders(offendersRes.data);
-      }
-    } catch (error) {
-      console.error('Error loading data:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
+  // Both queries always run in parallel (blocked count needed for badge on reports tab)
+  const { data: offenders = [], isLoading: lOff, isFetching: fOff, refetch: rOff } = useLateOffenders();
+  const { data: blockedDrivers = [], isLoading: lBlk, isFetching: fBlk, refetch: rBlk } = useLateBlockedDrivers();
+  const queryClient = useQueryClient();
 
-  useEffect(() => {
-    setLoading(true);
-    loadData();
-  }, [activeTab]);
-
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadData();
-  }, [activeTab]);
+  const loading = lOff || lBlk;
+  const refreshing = (fOff || fBlk) && !loading;
+  const onRefresh = useCallback(() => { rOff(); rBlk(); }, [rOff, rBlk]);
 
   const handleBlockDriver = (driver: Offender) => {
     Alert.alert(
@@ -107,7 +77,8 @@ export default function LateReportsScreen() {
             try {
               const res = await adminAPI.blockDriverLate(driver.driver_id);
               Alert.alert('Driver Blocked', res.data.message || 'Driver has been blocked for 2 weeks.');
-              loadData();
+              queryClient.invalidateQueries({ queryKey: ['admin', 'late-offenders'] });
+              queryClient.invalidateQueries({ queryKey: ['admin', 'late-blocked-drivers'] });
             } catch (error: any) {
               Alert.alert('Error', error.response?.data?.detail || 'Failed to block driver');
             } finally {
@@ -132,7 +103,8 @@ export default function LateReportsScreen() {
             try {
               await adminAPI.unblockDriver(driver.driver_id);
               Alert.alert('Unblocked', `${driver.driver_name} has been unblocked.`);
-              loadData();
+              queryClient.invalidateQueries({ queryKey: ['admin', 'late-offenders'] });
+              queryClient.invalidateQueries({ queryKey: ['admin', 'late-blocked-drivers'] });
             } catch (error: any) {
               Alert.alert('Error', error.response?.data?.detail || 'Failed to unblock driver');
             } finally {
@@ -204,9 +176,7 @@ export default function LateReportsScreen() {
       </View>
 
       {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color={COLORS.primary} />
-        </View>
+        <SkeletonList count={4} />
       ) : (
         <ScrollView
           style={styles.content}

@@ -6,39 +6,21 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useWithdrawals, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 export default function WithdrawalsScreen() {
   const insets = useSafeAreaInsets();
-  const [withdrawals, setWithdrawals] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const loadWithdrawals = async () => {
-    try {
-      const response = await adminAPI.getWithdrawals();
-      setWithdrawals(response.data);
-    } catch (error) {
-      console.error('Error loading withdrawals:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadWithdrawals();
-  }, []);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadWithdrawals();
-  };
+  const { data: withdrawals = [], isLoading: loading, isFetching, refetch } = useWithdrawals();
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const handleApprove = async (id: string) => {
     try {
       await adminAPI.approveWithdrawal(id);
       Alert.alert('Success', 'Withdrawal approved');
-      loadWithdrawals();
+      queryClient.invalidateQueries({ queryKey: ['admin', 'withdrawals'] });
     } catch (error) {
       Alert.alert('Error', 'Failed to approve withdrawal');
     }

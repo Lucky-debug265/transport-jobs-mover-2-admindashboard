@@ -89,3 +89,6 @@ credentials.json
 # them in the build context. If you don't want a specific dev-only file
 # committed, use a name like `.env.local` (still tracked here) or add an
 # explicit line for it.
+.env
+.env.*
+*.env

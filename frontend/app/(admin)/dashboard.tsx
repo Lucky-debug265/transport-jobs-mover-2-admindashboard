@@ -23,6 +23,8 @@ import { adminAPI } from '../../src/services/api';
 import { useAuthStore } from '../../src/store/authStore';
 import { useNavigationReset } from '../../src/hooks/useNavigationReset';
 
+import { useDashboard } from '../../src/hooks/useAdminQueries';
+
 const { width } = Dimensions.get('window');
 
 interface DashboardData {
@@ -74,10 +76,11 @@ export default function AdminDashboard() {
   const { logout } = useAuthStore();
   const resetNav = useNavigationReset();
 
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
+
+  const { data, isLoading: loading, isFetching, refetch } = useDashboard();
+  const refreshing = isFetching && !loading;
+  const onRefresh = useCallback(() => refetch(), [refetch]);
 
   // ── Quick Job Search ──────────────────────────────────────────────────
   const jobSearchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -96,27 +99,6 @@ export default function AdminDashboard() {
       return () => sub.remove();
     }, [])
   );
-
-  const loadData = async () => {
-    try {
-      const response = await adminAPI.getDashboard();
-      setData(response.data);
-    } catch (error) {
-      console.error('Error loading dashboard:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadData();
-  }, []);
 
   const handleLogout = async () => {
     await logout();

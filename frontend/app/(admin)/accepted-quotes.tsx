@@ -7,6 +7,7 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useAcceptedQuotes } from '../../src/hooks/useAdminQueries';
 
 type PayFilter = 'all' | 'paid' | 'pending';
 type SortKey = 'date' | 'amount_zar' | 'job_id';
@@ -14,39 +15,19 @@ type SortDir = 'asc' | 'desc';
 
 export default function AcceptedQuotesScreen() {
   const insets = useSafeAreaInsets();
-  const [quotes, setQuotes] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
-  // ─── Filters ────────────────────────────────────────────────────────
-  const [search, setSearch] = useState('');               // job id / driver / user
-  const [country, setCountry] = useState<string>('all');  // user_country
+  // ─── Filters (all applied locally) ──────────────────────────────────
+  const [search, setSearch] = useState('');
+  const [country, setCountry] = useState<string>('all');
   const [payStatus, setPayStatus] = useState<PayFilter>('all');
   const [sortKey, setSortKey] = useState<SortKey>('date');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [showSortPicker, setShowSortPicker] = useState(false);
 
-  const loadQuotes = async () => {
-    try {
-      const response = await adminAPI.getAcceptedQuotes();
-      setQuotes(response.data);
-    } catch (error) {
-      console.error('Error loading quotes:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadQuotes();
-  }, []);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadQuotes();
-  };
+  const { data: quotes = [], isLoading: loading, isFetching, refetch } = useAcceptedQuotes();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   // Pull the unique country list from the data so the dropdown always
   // matches what's currently in the dataset.

@@ -15,19 +15,32 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI, dataAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useAdminUsers } from '../../src/hooks/useAdminQueries';
 
 export default function AdminUsersScreen() {
   const insets = useSafeAreaInsets();
-  const [users, setUsers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCountry, setSelectedCountry] = useState('');
   const [selectedProvince, setSelectedProvince] = useState('');
   const [countries, setCountries] = useState<string[]>([]);
   const [provinces, setProvinces] = useState<string[]>([]);
   const [showCountryPicker, setShowCountryPicker] = useState(false);
   const [showProvincePicker, setShowProvincePicker] = useState(false);
+
+  // Debounce search input so each keystroke doesn't create a new cache entry
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 400);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const { data: users = [], isLoading: loading, isFetching, refetch } = useAdminUsers({
+    country: selectedCountry || undefined,
+    province: selectedProvince || undefined,
+    search: debouncedSearch || undefined,
+  });
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const loadCountries = async () => {
     try {
@@ -39,10 +52,7 @@ export default function AdminUsersScreen() {
   };
 
   const loadProvinces = async (country: string) => {
-    if (!country) {
-      setProvinces([]);
-      return;
-    }
+    if (!country) { setProvinces([]); return; }
     try {
       const response = await dataAPI.getCountries();
       const provs = response.data.provinces?.[country] || [];
@@ -52,48 +62,8 @@ export default function AdminUsersScreen() {
     }
   };
 
-  const loadUsers = useCallback(async () => {
-    try {
-      const params: any = {};
-      if (selectedCountry) params.country = selectedCountry;
-      if (selectedProvince) params.province = selectedProvince;
-      if (search.trim()) params.search = search.trim();
-      const response = await adminAPI.getUsers(params);
-      setUsers(response.data);
-    } catch (error) {
-      console.error('Failed to load users', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, [selectedCountry, selectedProvince, search]);
-
-  useEffect(() => {
-    loadCountries();
-    loadUsers();
-  }, []);
-
-  useEffect(() => {
-    loadUsers();
-  }, [selectedCountry, selectedProvince]);
-
-  useEffect(() => {
-    loadProvinces(selectedCountry);
-    setSelectedProvince('');
-  }, [selectedCountry]);
-
-  // Debounced search
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      loadUsers();
-    }, 400);
-    return () => clearTimeout(timer);
-  }, [search]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadUsers();
-  };
+  useEffect(() => { loadCountries(); }, []);
+  useEffect(() => { loadProvinces(selectedCountry); setSelectedProvince(''); }, [selectedCountry]);
 
   const clearFilters = () => {
     setSearch('');

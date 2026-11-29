@@ -8,36 +8,18 @@ import { Header } from '../../src/components/Header';
 import { Button } from '../../src/components/Button';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useSuggestions, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 export default function AdminSuggestionsScreen() {
   const insets = useSafeAreaInsets();
-  const [suggestions, setSuggestions] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [selectedSuggestion, setSelectedSuggestion] = useState<any>(null);
   const [responseText, setResponseText] = useState('');
   const [responding, setResponding] = useState(false);
 
-  const loadSuggestions = async () => {
-    try {
-      const response = await adminAPI.getSuggestions();
-      setSuggestions(response.data);
-    } catch (error) {
-      console.error('Error loading suggestions:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadSuggestions();
-  }, []);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadSuggestions();
-  };
+  const { data: suggestions = [], isLoading: loading, isFetching, refetch } = useSuggestions();
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const handleRespond = async () => {
     if (!responseText.trim()) {
@@ -51,7 +33,7 @@ export default function AdminSuggestionsScreen() {
       Alert.alert('Success', 'Response sent to user');
       setSelectedSuggestion(null);
       setResponseText('');
-      loadSuggestions();
+      queryClient.invalidateQueries({ queryKey: ['admin', 'suggestions'] });
     } catch (error) {
       Alert.alert('Error', 'Failed to send response');
     } finally {

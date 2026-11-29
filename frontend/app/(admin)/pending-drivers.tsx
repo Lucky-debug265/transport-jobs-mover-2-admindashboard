@@ -7,47 +7,30 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { API_BASE_URL } from '../../src/config';
+import { usePendingDrivers, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 const DEFAULT_DECLINE_REASON =
   'You were declined due to verification documents and information not matching. Please re-upload documents that match the information you provided.';
 
 export default function PendingDriversScreen() {
   const insets = useSafeAreaInsets();
-  const [drivers, setDrivers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
   const [downloading, setDownloading] = useState(false);
   const [declineTarget, setDeclineTarget] = useState<any>(null);
   const [declineReason, setDeclineReason] = useState(DEFAULT_DECLINE_REASON);
   const [decliningSubmit, setDecliningSubmit] = useState(false);
 
-  const loadDrivers = async () => {
-    try {
-      const response = await adminAPI.getPendingDrivers();
-      setDrivers(response.data);
-    } catch (error) {
-      console.error('Error loading drivers:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadDrivers();
-  }, []);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadDrivers();
-  };
+  const { data: drivers = [], isLoading: loading, isFetching, refetch } = usePendingDrivers();
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const handleApprove = async (id: string) => {
     try {
       await adminAPI.approveDriver(id);
       Alert.alert('Success', 'Driver approved successfully');
-      loadDrivers();
+      queryClient.invalidateQueries({ queryKey: ['admin', 'pending-drivers'] });
+      queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
     } catch (error) {
       Alert.alert('Error', 'Failed to approve driver');
     }
@@ -70,7 +53,7 @@ export default function PendingDriversScreen() {
       setDeclineTarget(null);
       setDeclineReason(DEFAULT_DECLINE_REASON);
       Alert.alert('Driver Declined', 'The driver has been notified with your message.');
-      loadDrivers();
+      queryClient.invalidateQueries({ queryKey: ['admin', 'pending-drivers'] });
     } catch (err: any) {
       Alert.alert('Error', err?.response?.data?.detail || 'Failed to decline driver');
     } finally {

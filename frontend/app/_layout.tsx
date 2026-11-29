@@ -5,9 +5,24 @@ import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '../src/store/authStore';
 import { useIdleLogout } from '../src/hooks/useIdleLogout';
 import { COLORS } from '../src/constants/theme';
+
+// Single QueryClient instance – lives for the app's lifetime.
+// staleTime = 3 min  → cached data returned immediately on return visits (no skeleton flash)
+// gcTime    = 10 min → old entries stay in memory even when no screen is using them
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 3 * 60 * 1000,
+      gcTime: 10 * 60 * 1000,
+      retry: 1,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 // Keep splash screen visible while fonts load
 SplashScreen.preventAutoHideAsync();
@@ -48,6 +63,7 @@ export default function RootLayout() {
   if (!fontsLoaded) return null;
 
   return (
+    <QueryClientProvider client={queryClient}>
     <SafeAreaProvider>
       {/* Any touch anywhere counts as admin activity (never steals the touch). */}
       <View
@@ -71,6 +87,7 @@ export default function RootLayout() {
         </Stack>
       </View>
     </SafeAreaProvider>
+    </QueryClientProvider>
   );
 }
 

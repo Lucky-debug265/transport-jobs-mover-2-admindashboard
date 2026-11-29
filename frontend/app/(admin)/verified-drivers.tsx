@@ -7,40 +7,29 @@ import { COLORS, SIZES, VEHICLE_TYPES, getVehicleIcon } from '../../src/constant
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useVerifiedDrivers, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 export default function VerifiedDriversScreen() {
   const insets = useSafeAreaInsets();
-  const [drivers, setDrivers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [vehicleFilter, setVehicleFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedDriver, setSelectedDriver] = useState<any>(null);
 
-  const loadDrivers = async () => {
-    try {
-      const params: any = {};
-      if (vehicleFilter !== 'all') params.vehicle_type = vehicleFilter;
-      if (searchQuery) params.search = searchQuery;
-      const response = await adminAPI.getVerifiedDrivers(params);
-      setDrivers(response.data);
-    } catch (error) {
-      console.error('Error loading drivers:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
+  // Debounce search input
   useEffect(() => {
-    loadDrivers();
-  }, [vehicleFilter]);
+    const timer = setTimeout(() => setDebouncedSearch(searchQuery), 400);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadDrivers();
-  };
+  const { data: drivers = [], isLoading: loading, isFetching, refetch } = useVerifiedDrivers({
+    vehicle_type: vehicleFilter !== 'all' ? vehicleFilter : undefined,
+    search: debouncedSearch || undefined,
+  });
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const handleBlock = async (id: string) => {
     Alert.alert('Block Driver', 'Are you sure? Driver will be blocked for 30 days.', [
@@ -51,7 +40,7 @@ export default function VerifiedDriversScreen() {
         onPress: async () => {
           try {
             await adminAPI.blockDriver(id);
-            loadDrivers();
+            queryClient.invalidateQueries({ queryKey: ['admin', 'verified-drivers'] });
           } catch (error) {
             Alert.alert('Error', 'Failed to block driver');
           }
@@ -69,7 +58,7 @@ export default function VerifiedDriversScreen() {
         onPress: async () => {
           try {
             await adminAPI.removeDriver(id);
-            loadDrivers();
+            queryClient.invalidateQueries({ queryKey: ['admin', 'verified-drivers'] });
           } catch (error) {
             Alert.alert('Error', 'Failed to remove driver');
           }

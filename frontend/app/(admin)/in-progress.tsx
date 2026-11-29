@@ -21,6 +21,7 @@ import { adminAPI, locationAPI } from '../../src/services/api';
 import { subscribeToRoom } from '../../src/services/socket';
 import { LiveTrackingMap, LatLng } from '../../src/components/LiveTrackingMap';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useInProgress, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 interface InProgressJob {
   id: string;
@@ -72,9 +73,10 @@ const ITEM_TYPE_LABELS: Record<string, string> = {
 export default function InProgressScreen() {
   const insets = useSafeAreaInsets();
 
-  const [jobs, setJobs] = useState<InProgressJob[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const { data: jobs = [], isLoading: loading, isFetching, refetch } = useInProgress();
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = useCallback(() => refetch(), [refetch]);
   const [photoViewer, setPhotoViewer] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
@@ -119,29 +121,6 @@ export default function InProgressScreen() {
     };
   }, [trackingJobId]);
 
-  const loadData = async () => {
-    try {
-      const res = await adminAPI.getInProgress();
-      setJobs(res.data);
-    } catch (e) {
-      console.error('Error loading in-progress jobs', e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-    const id = setInterval(loadData, 30000);
-    return () => clearInterval(id);
-  }, []);
-
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadData();
-  }, []);
-
   const handleToggle = (job: InProgressJob, which: 'pickup' | 'complete') => {
     const current = which === 'pickup' ? job.pickup_checkbox : job.complete_checkbox;
     const next = !current;
@@ -156,7 +135,7 @@ export default function InProgressScreen() {
             setTogglingId(`${job.id}-${which}`);
             try {
               await adminAPI.toggleCheckbox(job.id, which, next);
-              loadData();
+              queryClient.invalidateQueries({ queryKey: ['admin', 'in-progress'] });
             } catch (e: any) {
               Alert.alert('Error', e.response?.data?.detail || 'Failed to update');
             } finally {

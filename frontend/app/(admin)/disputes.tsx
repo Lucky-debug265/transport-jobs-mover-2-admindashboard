@@ -13,12 +13,19 @@ import {
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { Feather } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { formatLocalDateTime } from '../../src/utils/relativeTime';
 import { SkeletonList } from '../../src/components/Skeleton';
+import {
+  useOpenDisputes,
+  useActiveChats,
+  useResolvedDisputes,
+  useResolvedChats,
+  useQueryClient,
+} from '../../src/hooks/useAdminQueries';
 
 interface Dispute {
   id: string;
@@ -58,45 +65,21 @@ export default function AdminDisputesScreen() {
   const router = useRouter();
   const [mainTab, setMainTab] = useState<MainTab>('disputes');
   const [resolvedSub, setResolvedSub] = useState<ResolvedSub>('disputes');
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [openDisputes, setOpenDisputes] = useState<Dispute[]>([]);
-  const [activeChats, setActiveChats] = useState<SupportChat[]>([]);
-  const [resolvedDisputes, setResolvedDisputes] = useState<Dispute[]>([]);
-  const [resolvedChats, setResolvedChats] = useState<SupportChat[]>([]);
   const [photoViewer, setPhotoViewer] = useState<string | null>(null);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [od, ad, rd, rc] = await Promise.all([
-        adminAPI.getDisputes('open'),
-        adminAPI.getSupportChats('active'),
-        adminAPI.getDisputes('resolved'),
-        adminAPI.getSupportChats('resolved'),
-      ]);
-      setOpenDisputes(od.data);
-      setActiveChats(ad.data);
-      setResolvedDisputes(rd.data);
-      setResolvedChats(rc.data);
-    } catch (e) {
-      console.warn('Failed to load admin tabs', e);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
+  const { data: openDisputes = [], isLoading: l1, isFetching: f1, refetch: r1 } = useOpenDisputes();
+  const { data: activeChats = [], isLoading: l2, isFetching: f2, refetch: r2 } = useActiveChats();
+  const { data: resolvedDisputes = [], isLoading: l3, isFetching: f3, refetch: r3 } = useResolvedDisputes();
+  const { data: resolvedChats = [], isLoading: l4, isFetching: f4, refetch: r4 } = useResolvedChats();
+  const queryClient = useQueryClient();
 
-  useFocusEffect(useCallback(() => { loadAll(); }, [loadAll]));
+  const loading = l1 || l2 || l3 || l4;
+  const refreshing = (f1 || f2 || f3 || f4) && !loading;
+  const onRefresh = () => { r1(); r2(); r3(); r4(); };
 
   useEffect(() => {
-    const id = setInterval(loadAll, 5000);
-    return () => clearInterval(id);
-  }, [loadAll]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadAll();
-  };
+    // React Query handles background refresh; this interval removed.
+  }, []);
 
   const openSupportChat = (chatId: string) => {
     router.push({ pathname: '/support-chat', params: { chatId } });

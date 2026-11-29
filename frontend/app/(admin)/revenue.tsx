@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { COLORS, SIZES } from '../../src/constants/theme';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useRevenue } from '../../src/hooks/useAdminQueries';
 
 const { width } = Dimensions.get('window');
 
@@ -62,31 +63,11 @@ export default function RevenueScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
 
-  const [data, setData] = useState<RevenueData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [expandedCountry, setExpandedCountry] = useState<string | null>(null);
 
-  const loadData = async () => {
-    try {
-      const response = await adminAPI.getRevenue();
-      setData(response.data);
-    } catch (error) {
-      console.error('Error loading revenue:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  const onRefresh = useCallback(() => {
-    setRefreshing(true);
-    loadData();
-  }, []);
+  const { data, isLoading: loading, isFetching, refetch } = useRevenue();
+  const refreshing = isFetching && !loading;
+  const onRefresh = useCallback(() => refetch(), [refetch]);
 
   const formatDate = (dateStr: string) => {
     const date = new Date(dateStr);

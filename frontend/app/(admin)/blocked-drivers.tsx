@@ -6,39 +6,21 @@ import { COLORS, SIZES } from '../../src/constants/theme';
 import { Header } from '../../src/components/Header';
 import { adminAPI } from '../../src/services/api';
 import { SkeletonList } from '../../src/components/Skeleton';
+import { useBlockedDrivers, useQueryClient } from '../../src/hooks/useAdminQueries';
 
 export default function BlockedDriversScreen() {
   const insets = useSafeAreaInsets();
-  const [drivers, setDrivers] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
-  const loadDrivers = async () => {
-    try {
-      const response = await adminAPI.getBlockedDrivers();
-      setDrivers(response.data);
-    } catch (error) {
-      console.error('Error loading drivers:', error);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
-  };
-
-  useEffect(() => {
-    loadDrivers();
-  }, []);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    loadDrivers();
-  };
+  const { data: drivers = [], isLoading: loading, isFetching, refetch } = useBlockedDrivers();
+  const queryClient = useQueryClient();
+  const refreshing = isFetching && !loading;
+  const onRefresh = () => refetch();
 
   const handleUnblock = async (id: string) => {
     try {
       await adminAPI.unblockDriver(id);
       Alert.alert('Success', 'Driver unblocked successfully');
-      loadDrivers();
+      queryClient.invalidateQueries({ queryKey: ['admin', 'blocked-drivers'] });
     } catch (error) {
       Alert.alert('Error', 'Failed to unblock driver');
     }
